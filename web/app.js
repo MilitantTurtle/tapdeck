@@ -1,0 +1,954 @@
+/* TapDeck front-end. Plain ES2017 for iOS 12 Safari (no ?. ?? flat fromEntries spread). */
+(function () {
+  'use strict';
+
+  // ------------------------------------------------------------------ data
+  var BUILTINS = [
+    ['play_pause', 'Play / pause', 'playpause'], ['next', 'Next track', 'next'], ['prev', 'Previous track', 'prev'],
+    ['stop_media', 'Stop media', 'stop'], ['vol_up', 'Volume up', 'volup'], ['vol_down', 'Volume down', 'voldown'],
+    ['mute', 'Mute speakers (toggle)', 'speaker'], ['mic', 'Mute microphone (toggle)', 'mic'],
+    ['topmost', 'Keep front app on top (toggle)', 'pin'], ['unpin_all', 'Unpin all windows', 'unpin'],
+    ['vram_auto', 'VRAM Cleaner: free VRAM (auto mode)', 'sparkle'], ['vram_restore', 'VRAM Cleaner: restore apps', 'restore'],
+    ['vram_open', 'VRAM Cleaner: open window', 'chip'], ['lock', 'Lock PC', 'lock'], ['monitors_off', 'Monitors off', 'moon'],
+    ['show_desktop', 'Show desktop', 'desktop'], ['task_manager', 'Task Manager', 'pulse']
+  ];
+  var ACTION_TYPES = [
+    ['builtin', 'PC action'], ['ha', 'Home Assistant'], ['launch', 'Open an app or file'], ['hotkey', 'Keyboard shortcut'],
+    ['url', 'Open a website on the PC'], ['command', 'PowerShell command'], ['page', 'Go to a page'], ['none', 'Nothing (label only)']
+  ];
+  var LIVE = [
+    ['auto', 'Automatic'], ['none', 'Nothing'], ['vram', 'VRAM used'], ['ram', 'RAM used'], ['cpu', 'CPU load'], ['gpu', 'GPU load'],
+    ['gpuTemp', 'GPU temperature'], ['cpuTemp', 'CPU temperature'], ['vol', 'Speaker volume'], ['mic', 'Microphone'],
+    ['fg', 'App in front'], ['ha', 'Home Assistant state']
+  ];
+  var PRESETS = {
+    silver:   { name: 'Silver',   bg: 'linear-gradient(160deg,#f4f6f8 0%,#d5dae0 38%,#a9b0b9 72%,#7d858f 100%)', ka: '#fbfcfd', kb: '#c6ccd3', kt: '#24303b', dark: false, accent: '#22a6c9' },
+    titanium: { name: 'Titanium', bg: 'linear-gradient(160deg,#c9cdd2 0%,#8f969e 45%,#5b626a 100%)', ka: '#eef0f2', kb: '#a9b0b8', kt: '#1f272f', dark: false, accent: '#2f9fe0' },
+    graphite: { name: 'Graphite', bg: 'linear-gradient(160deg,#4f565e 0%,#2b3036 55%,#16191c 100%)', ka: '#5d646c', kb: '#30353b', kt: '#eef2f6', dark: true, accent: '#38bdf8' },
+    ocean:    { name: 'Ocean',    bg: 'linear-gradient(160deg,#1f8a9e 0%,#0f4f6e 50%,#082536 100%)', ka: '#3a8fac', kb: '#175069', kt: '#f1fbff', dark: true, accent: '#5eead4' },
+    forest:   { name: 'Forest',   bg: 'linear-gradient(160deg,#4d8a5a 0%,#25502f 55%,#0d2413 100%)', ka: '#5f9a69', kb: '#2a5a34', kt: '#f0fff3', dark: true, accent: '#a3e635' },
+    ember:    { name: 'Ember',    bg: 'linear-gradient(160deg,#b85a2e 0%,#5e2712 55%,#1c0e08 100%)', ka: '#c46a3c', kb: '#6b2d14', kt: '#fff5ee', dark: true, accent: '#fbbf24' },
+    sunrise:  { name: 'Sunrise',  bg: 'linear-gradient(160deg,#ffe3b0 0%,#ffab7a 50%,#e8566c 100%)', ka: '#fff6ea', kb: '#f8c9a6', kt: '#4a2318', dark: false, accent: '#e8566c' },
+    midnight: { name: 'Midnight', bg: 'linear-gradient(160deg,#25406b 0%,#111f3a 55%,#060a14 100%)', ka: '#34507d', kb: '#16264a', kt: '#eef4ff', dark: true, accent: '#60a5fa' },
+    custom:   { name: 'Custom' }
+  };
+  var KEY_COLORS = [
+    ['Silver', '#fdfdfe', '#c3c9d0'], ['Steel', '#8d99a6', '#4b5561'], ['Charcoal', '#4a4f57', '#1f2227'], ['Teal', '#3fc1d9', '#1d6f9c'],
+    ['Blue', '#5b9cf6', '#2456b8'], ['Sky', '#8fd3ff', '#3a8fd6'], ['Mint', '#6ee7c8', '#14967a'], ['Green', '#58d68d', '#1e8a4c'],
+    ['Lime', '#c3ef5b', '#6a9b14'], ['Gold', '#f5e3a3', '#b8913a'], ['Amber', '#ffcf5c', '#d98b12'], ['Orange', '#ff9f5a', '#d9531e'],
+    ['Red', '#ff6b6b', '#c0262d'], ['Pink', '#ff8fb8', '#d63a74'], ['Rose gold', '#f6d0c4', '#c98b7b']
+  ];
+  var ACCENTS = ['#22a6c9', '#2f9fe0', '#60a5fa', '#5eead4', '#22c55e', '#a3e635', '#fbbf24', '#f97316', '#ef4444', '#ec4899', '#ffffff', '#1f2933'];
+  var GLOWS = ['', '#ffb547', '#ffe08a', '#5ad1e6', '#22c55e', '#60a5fa', '#ff6b6b', '#ffffff'];
+
+  var cfg = null, haReady = false, vramReady = false, live = {}, page = 0, editing = false, moving = null, online = true;
+  var deck = document.getElementById('deck'), track = document.getElementById('track');
+  var W = 0;
+
+  if (window.navigator.standalone) document.documentElement.className += ' standalone';
+
+  // ------------------------------------------------------------------ helpers
+  function $(s, r) { return (r || document).querySelector(s); }
+  function h(tag, props) {
+    var el = document.createElement(tag);
+    if (props) for (var k in props) {
+      var v = props[k];
+      if (v === null || v === undefined || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'text') el.textContent = v;
+      else if (k === 'html') el.innerHTML = v;
+      else if (k === 'style') el.style.cssText = v;
+      else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v);
+      else if (k === 'value') el.value = v;
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    for (var i = 2; i < arguments.length; i++) add(el, arguments[i]);
+    return el;
+  }
+  function add(el, c) {
+    if (c === null || c === undefined || c === false) return;
+    if (Array.isArray(c)) { c.forEach(function (x) { add(el, x); }); return; }
+    el.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+  }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function uid() { return 'k' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36); }
+  function api(method, path, body, timeout) {
+    return new Promise(function (resolve, reject) {
+      var x = new XMLHttpRequest();
+      x.open(method, '/api/' + path);
+      x.timeout = timeout || 20000;
+      x.setRequestHeader('Content-Type', 'application/json');
+      x.onload = function () {
+        var d;
+        try { d = JSON.parse(x.responseText); } catch (e) { return reject(new Error('Bad reply from the PC')); }
+        if (x.status >= 400) return reject(new Error(d.error || ('HTTP ' + x.status)));
+        resolve(d);
+      };
+      x.onerror = function () { reject(new Error("Can't reach the PC")); };
+      x.ontimeout = function () { reject(new Error('The PC took too long to answer')); };
+      x.send(body ? JSON.stringify(body) : null);
+    });
+  }
+  var toastT;
+  function toast(msg, bad) {
+    var t = $('#toast');
+    t.textContent = msg;
+    t.className = 'show' + (bad ? ' bad' : '');
+    clearTimeout(toastT);
+    toastT = setTimeout(function () { t.className = bad ? 'bad' : ''; }, bad ? 3600 : 2000);
+  }
+  function lum(hex) {
+    var m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+    if (!m) return 0.5;
+    var n = parseInt(m[1], 16);
+    return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  }
+  function shade(hex, f) { // f<0 darker, f>0 lighter
+    var m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+    if (!m) return hex;
+    var n = parseInt(m[1], 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+    function c(v) { return Math.max(0, Math.min(255, Math.round(f < 0 ? v * (1 + f) : v + (255 - v) * f))); }
+    return '#' + ((1 << 24) + (c(r) << 16) + (c(g) << 8) + c(b)).toString(16).slice(1);
+  }
+  function validHex(s) { return /^#[0-9a-f]{6}$/i.test(s || ''); }
+  function fmtGB(v) { return v === null || v === undefined ? '?' : (v >= 10 ? v.toFixed(0) : v.toFixed(1)); }
+  function slots() { return cfg.theme.cols * cfg.theme.rows; }
+  function dims() {
+    var c = cfg.theme.cols, r = cfg.theme.rows;
+    if (window.innerHeight > window.innerWidth && c > r) { var t = c; c = r; r = t; }
+    return { c: c, r: r };
+  }
+  function padPages() {
+    var n = slots();
+    cfg.pages.forEach(function (p) { while (p.buttons.length < n) p.buttons.push(null); });
+  }
+  function save() {
+    return api('PUT', 'config', cfg).catch(function (e) { toast('Not saved: ' + e.message, true); });
+  }
+
+  // ------------------------------------------------------------------ theme
+  function applyTheme() {
+    var t = cfg.theme, p = PRESETS[t.preset] || PRESETS.silver, root = document.documentElement.style;
+    var bg, ka, kb, kt, dark;
+    if (t.preset === 'custom') {
+      var c = t.custom || {};
+      bg = 'linear-gradient(' + (c.angle || 160) + 'deg,' + c.c1 + ' 0%,' + c.c2 + ' 50%,' + c.c3 + ' 100%)';
+      var mid = (lum(c.c1) + lum(c.c2) + lum(c.c3)) / 3;
+      dark = mid < 0.5;
+      ka = dark ? shade(c.c2, 0.18) : shade(c.c1, 0.6);
+      kb = dark ? shade(c.c3, 0.1) : shade(c.c2, 0.35);
+      kt = dark ? '#f3f6f9' : '#1f2933';
+    } else {
+      bg = p.bg; ka = p.ka; kb = p.kb; kt = p.kt; dark = p.dark;
+    }
+    root.setProperty('--bg', bg);
+    // page colour under the gradient: the gradient's last colour, so any uncovered strip blends in
+    var hexes = String(bg).match(/#[0-9a-f]{6}/gi);
+    root.setProperty('--bgend', hexes ? hexes[hexes.length - 1] : '#7d858f');
+    root.setProperty('--ka', ka);
+    root.setProperty('--kb', kb);
+    root.setProperty('--kt', kt);
+    root.setProperty('--ks2', dark ? 'rgba(240,245,250,.66)' : 'rgba(36,48,59,.62)');
+    root.setProperty('--ht', dark ? '#f1f5f9' : '#1f2a34');
+    root.setProperty('--hs', dark ? 'rgba(241,245,249,.62)' : 'rgba(31,42,52,.6)');
+    root.setProperty('--accent', t.accent || p.accent || '#22a6c9');
+    var cls = document.body.className.replace(/\b(metal|glass|solid|dark|nolabels|editing)\b/g, '').trim();
+    document.body.className = cls + ' ' + (t.buttonStyle || 'metal') + (dark ? ' dark' : '') + (t.showLabels === false ? ' nolabels' : '') + (editing ? ' editing' : '');
+    $('#statsbar').style.display = t.showStats === false ? 'none' : '';
+  }
+
+  // ------------------------------------------------------------------ rendering
+  function iconHtml(icon, fallback) {
+    if (!icon || icon.type === 'none') return fallback ? tdSvg(fallback) : '';
+    if (icon.type === 'svg') return tdSvg(icon.value);
+    if (icon.type === 'emoji') return '<span>' + escapeHtml(icon.value || '') + '</span>';
+    if (icon.type === 'img') return '<img src="' + escapeHtml(icon.value) + '" alt="">';
+    return '';
+  }
+  function escapeHtml(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  function keyEl(b, pi, i) {
+    var el = h('div', { class: 'key' + (b ? '' : ' empty'), 'data-p': pi, 'data-i': i });
+    var face = h('div', { class: 'face' });
+    el.appendChild(face);
+    if (!b) {
+      face.innerHTML = '<div class="ic" style="opacity:.6">' + (editing ? tdSvg('plus') : '') + '</div>';
+      return el;
+    }
+    face.innerHTML = '<div class="led"></div><div class="ic">' + iconHtml(b.icon) + '</div><div class="lbl"></div><div class="sub"></div>';
+    $('.lbl', face).textContent = b.label || '';
+    styleKey(el, b);
+    if (isToggle(b)) el.className += ' toggle';
+    return el;
+  }
+  function styleKey(el, b) {
+    if (b.color && validHex(b.color.a) && validHex(b.color.b)) {
+      el.className += ' tint';
+      el.style.setProperty('--ka', b.color.a);
+      el.style.setProperty('--kb', b.color.b);
+      el.style.setProperty('--kt', lum(b.color.a) * 0.4 + lum(b.color.b) * 0.6 < 0.58 ? '#ffffff' : '#1f2933');
+      el.style.setProperty('--ks2', lum(b.color.a) * 0.4 + lum(b.color.b) * 0.6 < 0.58 ? 'rgba(255,255,255,.78)' : 'rgba(31,41,51,.65)');
+    }
+    if (b.glow) el.style.setProperty('--glow', b.glow);
+  }
+  function isToggle(b) {
+    var a = b.action || {};
+    if (a.type === 'builtin') return ['mute', 'mic', 'topmost'].indexOf(a.name) >= 0;
+    if (a.type === 'ha') { var d = (a.entity || '').split('.')[0]; return ['button', 'input_button', 'scene', 'script'].indexOf(d) < 0 && (a.service || 'toggle') === 'toggle'; }
+    return false;
+  }
+
+  function render() {
+    padPages();
+    applyTheme();
+    if (page >= cfg.pages.length) page = cfg.pages.length - 1;
+    track.innerHTML = '';
+    renderHeader(); // first, so the edit bar's height is known
+    // Everything below is laid out in pixels: iOS 12 WebKit shrinks 1fr grid rows to slivers.
+    var bar = $('#editbar'), above = editing ? bar : $('#hdr');
+    deck.style.top = (above.offsetTop + above.offsetHeight) + 'px';
+    W = deck.clientWidth;
+    var H = deck.clientHeight || Math.max(200, window.innerHeight - deck.getBoundingClientRect().top);
+    var d = dims(), n = slots();
+    var PX = 18, PT = 6, PB = 22, GAP = 16;
+    var kw = Math.max(30, Math.floor((W - 2 * PX - GAP * (d.c - 1)) / d.c));
+    var kh = Math.max(30, Math.floor((H - PT - PB - GAP * (d.r - 1)) / d.r));
+    track.style.width = (W * cfg.pages.length) + 'px';
+    track.style.height = H + 'px';
+    cfg.pages.forEach(function (p, pi) {
+      var pg = h('div', { class: 'page', style: 'left:' + (pi * W) + 'px;width:' + W + 'px;height:' + H + 'px' });
+      for (var i = 0; i < n; i++) {
+        var k = keyEl(p.buttons[i], pi, i);
+        k.style.left = (PX + (i % d.c) * (kw + GAP)) + 'px';
+        k.style.top = (PT + Math.floor(i / d.c) * (kh + GAP)) + 'px';
+        k.style.width = kw + 'px';
+        k.style.height = kh + 'px';
+        pg.appendChild(k);
+      }
+      track.appendChild(pg);
+    });
+    // icon size follows the key size
+    document.documentElement.style.setProperty('--ksz', Math.min(kh, kw * 1.05) + 'px');
+    setTrack(0, false);
+    updateLive();
+  }
+  function setTrack(dx, anim) {
+    track.className = anim ? 'anim' : '';
+    var x = -page * W + dx;
+    track.style.webkitTransform = 'translate3d(' + x + 'px,0,0)';
+    track.style.transform = 'translate3d(' + x + 'px,0,0)';
+  }
+  function renderHeader() {
+    $('#pagename').textContent = cfg.pages[page] ? cfg.pages[page].name : '';
+    var dots = $('#dots');
+    dots.innerHTML = '';
+    cfg.pages.forEach(function (p, i) { dots.appendChild(h('i', { class: i === page ? 'on' : '' })); });
+    $('#btn-edit').className = 'hbtn' + (editing ? ' active' : '');
+    renderEditBar();
+  }
+  function goPage(i, anim) {
+    if (i < 0 || i >= cfg.pages.length) { setTrack(0, true); return; }
+    page = i;
+    try { localStorage.setItem('td-page', String(i)); } catch (e) { /* private mode */ }
+    setTrack(0, anim !== false);
+    renderHeader();
+    updateLive();
+    pollSoon(50);
+  }
+
+  // ------------------------------------------------------------------ live state
+  function liveText(kind, b) {
+    var s = live.stats || {}, au = live.audio || {}, fg = live.fg || {}, a = b.action || {};
+    switch (kind) {
+      case 'vram': return s.vram ? fmtGB(s.vram.used) + ' / ' + fmtGB(s.vram.total) + ' GB' : '';
+      case 'ram': return s.ram ? fmtGB(s.ram.used) + ' / ' + fmtGB(s.ram.total) + ' GB' : '';
+      case 'cpu': return s.cpu !== undefined ? Math.round(s.cpu) + '% CPU' : '';
+      case 'gpu': return s.gpu !== undefined ? Math.round(s.gpu) + '% GPU' : '';
+      case 'gpuTemp': return s.gpuTemp !== undefined ? Math.round(s.gpuTemp) + '°C GPU' : '';
+      case 'cpuTemp': return s.cpuTemp !== undefined ? Math.round(s.cpuTemp) + '°C CPU' : '';
+      case 'vol': return au.spk ? (au.spk.muted ? 'Muted' : au.spk.vol + '%') : '';
+      case 'mic': return au.mic ? (au.mic.muted ? 'Muted' : 'Live') : '';
+      case 'fg': return fg.app ? (fg.topmost ? 'On top: ' : '') + fg.app : '—';
+      case 'ha':
+        var st = (live.ha || {})[a.entity];
+        if (!st) return haReady ? '' : 'Set up HA';
+        return prettyState(st.state);
+    }
+    return '';
+  }
+  function prettyState(s) {
+    var m = { on: 'On', off: 'Off', open: 'Open', closed: 'Closed', opening: 'Opening…', closing: 'Closing…', playing: 'Playing',
+      paused: 'Paused', idle: 'Idle', unavailable: 'Unavailable', unknown: '—', locked: 'Locked', unlocked: 'Unlocked' };
+    return m[s] || (s && s.length < 20 ? s : '');
+  }
+  function autoLive(b) {
+    var a = b.action || {};
+    if (a.type === 'builtin') {
+      if (a.name === 'mute' || a.name === 'vol_up' || a.name === 'vol_down') return 'vol';
+      if (a.name === 'mic') return 'mic';
+      if (a.name === 'topmost') return 'fg';
+      if (a.name === 'vram_auto') return 'vram';
+    }
+    if (a.type === 'ha' && isToggle(b)) return 'ha';
+    return 'none';
+  }
+  function keyState(b) {
+    var a = b.action || {}, au = live.audio || {};
+    if (a.type === 'builtin') {
+      if (a.name === 'mute') return au.spk && au.spk.muted ? 'alert' : '';
+      if (a.name === 'mic') return au.mic && au.mic.muted ? 'alert' : '';
+      if (a.name === 'topmost') return live.fg && live.fg.topmost ? 'on' : '';
+    }
+    if (a.type === 'ha') {
+      var st = (live.ha || {})[a.entity];
+      if (!st) return '';
+      if (st.state === 'unavailable') return 'na';
+      if (isToggle(b) && ['on', 'open', 'opening', 'playing', 'unlocked', 'heat', 'cool'].indexOf(st.state) >= 0) return 'on';
+    }
+    return '';
+  }
+  function updateLive() {
+    if (!cfg) return;
+    var pg = track.children[page];
+    if (!pg) return;
+    var keys = pg.children;
+    cfg.pages[page].buttons.slice(0, slots()).forEach(function (b, i) {
+      var el = keys[i];
+      if (!b || !el || el.className.indexOf('busy') >= 0) return;
+      var kind = b.live && b.live !== 'auto' ? b.live : autoLive(b);
+      var sub = $('.sub', el);
+      if (sub) sub.textContent = kind === 'none' ? '' : liveText(kind, b);
+      var st = keyState(b);
+      el.classList.toggle('on', st === 'on' || st === 'alert');
+      el.classList.toggle('na', st === 'na');
+      if (st === 'alert') el.style.setProperty('--glow', '#ff4d4f');
+      else if (b.glow) el.style.setProperty('--glow', b.glow);
+      else el.style.removeProperty('--glow');
+      // swap speaker / mic icons when muted (only for the stock icons)
+      var a = b.action || {};
+      if (a.type === 'builtin' && b.icon && b.icon.type === 'svg' && (b.icon.value === 'speaker' || b.icon.value === 'mic')) {
+        var want = b.icon.value + (st === 'alert' ? 'off' : '');
+        var ic = $('.ic', el);
+        if (ic.getAttribute('data-ic') !== want) { ic.innerHTML = tdSvg(want); ic.setAttribute('data-ic', want); }
+      }
+    });
+  }
+  function renderStats() {
+    var s = live.stats, bar = $('#statsbar');
+    if (!s || cfg.theme.showStats === false) { bar.innerHTML = ''; return; }
+    function item(name, pct, text) {
+      var cls = pct >= 90 ? 'crit' : pct >= 75 ? 'hot' : '';
+      return '<div class="stat"><b>' + name + '</b>' + (pct !== null ? '<div class="bar"><span class="' + cls + '" style="width:' +
+        Math.max(2, Math.min(100, pct)) + '%"></span></div>' : '') + '<span class="v">' + text + '</span></div>';
+    }
+    var html = '';
+    if (s.cpu !== undefined) html += item('CPU', s.cpu, Math.round(s.cpu) + '%' + (s.cpuTemp !== undefined ? ' · ' + Math.round(s.cpuTemp) + '°' : ''));
+    if (s.ram) html += item('RAM', s.ram.total ? s.ram.used / s.ram.total * 100 : null, fmtGB(s.ram.used) + '/' + fmtGB(s.ram.total) + ' GB');
+    if (s.vram) html += item('VRAM', s.vram.total ? s.vram.used / s.vram.total * 100 : null, fmtGB(s.vram.used) + '/' + fmtGB(s.vram.total) + ' GB');
+    if (s.gpu !== undefined) html += item('GPU', s.gpu, Math.round(s.gpu) + '%' + (s.gpuTemp !== undefined ? ' · ' + Math.round(s.gpuTemp) + '°' : ''));
+    bar.innerHTML = html;
+  }
+  function haOnPage() {
+    var out = [];
+    (cfg.pages[page].buttons || []).forEach(function (b) {
+      if (b && b.action && b.action.type === 'ha' && b.action.entity && out.indexOf(b.action.entity) < 0) out.push(b.action.entity);
+    });
+    return out;
+  }
+  var pollT = null, polling = false;
+  function poll() {
+    pollT = null;
+    if (document.hidden || polling) { pollSoon(2000); return; }
+    polling = true;
+    var ents = haOnPage();
+    api('GET', 'state' + (ents.length ? '?ha=' + encodeURIComponent(ents.join(',')) : ''), null, 6000).then(function (s) {
+      live = s;
+      setOnline(true);
+      updateLive();
+      renderStats();
+    }, function () { setOnline(false); }).then(function () { polling = false; pollSoon(online ? 2000 : 4000); });
+  }
+  function pollSoon(ms) { clearTimeout(pollT); pollT = setTimeout(poll, ms); }
+  function setOnline(v) { online = v; $('#conn').className = v ? '' : 'off'; }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) pollSoon(10); });
+
+  // ------------------------------------------------------------------ pressing keys
+  function press(el) {
+    var pi = +el.getAttribute('data-p'), i = +el.getAttribute('data-i');
+    var b = cfg.pages[pi].buttons[i];
+    if (moving) { finishMove(pi, i); return; }
+    if (editing) { openEditor(pi, i); return; }
+    if (!b) return;
+    var a = b.action || {};
+    if (a.type === 'page') {
+      var idx = -1;
+      cfg.pages.forEach(function (p, k) { if (p.id === a.page) idx = k; });
+      if (idx >= 0) goPage(idx);
+      return;
+    }
+    if (a.type === 'none' || !a.type) return;
+    if (el.className.indexOf('busy') >= 0) return;
+    el.classList.add('busy');
+    // optimistic flip for toggles
+    if (isToggle(b)) el.classList.toggle('on');
+    api('POST', 'run', { action: a }, 200000).then(function (r) {
+      el.classList.remove('busy');
+      flash(el, r.ok);
+      if (!r.ok) { toast(r.error || 'Failed', true); updateLive(); }
+      else if (r.msg) toast(r.msg);
+      pollSoon(250);
+      if (a.type === 'ha') setTimeout(function () { pollSoon(10); }, 1500);
+    }, function (e) {
+      el.classList.remove('busy');
+      flash(el, false);
+      toast(e.message, true);
+      updateLive();
+    });
+  }
+  function flash(el, ok) {
+    var c = ok ? 'flash-ok' : 'flash-bad';
+    el.classList.add(c);
+    setTimeout(function () { el.classList.remove(c); }, 160);
+  }
+
+  // ------------------------------------------------------------------ touch: swipe + tap + long-press
+  var tStart = null;
+  function pt(e) { var t = e.touches ? (e.touches[0] || e.changedTouches[0]) : e; return { x: t.clientX, y: t.clientY }; }
+  function onDown(e) {
+    if (e.touches && e.touches.length > 1) return;
+    var p = pt(e), key = e.target.closest ? e.target.closest('.key') : null;
+    tStart = { x: p.x, y: p.y, t: Date.now(), key: key, drag: false, moved: false, long: false };
+    if (key) {
+      key.classList.add('down');
+      tStart.lt = setTimeout(function () {
+        if (!tStart || tStart.drag || tStart.moved) return;
+        tStart.long = true;
+        key.classList.remove('down');
+        openEditor(+key.getAttribute('data-p'), +key.getAttribute('data-i'));
+      }, 650);
+    }
+  }
+  function onMove(e) {
+    if (!tStart) return;
+    var p = pt(e), dx = p.x - tStart.x, dy = p.y - tStart.y;
+    if (!tStart.drag && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
+      tStart.drag = true;
+      cancelKey();
+    } else if (!tStart.drag && (Math.abs(dy) > 14 || Math.abs(dx) > 14)) {
+      tStart.moved = true;
+      cancelKey();
+    }
+    if (tStart.drag) {
+      var edge = (page === 0 && dx > 0) || (page === cfg.pages.length - 1 && dx < 0);
+      setTrack(edge ? dx / 3.5 : dx, false);
+    }
+    if (e.cancelable) e.preventDefault();
+  }
+  function cancelKey() {
+    if (tStart.key) tStart.key.classList.remove('down');
+    clearTimeout(tStart.lt);
+  }
+  function onUp(e) {
+    if (!tStart) return;
+    var s = tStart;
+    tStart = null;
+    clearTimeout(s.lt);
+    if (s.key) s.key.classList.remove('down');
+    var p = pt(e), dx = p.x - s.x, dt = Math.max(1, Date.now() - s.t);
+    if (s.drag) {
+      var v = Math.abs(dx) / dt;
+      if (dx < 0 && (dx < -W * 0.18 || v > 0.45)) goPage(page + 1);
+      else if (dx > 0 && (dx > W * 0.18 || v > 0.45)) goPage(page - 1);
+      else setTrack(0, true);
+    } else if (s.key && !s.moved && !s.long) {
+      press(s.key);
+    }
+    if (e.cancelable) e.preventDefault();
+  }
+  deck.addEventListener('touchstart', onDown, { passive: true });
+  deck.addEventListener('touchmove', onMove, { passive: false });
+  deck.addEventListener('touchend', onUp, { passive: false });
+  deck.addEventListener('touchcancel', function () { if (tStart) { cancelKey(); tStart = null; setTrack(0, true); } });
+  var mouseDown = false; // desktop testing
+  deck.addEventListener('mousedown', function (e) { if (e.button === 0) { mouseDown = true; onDown(e); } });
+  window.addEventListener('mousemove', function (e) { if (mouseDown) onMove(e); });
+  window.addEventListener('mouseup', function (e) { if (mouseDown) { mouseDown = false; onUp(e); } });
+  document.addEventListener('keydown', function (e) {
+    if ($('#sheet-wrap').className.indexOf('hidden') < 0) { if (e.key === 'Escape') closeSheet(); return; }
+    if (e.key === 'ArrowRight') goPage(page + 1);
+    if (e.key === 'ArrowLeft') goPage(page - 1);
+  });
+  document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+  window.addEventListener('resize', function () { if (cfg) render(); });
+  // iOS reports the old size for a moment after rotating
+  window.addEventListener('orientationchange', function () { setTimeout(function () { if (cfg) render(); }, 350); });
+
+  // ------------------------------------------------------------------ edit mode
+  function setEditing(v) {
+    editing = v;
+    moving = null;
+    render();
+  }
+  function renderEditBar() {
+    var bar = $('#editbar');
+    bar.innerHTML = '';
+    bar.classList.toggle('hidden', !editing);
+    if (!editing) return;
+    if (moving) {
+      add(bar, [h('span', { class: 'hint', text: 'Tap the slot to move it to (swipe for other pages)' }),
+        h('button', { class: 'pill', onclick: function () { moving = null; render(); } }, 'Cancel move')]);
+      return;
+    }
+    add(bar, [
+      h('span', { class: 'hint', text: 'Tap a key to edit · swipe for pages' }),
+      h('button', { class: 'pill', html: tdSvg('pencil') + 'Rename page', onclick: renamePage }),
+      h('button', { class: 'pill', html: tdSvg('plus') + 'New page', onclick: newPage }),
+      h('button', { class: 'pill', html: tdSvg('left') + 'Move page', onclick: function () { movePage(-1); } }),
+      h('button', { class: 'pill', html: tdSvg('right'), onclick: function () { movePage(1); } }),
+      h('button', { class: 'pill danger', html: tdSvg('trash') + 'Delete page', onclick: deletePage }),
+      h('button', { class: 'pill primary', html: tdSvg('check') + 'Done', onclick: function () { setEditing(false); } })
+    ]);
+  }
+  function renamePage() {
+    var n = prompt('Page name', cfg.pages[page].name);
+    if (n === null) return;
+    cfg.pages[page].name = n.trim() || cfg.pages[page].name;
+    save(); renderHeader();
+  }
+  function newPage() {
+    var n = prompt('Name for the new page', 'Page ' + (cfg.pages.length + 1));
+    if (n === null) return;
+    var arr = [];
+    for (var i = 0; i < slots(); i++) arr.push(null);
+    cfg.pages.splice(page + 1, 0, { id: uid(), name: n.trim() || 'New page', buttons: arr });
+    save(); page = page + 1; render();
+  }
+  function movePage(d) {
+    var j = page + d;
+    if (j < 0 || j >= cfg.pages.length) return;
+    var p = cfg.pages.splice(page, 1)[0];
+    cfg.pages.splice(j, 0, p);
+    page = j; save(); render();
+  }
+  function deletePage() {
+    if (cfg.pages.length < 2) { toast('Keep at least one page', true); return; }
+    var p = cfg.pages[page], used = p.buttons.filter(function (b) { return b; }).length;
+    if (!confirm('Delete page "' + p.name + '"' + (used ? ' and its ' + used + ' key' + (used > 1 ? 's' : '') : '') + '?')) return;
+    cfg.pages.splice(page, 1);
+    page = Math.max(0, page - 1); save(); render();
+  }
+  function startMove(pi, i) { moving = { pi: pi, i: i }; closeSheet(); if (!editing) editing = true; render(); markMoving(); }
+  function markMoving() {
+    if (!moving) return;
+    var el = track.children[moving.pi] && track.children[moving.pi].children[moving.i];
+    if (el) el.classList.add('moving');
+  }
+  function finishMove(pi, i) {
+    var a = cfg.pages[moving.pi].buttons, b = cfg.pages[pi].buttons, tmp = a[moving.i];
+    a[moving.i] = b[i]; b[i] = tmp;
+    moving = null; save(); render();
+  }
+
+  // ------------------------------------------------------------------ sheets
+  function openSheet(title, body, foot) {
+    var sh = $('#sheet');
+    sh.innerHTML = '';
+    add(sh, [
+      h('div', { class: 'sh-head' }, h('h2', { text: title }), h('button', { class: 'btn icon', html: tdSvg('x'), onclick: closeSheet })),
+      h('div', { class: 'sh-body' }, body),
+      foot ? h('div', { class: 'sh-foot' }, foot) : null
+    ]);
+    $('#sheet-wrap').className = '';
+  }
+  function closeSheet() { $('#sheet-wrap').className = 'hidden'; $('#sheet').innerHTML = ''; }
+  $('#sheet-wrap').addEventListener('click', function (e) { if (e.target.id === 'sheet-wrap') closeSheet(); });
+  function seg(options, value, onchange) {
+    var wrap = h('div', { class: 'seg' });
+    options.forEach(function (o) {
+      var bt = h('button', { class: o[0] === value ? 'on' : '', text: o[1], onclick: function () {
+        Array.prototype.forEach.call(wrap.children, function (c) { c.className = ''; });
+        bt.className = 'on'; onchange(o[0]);
+      } });
+      wrap.appendChild(bt);
+    });
+    return wrap;
+  }
+  function select(options, value, onchange) {
+    var s = h('select', { onchange: function () { onchange(s.value); } });
+    options.forEach(function (o) { s.appendChild(h('option', { value: o[0], text: o[1] })); });
+    s.value = value;
+    return s;
+  }
+  function row(label, ctl) { return h('div', { class: 'row' }, h('label', { text: label }), h('div', { class: 'grow' }, ctl)); }
+  function sec(title) { var s = h('div', { class: 'sec' }, h('h3', { text: title })); for (var i = 1; i < arguments.length; i++) add(s, arguments[i]); return s; }
+
+  // ------------------------------------------------------------------ key editor
+  var appsCache = null, haCache = null;
+  function openEditor(pi, i) {
+    var orig = cfg.pages[pi].buttons[i];
+    var b = orig ? clone(orig) : { id: uid(), label: '', icon: { type: 'svg', value: 'star' }, action: { type: 'builtin', name: 'play_pause' } };
+    var isNew = !orig;
+    var prevWrap = h('div', { class: 'preview-wrap' }, h('div', { class: 'pbg' }));
+    var actionBox = h('div');
+    var iconBox = h('div');
+
+    function refreshPreview() {
+      var old = $('.key', prevWrap);
+      if (old) prevWrap.removeChild(old);
+      var k = keyEl(b, -1, -1);
+      k.className = k.className.replace(' empty', '');
+      var kind = b.live && b.live !== 'auto' ? b.live : autoLive(b);
+      var sub = $('.sub', k);
+      if (sub) sub.textContent = kind === 'none' ? '' : liveText(kind, b);
+      prevWrap.appendChild(k);
+    }
+    var labelIn = h('input', { type: 'text', value: b.label || '', placeholder: 'Label', oninput: function () { b.label = labelIn.value; refreshPreview(); } });
+    function setLabelIfEmpty(t) { if (!labelIn.value) { labelIn.value = t; b.label = t; } }
+    function setIcon(ic) { b.icon = ic; refreshPreview(); buildIcon(); }
+
+    // ---- action
+    function buildAction() {
+      actionBox.innerHTML = '';
+      var a = b.action;
+      var typeSel = select(ACTION_TYPES, a.type || 'none', function (v) {
+        b.action = { type: v };
+        if (v === 'builtin') b.action.name = 'play_pause';
+        if (v === 'ha') b.action.service = 'toggle';
+        if (v === 'page') b.action.page = cfg.pages[0].id;
+        buildAction(); refreshPreview();
+      });
+      add(actionBox, row('Does', typeSel));
+      if (a.type === 'builtin') {
+        var builtins = BUILTINS.filter(function (x) { return vramReady || x[0].indexOf('vram_') !== 0 || x[0] === a.name; });
+        add(actionBox, row('Action', select(builtins.map(function (x) { return [x[0], x[1]]; }), a.name, function (v) {
+          a.name = v;
+          var def = BUILTINS.filter(function (x) { return x[0] === v; })[0];
+          if (def && (!b.icon || b.icon.type === 'svg')) b.icon = { type: 'svg', value: def[2] };
+          if (def && (!labelIn.value || isNew)) { labelIn.value = def[1].replace(/ \(toggle\)|VRAM Cleaner: /g, ''); b.label = labelIn.value; }
+          refreshPreview(); buildIcon();
+        })));
+      } else if (a.type === 'ha') {
+        buildHa(a);
+      } else if (a.type === 'launch') {
+        buildLaunch(a);
+      } else if (a.type === 'hotkey') {
+        var kIn = h('input', { type: 'text', value: a.keys || '', placeholder: 'e.g. ctrl+shift+m', autocapitalize: 'off', autocorrect: 'off',
+          oninput: function () { a.keys = kIn.value; } });
+        add(actionBox, row('Keys', kIn));
+        var chips = h('div', { class: 'chips' });
+        ['ctrl', 'shift', 'alt', 'win', 'tab', 'enter', 'esc', 'space', 'f13', 'f14', 'f15', 'up', 'down', 'left', 'right'].forEach(function (k) {
+          chips.appendChild(h('button', { class: 'btn small', text: k, onclick: function () {
+            var v = kIn.value.trim();
+            kIn.value = v && v.slice(-1) !== '+' && v.slice(-1) !== ',' ? v + '+' + k : v + k;
+            a.keys = kIn.value;
+          } }));
+        });
+        add(actionBox, [chips, h('div', { class: 'note', text: 'Joined with +, several in a row with commas (ctrl+k, ctrl+s). Letters, digits, f1-f24, media keys (playpause, volup…) all work. F13-F24 make great hotkeys for other apps since no keyboard has them.' })]);
+      } else if (a.type === 'url') {
+        var uIn = h('input', { type: 'url', value: a.url || '', placeholder: 'https://…', autocapitalize: 'off', oninput: function () { a.url = uIn.value; } });
+        add(actionBox, [row('Address', uIn), h('div', { class: 'note', text: 'Opens in the PC\'s default browser.' })]);
+      } else if (a.type === 'command') {
+        var cIn = h('textarea', { placeholder: 'Get-Process discord | Stop-Process', oninput: function () { a.cmd = cIn.value; } });
+        cIn.value = a.cmd || '';
+        add(actionBox, [cIn, h('div', { class: 'row', style: 'margin-top:10px' }, h('label', { text: 'Wait & show result' }),
+          seg([['no', 'No'], ['yes', 'Yes']], a.wait ? 'yes' : 'no', function (v) { a.wait = v === 'yes'; })),
+          h('div', { class: 'note', text: 'Runs hidden on the PC as you, in Windows PowerShell 5.1.' })]);
+      } else if (a.type === 'page') {
+        add(actionBox, row('Page', select(cfg.pages.map(function (p) { return [p.id, p.name]; }), a.page, function (v) { a.page = v; })));
+      }
+    }
+    function buildLaunch(a) {
+      var search = h('input', { type: 'text', placeholder: 'Search installed apps…', autocapitalize: 'off', autocorrect: 'off' });
+      var list = h('div', { class: 'list' }, h('div', { class: 'empty', text: 'Loading apps from the PC…' }));
+      var path = h('input', { type: 'text', value: a.target || '', placeholder: 'or a path: C:\\Games\\thing.exe', autocapitalize: 'off', autocorrect: 'off',
+        oninput: function () { a.target = path.value; } });
+      var args = h('input', { type: 'text', value: a.args || '', placeholder: 'Arguments (optional)', autocapitalize: 'off', autocorrect: 'off',
+        oninput: function () { a.args = args.value; } });
+      function fill() {
+        var q = search.value.toLowerCase(), n = 0;
+        list.innerHTML = '';
+        (appsCache || []).forEach(function (ap) {
+          if (n >= 80 || (q && ap.name.toLowerCase().indexOf(q) < 0)) return;
+          n++;
+          list.appendChild(h('div', { class: 'it' + (a.target === ap.target ? ' on' : ''), text: ap.name, onclick: function () {
+            a.target = ap.target; path.value = ap.target;
+            labelIn.value = ap.name; b.label = ap.name;
+            fill(); refreshPreview(); grabAppIcon(a.target);
+          } }));
+        });
+        if (!n) list.appendChild(h('div', { class: 'empty', text: appsCache ? 'No match' : 'Loading…' }));
+      }
+      search.addEventListener('input', fill);
+      add(actionBox, [search, h('div', { style: 'height:8px' }), list, h('div', { style: 'height:10px' }), path, h('div', { style: 'height:8px' }), args,
+        h('div', { class: 'chips', style: 'margin-top:8px' }, h('button', { class: 'btn small', text: 'Use this app\'s icon', onclick: function () { grabAppIcon(a.target); } }))]);
+      if (appsCache) fill();
+      else api('GET', 'apps', null, 40000).then(function (r) { appsCache = r.apps; fill(); }, function (e) { list.innerHTML = ''; list.appendChild(h('div', { class: 'empty', text: e.message })); });
+    }
+    function grabAppIcon(target) {
+      if (!target) return;
+      api('POST', 'appicon', { target: target }, 20000).then(function (r) { setIcon({ type: 'img', value: r.url }); },
+        function () { toast('No icon found for that', true); });
+    }
+    function buildHa(a) {
+      var svcSel = select([['toggle', 'Toggle'], ['turn_on', 'Turn on'], ['turn_off', 'Turn off'], ['press', 'Press (buttons)'],
+        ['open_cover', 'Open (covers)'], ['close_cover', 'Close (covers)']], a.service || 'toggle', function (v) { a.service = v; refreshPreview(); });
+      if (!haReady) {
+        add(actionBox, h('div', { class: 'note', html: '<b>Home Assistant isn\'t connected yet.</b> Add the address and a long-lived token in Settings first.' }));
+      }
+      var search = h('input', { type: 'text', placeholder: 'Search entities…', autocapitalize: 'off', autocorrect: 'off' });
+      var list = h('div', { class: 'list' }, h('div', { class: 'empty', text: 'Loading entities…' }));
+      var cur = h('div', { class: 'note', text: a.entity ? 'Selected: ' + a.entity : 'Pick an entity below.' });
+      function fill() {
+        var q = search.value.toLowerCase(), n = 0;
+        list.innerHTML = '';
+        (haCache || []).forEach(function (e) {
+          if (n >= 120 || (q && (e.name + ' ' + e.id).toLowerCase().indexOf(q) < 0)) return;
+          n++;
+          list.appendChild(h('div', { class: 'it' + (a.entity === e.id ? ' on' : ''), onclick: function () {
+            a.entity = e.id; cur.textContent = 'Selected: ' + e.id;
+            var dom = e.id.split('.')[0];
+            if (dom === 'button' || dom === 'input_button') { a.service = 'press'; svcSel.value = 'press'; }
+            else if (a.service === 'press') { a.service = 'toggle'; svcSel.value = 'toggle'; }
+            labelIn.value = e.name; b.label = e.name;
+            var ic = { light: 'bulb', switch: 'power', fan: 'fan', cover: 'curtain', button: 'power', input_boolean: 'power', script: 'bolt',
+              scene: 'star', media_player: 'tv', lock: 'lock', climate: 'thermo', vacuum: 'home' }[dom];
+            if (ic && (!b.icon || b.icon.type === 'svg')) b.icon = { type: 'svg', value: /light|lamp/i.test(e.name) && dom === 'switch' ? 'bulb' : ic };
+            if (dom === 'light' || /light|lamp/i.test(e.name)) b.glow = b.glow || '#ffb547';
+            fill(); refreshPreview(); buildIcon();
+          } }, h('span', { text: e.name }), h('span', { class: 'meta', text: e.id + ' · ' + e.state })));
+        });
+        if (!n) list.appendChild(h('div', { class: 'empty', text: haCache ? 'No match' : 'Loading…' }));
+      }
+      search.addEventListener('input', fill);
+      add(actionBox, [row('Service', svcSel), cur, search, h('div', { style: 'height:8px' }), list]);
+      if (haCache) fill();
+      else api('GET', 'ha/entities', null, 15000).then(function (r) {
+        if (!r.ok) { list.innerHTML = ''; list.appendChild(h('div', { class: 'empty', text: r.error })); return; }
+        haCache = r.entities; fill();
+      }, function (e) { list.innerHTML = ''; list.appendChild(h('div', { class: 'empty', text: e.message })); });
+    }
+
+    // ---- icon
+    function buildIcon() {
+      iconBox.innerHTML = '';
+      var ic = b.icon || { type: 'none' };
+      var tab = ic.type === 'img' ? 'img' : ic.type === 'emoji' ? 'emoji' : ic.type === 'none' ? 'none' : 'svg';
+      var area = h('div', { style: 'margin-top:10px' });
+      add(iconBox, [seg([['svg', 'Symbols'], ['emoji', 'Emoji'], ['img', 'Picture'], ['none', 'None']], tab, function (v) { tab = v; fillArea(); }), area]);
+      function fillArea() {
+        area.innerHTML = '';
+        if (tab === 'svg') {
+          var g = h('div', { class: 'icongrid' });
+          Object.keys(TD_ICONS).forEach(function (name) {
+            if (TD_UI_ONLY.indexOf(name) >= 0) return;
+            g.appendChild(h('div', { class: 'ig' + (ic.type === 'svg' && ic.value === name ? ' on' : ''), html: tdSvg(name), onclick: function () { setIcon({ type: 'svg', value: name }); } }));
+          });
+          add(area, g);
+        } else if (tab === 'emoji') {
+          var e = h('input', { type: 'text', value: ic.type === 'emoji' ? ic.value : '', placeholder: 'Tap here, then the 🌐/😀 key', oninput: function () {
+            var v = e.value.trim();
+            if (v) { b.icon = { type: 'emoji', value: v.slice(0, 8) }; refreshPreview(); }
+          } });
+          add(area, e);
+        } else if (tab === 'img') {
+          var file = h('input', { type: 'file', accept: 'image/*', onchange: function () { if (file.files[0]) uploadPicture(file.files[0], setIcon); } });
+          add(area, [h('div', { class: 'chips' },
+            h('label', { class: 'btn small upload', style: 'margin-left:0' }, 'Choose a photo…', file),
+            b.action.type === 'launch' ? h('button', { class: 'btn small', text: 'App icon', onclick: function () { grabAppIcon(b.action.target); } }) : null),
+          h('div', { class: 'note', text: 'Square images look best. They\'re resized to 192 px and stored on the PC.' })]);
+        } else {
+          b.icon = { type: 'none' }; refreshPreview();
+        }
+      }
+      fillArea();
+    }
+
+    // ---- colour
+    function buildColor() {
+      var box = h('div');
+      var sw = h('div', { class: 'swatches' });
+      var aIn = h('input', { type: 'color', value: b.color ? b.color.a : '#cccccc' });
+      var bIn = h('input', { type: 'color', value: b.color ? b.color.b : '#888888' });
+      function pick(c) { b.color = c; refreshPreview(); draw(); }
+      function draw() {
+        sw.innerHTML = '';
+        sw.appendChild(h('div', { class: 'sw' + (!b.color ? ' on' : ''), text: 'Theme', onclick: function () { pick(null); } }));
+        KEY_COLORS.forEach(function (k) {
+          var on = b.color && b.color.a === k[1] && b.color.b === k[2];
+          sw.appendChild(h('div', { class: 'sw' + (on ? ' on' : ''), title: k[0], style: 'background:linear-gradient(180deg,' + k[1] + ',' + k[2] + ')',
+            onclick: function () { aIn.value = k[1]; bIn.value = k[2]; pick({ a: k[1], b: k[2] }); } }));
+        });
+      }
+      function custom() { if (validHex(aIn.value) && validHex(bIn.value)) pick({ a: aIn.value, b: bIn.value }); }
+      aIn.addEventListener('change', custom); aIn.addEventListener('input', custom);
+      bIn.addEventListener('change', custom); bIn.addEventListener('input', custom);
+      draw();
+      var gl = h('div', { class: 'swatches' });
+      function drawGlow() {
+        gl.innerHTML = '';
+        GLOWS.forEach(function (g) {
+          gl.appendChild(h('div', { class: 'sw' + ((b.glow || '') === g ? ' on' : ''), text: g ? '' : 'Accent', style: g ? 'background:' + g : '',
+            onclick: function () { b.glow = g || undefined; drawGlow(); refreshPreview(); } }));
+        });
+      }
+      drawGlow();
+      add(box, [sw, h('div', { class: 'row' }, h('label', { text: 'Custom (top/bottom)' }),
+        h('div', { class: 'grow', style: 'display:flex' }, aIn, h('span', { style: 'width:10px' }), bIn)),
+        h('div', { class: 'note', text: 'Custom takes #rrggbb.' }), h('h3', { text: 'Glow when on', style: 'font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:rgba(30,40,50,.55);margin:14px 0 8px' }), gl]);
+      return box;
+    }
+
+    buildAction(); buildIcon(); refreshPreview();
+    var body = [
+      prevWrap,
+      sec('Label', labelIn),
+      sec('What it does', actionBox),
+      sec('Icon', iconBox),
+      sec('Colour', buildColor()),
+      sec('Small text under the label', select(LIVE, b.live || 'auto', function (v) { b.live = v; refreshPreview(); }))
+    ];
+    var foot = [
+      !isNew ? h('button', { class: 'btn danger', style: 'margin-left:0', html: tdSvg('trash') + 'Delete', onclick: function () {
+        cfg.pages[pi].buttons[i] = null; save(); closeSheet(); render();
+      } }) : null,
+      !isNew ? h('button', { class: 'btn', html: tdSvg('move') + 'Move', onclick: function () { startMove(pi, i); } }) : null,
+      h('span', { class: 'sp' }),
+      h('button', { class: 'btn', text: 'Test', onclick: function () {
+        if (b.action.type === 'page' || b.action.type === 'none') return;
+        api('POST', 'run', { action: b.action }, 200000).then(function (r) { toast(r.ok ? (r.msg || 'Done') : r.error, !r.ok); }, function (e) { toast(e.message, true); });
+      } }),
+      h('button', { class: 'btn primary', html: tdSvg('check') + 'Save', onclick: function () {
+        if (b.action.type === 'ha' && !b.action.entity) { toast('Pick an entity first', true); return; }
+        if (b.action.type === 'launch' && !b.action.target) { toast('Pick an app or enter a path', true); return; }
+        cfg.pages[pi].buttons[i] = b; save(); closeSheet(); render();
+      } })
+    ];
+    openSheet(isNew ? 'New key' : 'Edit key', body, foot);
+  }
+  function uploadPicture(file, done) {
+    var rd = new FileReader();
+    rd.onload = function () {
+      var img = new Image();
+      img.onload = function () {
+        var S = 192, cv = document.createElement('canvas');
+        cv.width = S; cv.height = S;
+        var ctx = cv.getContext('2d'), s = Math.min(img.width, img.height);
+        ctx.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, S, S);
+        api('POST', 'icon', { data: cv.toDataURL('image/png') }, 30000).then(function (r) { done({ type: 'img', value: r.url }); },
+          function (e) { toast(e.message, true); });
+      };
+      img.onerror = function () { toast("Couldn't read that picture", true); };
+      img.src = rd.result;
+    };
+    rd.readAsDataURL(file);
+  }
+
+  // ------------------------------------------------------------------ settings
+  function openSettings() {
+    var t = cfg.theme;
+    t.custom = t.custom || { c1: '#dfe3e8', c2: '#9aa3ad', c3: '#5d6670', angle: 160 };
+    function changed() { applyTheme(); save(); }
+    var themes = h('div', { class: 'themes' });
+    function drawThemes() {
+      themes.innerHTML = '';
+      Object.keys(PRESETS).forEach(function (k) {
+        var p = PRESETS[k], c = t.custom;
+        var bg = k === 'custom' ? 'linear-gradient(' + c.angle + 'deg,' + c.c1 + ',' + c.c2 + ',' + c.c3 + ')' : p.bg;
+        var dark = k === 'custom' ? (lum(c.c1) + lum(c.c2) + lum(c.c3)) / 3 < 0.5 : p.dark;
+        themes.appendChild(h('div', { class: 'th' + (t.preset === k ? ' on' : ''), style: 'background:' + bg, onclick: function () {
+          t.preset = k;
+          if (p.accent && k !== 'custom') t.accent = p.accent;
+          drawThemes(); drawAccents(); changed(); customBox.style.display = k === 'custom' ? '' : 'none';
+        } }, h('i', { style: 'left:10px;background:linear-gradient(180deg,' + (p.ka || '#fff') + ',' + (p.kb || '#ccc') + ')' }),
+          h('i', { style: 'left:38px;background:linear-gradient(180deg,' + (p.ka || '#fff') + ',' + (p.kb || '#ccc') + ')' }),
+          h('span', { text: p.name, style: 'color:' + (dark ? '#fff' : '#1f2933') })));
+      });
+    }
+    drawThemes();
+    function colorIn(key) {
+      var i = h('input', { type: 'color', value: t.custom[key] });
+      function ch() { if (validHex(i.value)) { t.custom[key] = i.value; drawThemes(); changed(); } }
+      i.addEventListener('change', ch); i.addEventListener('input', ch);
+      return i;
+    }
+    var angle = h('input', { type: 'range', min: 0, max: 360, step: 5, value: t.custom.angle, oninput: function () { t.custom.angle = +angle.value; drawThemes(); applyTheme(); }, onchange: function () { save(); } });
+    var customBox = h('div', { style: t.preset === 'custom' ? '' : 'display:none' },
+      h('div', { class: 'row' }, h('label', { text: 'Colours' }), h('div', { class: 'grow', style: 'display:flex' }, colorIn('c1'), h('span', { style: 'width:10px' }), colorIn('c2'), h('span', { style: 'width:10px' }), colorIn('c3'))),
+      row('Angle', angle), h('div', { class: 'note', text: 'Top-left, middle and bottom-right of the background, as #rrggbb.' }));
+    var accents = h('div', { class: 'swatches' });
+    function drawAccents() {
+      accents.innerHTML = '';
+      ACCENTS.forEach(function (c) {
+        accents.appendChild(h('div', { class: 'sw' + (t.accent === c ? ' on' : ''), style: 'background:' + c, onclick: function () { t.accent = c; drawAccents(); changed(); } }));
+      });
+    }
+    drawAccents();
+    function num(opts, key) { return select(opts.map(function (n) { return [String(n), String(n)]; }), String(t[key]), function (v) { t[key] = +v; save(); render(); }); }
+
+    // home assistant
+    var haUrl = h('input', { type: 'url', placeholder: 'http://homeassistant.local:8123', autocapitalize: 'off', autocorrect: 'off' });
+    var haTok = h('input', { type: 'password', placeholder: 'Paste a long-lived access token', autocapitalize: 'off', autocorrect: 'off' });
+    var haNote = h('div', { class: 'note', text: '' });
+    var statsSel = h('div');
+    var aidaNote = h('div', { class: 'note' });
+    var srvInfo = h('div', { class: 'kv' });
+    api('GET', 'settings').then(function (s) {
+      haUrl.value = s.haUrl || '';
+      haNote.textContent = s.haToken ? 'A token is saved on the PC. Paste a new one only to replace it.' : 'No token yet. In Home Assistant: your profile > Security > Long-lived access tokens > Create token.';
+      add(statsSel, seg([['auto', 'AIDA64 if on, else built-in'], ['builtin', 'Built-in only']], s.statsSource, function (v) {
+        api('PUT', 'settings', { statsSource: v }).then(function () { toast('Saved'); });
+      }));
+      aidaNote.textContent = s.aida.source ? 'AIDA64 is sharing ' + s.aida.items + ' sensor values (' + s.aida.source + ').' :
+        'AIDA64 isn\'t sharing values yet, so the deck reads the PC directly (only while it\'s open). To use AIDA: Preferences > Hardware Monitoring > External Applications > Enable shared memory, and tick the CPU, memory and GPU utilisation items.';
+      srvInfo.innerHTML = 'Address: <b>' + location.host + '</b> · Port ' + s.port + '<br>Allowed networks: ' + s.allow.join(', ');
+    }, function (e) { haNote.textContent = e.message; });
+    function saveHa() {
+      var body = { haUrl: haUrl.value.trim() };
+      if (haTok.value.trim()) body.haToken = haTok.value.trim();
+      api('PUT', 'settings', body, 15000).then(function (r) {
+        toast(r.msg || (r.ok ? 'Saved' : r.error), !r.ok);
+        if (r.ok) { haReady = true; haCache = null; haTok.value = ''; haNote.textContent = 'A token is saved on the PC.'; pollSoon(10); }
+      }, function (e) { toast(e.message, true); });
+    }
+
+    var body = [
+      sec('Background', themes, customBox),
+      sec('Accent colour', accents),
+      sec('Key style', seg([['metal', 'Metal'], ['glass', 'Glass'], ['solid', 'Solid']], t.buttonStyle || 'metal', function (v) { t.buttonStyle = v; changed(); })),
+      sec('Layout', row('Columns', num([3, 4, 5, 6, 7, 8], 'cols')), row('Rows', num([2, 3, 4, 5], 'rows')),
+        row('Stats bar', seg([['1', 'Show'], ['0', 'Hide']], t.showStats === false ? '0' : '1', function (v) { t.showStats = v === '1'; changed(); renderStats(); })),
+        row('Labels', seg([['1', 'Show'], ['0', 'Icons only']], t.showLabels === false ? '0' : '1', function (v) { t.showLabels = v === '1'; changed(); })),
+        h('div', { class: 'note', text: 'In portrait the grid turns on its side. Making the grid smaller hides keys past the end; they come back if you make it bigger again.' })),
+      sec('Home Assistant', row('Address', haUrl), row('Token', haTok), haNote,
+        h('button', { class: 'btn primary', style: 'margin-left:0', text: 'Save & test', onclick: saveHa })),
+      sec('PC stats', statsSel, aidaNote),
+      sec('This deck', srvInfo, h('div', { class: 'note', text: 'Add to the iPad home screen from Safari\'s share button for a full-screen app. Long-press any key to edit it; tap the pencil to edit pages.' }),
+        h('button', { class: 'btn', style: 'margin-left:0', text: 'Reload', onclick: function () { location.reload(); } }))
+    ];
+    openSheet('Settings', body, null);
+  }
+
+  // ------------------------------------------------------------------ boot
+  $('#btn-edit').innerHTML = tdSvg('pencil');
+  $('#btn-settings').innerHTML = tdSvg('gear');
+  $('#btn-edit').addEventListener('click', function () { setEditing(!editing); });
+  $('#btn-settings').addEventListener('click', openSettings);
+
+  function boot() {
+    api('GET', 'config').then(function (r) {
+      cfg = r.config; haReady = r.ha; vramReady = !!r.vram;
+      var p = 0;
+      try { p = +(localStorage.getItem('td-page') || 0); } catch (e) { p = 0; }
+      page = Math.min(Math.max(0, p || 0), cfg.pages.length - 1);
+      render();
+      setOnline(true);
+      poll();
+    }, function (e) {
+      setOnline(false);
+      $('#pagename').textContent = 'Waiting for the PC…';
+      toast(e.message, true);
+      setTimeout(boot, 4000);
+    });
+  }
+  boot();
+})();

@@ -1,0 +1,93 @@
+# TapDeck
+
+A stream-deck style control panel for a Windows PC, used from a tablet's web browser. It was built
+for an old iPad Air (iOS 12 Safari), so the front-end is plain ES2017 and runs on almost anything.
+
+- Media keys, volume, mute speakers / microphone (keys light up when muted)
+- **Keep on top**: pin the front window above everything (the key shows which app), unpin all
+- Lock PC, monitors off, show desktop, Task Manager, any keyboard shortcut
+- Open apps (searchable Start-menu list, and the app's own icon is grabbed automatically), files,
+  websites (opened on the PC) or run a PowerShell command
+- **Home Assistant**: toggle lights, switches, fans, covers, scenes, scripts, with live on/off state
+- Live stats bar: CPU, RAM, VRAM, GPU load and temperatures (from AIDA64 if it's running,
+  otherwise read directly, and only while the deck is open)
+- Multiple pages, swipe left/right between them
+- Everything is edited on the tablet: long-press a key, pick an action, an icon (built-in symbols,
+  emoji, a photo, or the app's icon) and colours
+- Themes: Silver, Titanium, Graphite, Ocean, Forest, Ember, Sunrise, Midnight or your own
+  3-colour gradient; Metal, Glass or Solid keys; any grid size
+
+## Requirements
+- Windows 10 or 11
+- Python 3.9 or newer
+- A tablet or phone on the same network (or a VPN like ZeroTier/Tailscale)
+
+## Install
+```powershell
+git clone https://github.com/MilitantTurtle/tapdeck.git
+cd tapdeck
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.\start.ps1
+```
+Then open `http://<your-PC's-IP>:8686` on the tablet. On an iPad: Share > **Add to Home Screen**
+for a full-screen app with its own icon.
+
+### Firewall
+Windows blocks incoming connections by default. In an **admin** PowerShell:
+```powershell
+New-NetFirewallRule -DisplayName "TapDeck" -Direction Inbound -Protocol TCP -LocalPort 8686 -RemoteAddress LocalSubnet -Profile Private -Action Allow
+```
+
+### Home Assistant
+In Home Assistant, open your profile > Security > **Long-lived access tokens** > Create token. On
+the deck, open Settings (gear) > Home Assistant, enter your HA address and the token, and press
+**Save & test**. The token stays on the PC in `data/settings.json` and is never sent back to the
+tablet. Then long-press an empty slot on any page and choose *Home Assistant* to add entities.
+
+### AIDA64 (optional)
+If AIDA64 is running, TapDeck can read its sensor values instead of polling the hardware itself:
+Preferences > Hardware Monitoring > External Applications > tick *Enable shared memory*, and tick
+CPU Utilization, Memory Utilization, Used Memory, Free Memory, GPU Utilization and the GPU
+dedicated/used memory items. Settings > PC stats shows which source is in use. Without AIDA64,
+TapDeck uses psutil and NVIDIA's NVML.
+
+## Running
+- `start.ps1` starts the server hidden; `start.ps1 -Restart` restarts it; `stop.ps1` stops it.
+- `install-startup.ps1` adds a Startup-folder shortcut so it starts at logon
+  (`install-startup.ps1 -Remove` deletes it).
+- Log: `data/tapdeck.log`.
+
+## Using it
+- Swipe left/right to change page (arrow keys on a PC browser).
+- **Long-press any key** to edit it, or long-press an empty slot to add one.
+- The **pencil** turns on edit mode: tap keys to edit them, and rename, add, delete or reorder pages.
+  In a key's editor, **Move** lets you tap another slot, on any page, to swap with it.
+
+## Settings file
+`data/settings.json` is created on first run. Things you may want to change:
+
+| Key | Default | What it does |
+|---|---|---|
+| `port` | `8686` | Port the deck is served on |
+| `allow` | private ranges + localhost | Networks allowed to connect (CIDR list). Narrow it to your LAN/VPN subnets. |
+| `haBlocklist` | `[]` | Home Assistant entities that can never be shown or controlled from the deck, e.g. a plug that powers the PC itself |
+| `statsSource` | `auto` | `auto` (AIDA64 if available) or `builtin` |
+| `vramCleaner` | `""` | Optional: folder of a VRAM Cleaner install (`VramCleaner.ps1`); enables its keys |
+
+Restart the server after editing it. Your pages and keys are in `data/config.json` (the previous
+save is kept as `config.json.bak`).
+
+## Security
+Anyone who can reach the port can press any key, including *PowerShell command* keys, and there is
+no login. Keep it on a trusted network: leave the firewall rule limited to your local subnet and
+keep `allow` narrow.
+
+## Files
+`server.py` (HTTP server and API), `winactions.py` (audio, keys, windows, app list),
+`stats.py` (AIDA64 shared memory/registry, fallback psutil + NVML), `appicons.py` (shell icons to
+PNG), `defaults.py` (first-run pages and settings), `web/` (front-end, plain ES2017 for iOS 12
+Safari: no `?.`, `??` or flex `gap`), `tools/make_icons.py` (home-screen icon).
+
+## License
+GPL-3.0. See [LICENSE](LICENSE).

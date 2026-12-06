@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TapDeck">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#8e959e">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" type="image/png" href="/icon-180.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<title>TapDeck</title>
+<link rel="stylesheet" href="/style.css?v={{v}}">
+</head>
+<body>
+<div id="bg"></div>
+<div id="app">
+  <header id="hdr">
+    <div id="hdr-left">
+      <div id="pagename"></div>
+      <div id="dots"></div>
+    </div>
+    <div id="statsbar"></div>
+    <div id="hdr-right">
+      <span id="conn" title="Connection to the PC"></span>
+      <button id="btn-edit" class="hbtn" aria-label="Edit"></button>
+      <button id="btn-settings" class="hbtn" aria-label="Settings"></button>
+    </div>
+  </header>
+  <div id="editbar" class="hidden"></div>
+  <main id="deck"><div id="track"></div></main>
+</div>
+<div id="toast"></div>
+<div id="sheet-wrap" class="hidden"><div id="sheet"></div></div>
+<script src="/icons.js?v={{v}}"></script>
+<script src="/app.js?v={{v}}"></script>
+</body>
+</html>
