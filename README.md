@@ -3,6 +3,8 @@
 A stream-deck style control panel for a Windows PC, used from a tablet's web browser. It was built
 for an old iPad Air (iOS 12 Safari), so the front-end is plain ES2017 and runs on almost anything.
 
+![TapDeck on a tablet: PC page](docs/pc-silver.png)
+
 - Media keys, volume, mute speakers / microphone (keys light up when muted)
 - **Keep on top**: pin the front window above everything (the key shows which app), unpin all
 - Lock PC, monitors off, show desktop, Task Manager, any keyboard shortcut
@@ -16,6 +18,15 @@ for an old iPad Air (iOS 12 Safari), so the front-end is plain ES2017 and runs o
   emoji, a photo, or the app's icon) and colours
 - Themes: Silver, Titanium, Graphite, Ocean, Forest, Ember, Sunrise, Midnight or your own
   3-colour gradient; Metal, Glass or Solid keys; any grid size
+
+| | |
+|---|---|
+| ![Home Assistant page](docs/home-graphite.png) | ![Apps page](docs/apps-ocean.png) |
+| Home Assistant page (Graphite theme) | Apps page (Ocean theme, Glass keys) |
+| ![Settings](docs/settings.png) | ![Editing a key](docs/editor.png) |
+| Settings: themes, colours and layout | Editing a key on the tablet |
+
+<sub>Screenshots use demo data.</sub>
 
 ## Requirements
 - Windows 10 or 11
