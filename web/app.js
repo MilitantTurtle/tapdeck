@@ -41,7 +41,7 @@
   var ACCENTS = ['#22a6c9', '#2f9fe0', '#60a5fa', '#5eead4', '#22c55e', '#a3e635', '#fbbf24', '#f97316', '#ef4444', '#ec4899', '#ffffff', '#1f2933'];
   var GLOWS = ['', '#ffb547', '#ffe08a', '#5ad1e6', '#22c55e', '#60a5fa', '#ff6b6b', '#ffffff'];
 
-  var cfg = null, haReady = false, vramReady = false, live = {}, page = 0, editing = false, moving = null, online = true;
+  var cfg = null, cfgRev = 0, saving = 0, haReady = false, vramReady = false, live = {}, page = 0, editing = false, moving = null, online = true;
   var deck = document.getElementById('deck'), track = document.getElementById('track');
   var W = 0;
 
@@ -123,7 +123,20 @@
     cfg.pages.forEach(function (p) { while (p.buttons.length < n) p.buttons.push(null); });
   }
   function save() {
-    return api('PUT', 'config', cfg).catch(function (e) { toast('Not saved: ' + e.message, true); });
+    saving++;
+    return api('PUT', 'config', cfg).then(function (r) {
+      if (r && r.rev) cfgRev = r.rev;
+    }, function (e) { toast('Not saved: ' + e.message, true); }).then(function () { saving--; });
+  }
+  // Another device saved: pick up its changes, unless this one is in the middle of editing.
+  function reloadConfig() {
+    return api('GET', 'config').then(function (r) {
+      cfg = r.config; cfgRev = r.rev; haReady = r.ha; vramReady = !!r.vram;
+      render();
+    });
+  }
+  function busyEditing() {
+    return saving > 0 || editing || moving || $('#sheet-wrap').className.indexOf('hidden') < 0;
   }
 
   // ------------------------------------------------------------------ theme
@@ -364,6 +377,7 @@
     api('GET', 'state' + (ents.length ? '?ha=' + encodeURIComponent(ents.join(',')) : ''), null, 6000).then(function (s) {
       live = s;
       setOnline(true);
+      if (s.rev && cfgRev && s.rev !== cfgRev && !busyEditing()) return reloadConfig();
       updateLive();
       renderStats();
     }, function () { setOnline(false); }).then(function () { polling = false; pollSoon(online ? 2000 : 4000); });
@@ -936,7 +950,7 @@
 
   function boot() {
     api('GET', 'config').then(function (r) {
-      cfg = r.config; haReady = r.ha; vramReady = !!r.vram;
+      cfg = r.config; cfgRev = r.rev; haReady = r.ha; vramReady = !!r.vram;
       var p = 0;
       try { p = +(localStorage.getItem('td-page') || 0); } catch (e) { p = 0; }
       page = Math.min(Math.max(0, p || 0), cfg.pages.length - 1);

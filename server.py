@@ -66,6 +66,8 @@ settings = load_json(SETTINGS_PATH, DEFAULT_SETTINGS)
 for k, v in DEFAULT_SETTINGS.items():
     settings.setdefault(k, v)
 config = load_json(CONFIG_PATH, DEFAULT_CONFIG)
+# Bumped on every save; open decks compare it while polling and reload when another device changed something.
+config_rev = int(time.time() * 1000)
 stats = Stats()
 stats.source_pref = settings.get("statsSource", "auto")
 ALLOW = [ipaddress.ip_network(n, strict=False) for n in settings["allow"]]
@@ -286,15 +288,18 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def api(self, method, ep, q):
+        global config_rev
         if ep == "config" and method == "GET":
-            return self.send(200, {"config": config, "ha": ha.ready(), "vram": bool(settings.get("vramCleaner"))})
+            return self.send(200, {"config": config, "rev": config_rev, "ha": ha.ready(),
+                                   "vram": bool(settings.get("vramCleaner"))})
         if ep == "config" and method == "PUT":
             new = self.body()
             check_config(new)
             config.clear()
             config.update(new)
+            config_rev += 1
             save_json(CONFIG_PATH, config, backup=True)
-            return self.send(200, {"ok": True})
+            return self.send(200, {"ok": True, "rev": config_rev})
         if ep == "run" and method == "POST":
             a = self.body().get("action") or {}
             t0 = time.time()
@@ -393,7 +398,7 @@ def check_config(c):
 
 
 def get_state(q):
-    out = {"t": time.time()}
+    out = {"t": time.time(), "rev": config_rev}
     try:
         out["stats"] = stats.get()
     except Exception as e:
