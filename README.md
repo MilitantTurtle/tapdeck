@@ -70,6 +70,8 @@ TapDeck uses psutil and NVIDIA's NVML.
 - `install-startup.ps1` adds a Startup-folder shortcut so it starts at logon
   (`install-startup.ps1 -Remove` deletes it).
 - Log: `data/tapdeck.log`.
+- After an update, open decks pick up the new version by themselves. A home-screen app on an iPad
+  shows a download button in the header instead; tap it to load the update.
 
 ## Using it
 - Swipe left/right to change page (arrow keys on a PC browser).

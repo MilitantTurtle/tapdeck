@@ -473,13 +473,14 @@
   function offerUpdate(v) {
     var tried = null;
     try { tried = localStorage.getItem('td-update'); } catch (e) { /* private mode */ }
-    if (tried !== v && Date.now() - shownAt > 5000) {
+    // In an iPad home-screen app, never navigate by itself: show the update button and let a tap do it.
+    if (!navigator.standalone && tried !== v && Date.now() - shownAt > 5000) {
       try { localStorage.setItem('td-update', v); } catch (e) { /* private mode */ }
       loadVersion(v);
       return;
     }
     var btn = $('#btn-update');
-    if (tried === v && btn.className.indexOf('hidden') >= 0) {
+    if ((navigator.standalone || tried === v) && btn.className.indexOf('hidden') >= 0) {
       btn.innerHTML = tdSvg('download');
       btn.className = 'hbtn active';
       btn.onclick = function () { loadVersion(v); };
