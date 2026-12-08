@@ -70,8 +70,9 @@ TapDeck uses psutil and NVIDIA's NVML.
 - `install-startup.ps1` adds a Startup-folder shortcut so it starts at logon
   (`install-startup.ps1 -Remove` deletes it).
 - Log: `data/tapdeck.log`.
-- After an update, open decks pick up the new version by themselves. A home-screen app on an iPad
-  shows a download button in the header instead; tap it to load the update.
+- After an update, open decks pick up the new version by themselves within a few seconds. The page you
+  open (`/`) is a small shell that never reloads; the deck runs inside it, so a home-screen app on an
+  iPad updates without going blank. If the PC can't be reached it says so and keeps retrying.
 
 ## Using it
 - Swipe left/right to change page (arrow keys on a PC browser).
@@ -102,7 +103,8 @@ keep `allow` narrow.
 ## Files
 `server.py` (HTTP server and API), `winactions.py` (audio, keys, windows, app list),
 `stats.py` (AIDA64 shared memory/registry, fallback psutil + NVML), `appicons.py` (shell icons to
-PNG), `defaults.py` (first-run pages and settings), `web/` (front-end, plain ES2017 for iOS 12
+PNG), `defaults.py` (first-run pages and settings), `web/index.html` (the shell), `web/app.html` +
+`web/app.js` (the deck), `web/` (front-end, plain ES2017 for iOS 12
 Safari: no `?.`, `??` or flex `gap`), `tools/make_icons.py` (home-screen icon).
 
 ## License

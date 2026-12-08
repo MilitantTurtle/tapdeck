@@ -243,7 +243,7 @@ class Handler(BaseHTTPRequestHandler):
         ext = os.path.splitext(path)[1].lower()
         with open(path, "rb") as f:
             data = f.read()
-        if path.endswith("index.html"):
+        if path.endswith(".html"):
             data = data.replace(b"{{v}}", web_version().encode())
         self.send(200, data, MIME.get(ext, "application/octet-stream"),
                   {"Cache-Control": cache} if cache else None)
@@ -269,10 +269,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api(method, path[5:], q)
             if method != "GET":
                 return self.err(405, "Method not allowed")
-            if path in ("/", "/index.html"):
+            if path in ("/", "/index.html"):  # the shell; the deck itself is app.html, loaded inside it
                 log.info("page load from %s (%s) %s", self.client_address[0], self.path,
                          (self.headers.get("User-Agent") or "")[:90])
                 return self.file(os.path.join(WEB, "index.html"))
+            if path == "/app.html":
+                return self.file(os.path.join(WEB, "app.html"))
             if path.startswith("/icons/"):
                 name = os.path.basename(path)
                 p = os.path.join(ICONS, name)

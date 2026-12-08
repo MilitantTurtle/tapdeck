@@ -47,7 +47,11 @@
   var deck = document.getElementById('deck'), track = document.getElementById('track');
   var W = 0;
 
-  if (window.navigator.standalone) document.documentElement.className += ' standalone';
+  // The shell (index.html) hosts the deck in a frame and swaps in new versions without navigating.
+  var shell = null;
+  try { if (window.parent !== window && window.parent.tdShell) shell = window.parent.tdShell; } catch (e) { shell = null; }
+  var STANDALONE = !!(window.navigator.standalone || (shell && shell.standalone));
+  if (STANDALONE) document.documentElement.className += ' standalone';
 
   // ------------------------------------------------------------------ helpers
   function $(s, r) { return (r || document).querySelector(s); }
@@ -161,6 +165,7 @@
     // page colour under the gradient: the gradient's last colour, so any uncovered strip blends in
     var hexes = String(bg).match(/#[0-9a-f]{6}/gi);
     root.setProperty('--bgend', hexes ? hexes[hexes.length - 1] : '#7d858f');
+    if (shell && shell.bg) shell.bg(hexes ? hexes[hexes.length - 1] : '#7d858f');
     root.setProperty('--ka', ka);
     root.setProperty('--kb', kb);
     root.setProperty('--kt', kt);
@@ -464,23 +469,22 @@
       renderStats();
     }, function () { setOnline(false); }).then(function () { polling = false; pollSoon(online ? 2000 : 4000); });
   }
-  // Loading new code. iOS 12 home-screen apps can end up on a blank page if they reload the moment
-  // they come back on screen, so: wait until the deck has been showing for a few seconds, open a fresh
-  // address rather than reload(), and try each version only once; after that, offer a button instead.
+  // Loading new code. Inside the shell, only the frame reloads, so it's safe to do by itself. Without the
+  // shell, an iOS 12 home-screen app can end up on a blank page after a reload, so there it waits for a
+  // tap. Each version is tried once by itself; after that, the update button is offered instead.
   var shownAt = Date.now();
   document.addEventListener('visibilitychange', function () { if (!document.hidden) shownAt = Date.now(); });
-  function loadVersion(v) { location.replace(location.pathname + '?u=' + v); }
+  function loadVersion(v) { if (shell) shell.load(v); else location.replace(location.pathname + '?u=' + v); }
   function offerUpdate(v) {
     var tried = null;
     try { tried = localStorage.getItem('td-update'); } catch (e) { /* private mode */ }
-    // In an iPad home-screen app, never navigate by itself: show the update button and let a tap do it.
-    if (!navigator.standalone && tried !== v && Date.now() - shownAt > 5000) {
+    if ((shell || !STANDALONE) && tried !== v && Date.now() - shownAt > 3000) {
       try { localStorage.setItem('td-update', v); } catch (e) { /* private mode */ }
       loadVersion(v);
       return;
     }
     var btn = $('#btn-update');
-    if ((navigator.standalone || tried === v) && btn.className.indexOf('hidden') >= 0) {
+    if ((tried === v || (STANDALONE && !shell)) && btn.className.indexOf('hidden') >= 0) {
       btn.innerHTML = tdSvg('download');
       btn.className = 'hbtn active';
       btn.onclick = function () { loadVersion(v); };
@@ -1122,6 +1126,7 @@
       page = Math.min(Math.max(0, p || 0), cfg.pages.length - 1);
       render();
       setOnline(true);
+      if (shell && shell.ready) shell.ready();
       poll();
     }, function (e) {
       setOnline(false);
