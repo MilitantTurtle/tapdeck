@@ -115,6 +115,8 @@ class HA:
         if entity in HA_BLOCKLIST:
             raise RuntimeError("%s is blocked on this deck" % entity)
         domain = entity.split(".", 1)[0]
+        if service == "info":
+            return None  # display-only key
         if "." in service:
             sdomain, sname = service.split(".", 1)
         else:
@@ -333,9 +335,23 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self.send(200, {"ok": False, "error": str(e), "entities": []})
             keep = ("light", "switch", "fan", "cover", "button", "input_button", "input_boolean", "script",
-                    "scene", "media_player", "lock", "climate", "automation", "vacuum", "humidifier", "siren")
-            ents = [{"id": k, "name": v.get("attributes", {}).get("friendly_name") or k, "state": v.get("state")}
-                    for k, v in st.items() if k.split(".")[0] in keep]
+                    "scene", "media_player", "lock", "climate", "automation", "vacuum", "humidifier", "siren",
+                    # display-only ("Show info") keys
+                    "sensor", "binary_sensor", "calendar", "weather", "input_number", "input_text", "input_select",
+                    "input_datetime", "number", "select", "counter", "sun", "person", "device_tracker", "todo")
+            ents = []
+            for k, v in st.items():
+                if k.split(".")[0] not in keep:
+                    continue
+                attrs = v.get("attributes", {})
+                e = {"id": k, "name": attrs.get("friendly_name") or k, "state": v.get("state")}
+                if attrs.get("unit_of_measurement"):
+                    e["unit"] = attrs["unit_of_measurement"]
+                if attrs.get("message"):
+                    e["msg"] = attrs["message"]
+                if attrs.get("device_class"):
+                    e["dc"] = attrs["device_class"]
+                ents.append(e)
             ents.sort(key=lambda e: (e["id"].split(".")[0], e["name"].lower()))
             return self.send(200, {"ok": True, "entities": ents})
         if ep == "settings" and method == "GET":
@@ -397,6 +413,20 @@ def check_config(c):
                 raise ValueError("%s can't be put on the deck" % a.get("entity"))
 
 
+HA_ATTRS = (("unit_of_measurement", "unit"), ("device_class", "dc"), ("start_time", "start"), ("message", "msg"),
+            ("temperature", "temp"), ("temperature_unit", "tunit"))
+
+
+def ha_brief(entity, s):
+    """The bits of an entity's state a key needs to show it."""
+    attrs = s.get("attributes", {})
+    d = {"state": s["state"], "name": attrs.get("friendly_name", entity)}
+    for src, dst in HA_ATTRS:
+        if attrs.get(src) is not None:
+            d[dst] = attrs[src]
+    return d
+
+
 def get_state(q):
     out = {"t": time.time(), "rev": config_rev}
     try:
@@ -415,9 +445,7 @@ def get_state(q):
     if want:
         try:
             st = ha.states()
-            out["ha"] = {e: {"state": st[e]["state"],
-                             "name": st[e].get("attributes", {}).get("friendly_name", e)}
-                         for e in want if e in st}
+            out["ha"] = {e: ha_brief(e, st[e]) for e in want if e in st}
         except Exception as e:
             out["haError"] = str(e)
     return out

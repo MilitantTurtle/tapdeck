@@ -168,6 +168,7 @@
     var cls = document.body.className.replace(/\b(metal|glass|solid|dark|nolabels|editing)\b/g, '').trim();
     document.body.className = cls + ' ' + (t.buttonStyle || 'metal') + (dark ? ' dark' : '') + (t.showLabels === false ? ' nolabels' : '') + (editing ? ' editing' : '');
     $('#statsbar').style.display = t.showStats === false ? 'none' : '';
+    $('#statsbar').style.justifyContent = { left: 'flex-start', right: 'flex-end' }[t.statsAlign] || 'center';
   }
 
   // ------------------------------------------------------------------ rendering
@@ -191,6 +192,7 @@
     face.innerHTML = '<div class="led"></div><div class="ic">' + iconHtml(b.icon) + '</div><div class="lbl"></div><div class="sub"></div>';
     $('.lbl', face).textContent = b.label || '';
     styleKey(el, b);
+    if (isInfo(b)) el.className += ' info';
     if (isToggle(b)) el.className += ' toggle';
     return el;
   }
@@ -285,7 +287,7 @@
       case 'ha':
         var st = (live.ha || {})[a.entity];
         if (!st) return haReady ? '' : 'Set up HA';
-        return prettyState(st.state);
+        return isInfo(b) ? haValue(a.entity, st) : prettyState(st.state);
     }
     return '';
   }
@@ -293,6 +295,64 @@
     var m = { on: 'On', off: 'Off', open: 'Open', closed: 'Closed', opening: 'Opening…', closing: 'Closing…', playing: 'Playing',
       paused: 'Paused', idle: 'Idle', unavailable: 'Unavailable', unknown: '—', locked: 'Locked', unlocked: 'Unlocked' };
     return m[s] || (s && s.length < 20 ? s : '');
+  }
+  // ---- Home Assistant "Show info" keys (sensors, bin calendars, energy, weather…)
+  var INFO_DOMAINS = ['sensor', 'binary_sensor', 'calendar', 'weather', 'input_number', 'input_text', 'input_select',
+    'input_datetime', 'number', 'select', 'counter', 'sun', 'person', 'device_tracker', 'todo'];
+  var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var MONEY = { GBP: '£', EUR: '€', USD: '$' };
+  function isInfo(b) { var a = b.action || {}; return a.type === 'ha' && a.service === 'info'; }
+  function parseWhen(s) { // "2026-12-08", "2026-12-08 00:00:00", ISO with a time zone
+    var m = /^(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d))?/.exec(s || '');
+    if (!m) return null;
+    if (/(Z|[+-]\d\d:?\d\d)$/.test(s) && m[4] !== undefined) {
+      var d = new Date(s.replace(' ', 'T'));
+      if (!isNaN(d.getTime())) return d;
+    }
+    return new Date(+m[1], m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0));
+  }
+  function daysAway(d) {
+    var n = new Date(), t0 = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+    return Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - t0) / 864e5);
+  }
+  function dayText(d) {
+    var n = daysAway(d), t;
+    if (n === 0) t = 'Today'; else if (n === 1) t = 'Tomorrow'; else if (n === -1) t = 'Yesterday';
+    else if (n > 1 && n < 7) t = DAYS[d.getDay()];
+    else t = DAYS[d.getDay()].slice(0, 3) + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()];
+    if (d.getHours() || d.getMinutes()) t += ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+    return t;
+  }
+  function fmtNum(v) {
+    var x = Math.abs(v);
+    return x >= 100 ? v.toFixed(0) : x >= 10 ? v.toFixed(1) : String(+v.toFixed(2));
+  }
+  function niceText(s) {
+    s = String(s).replace(/_/g, ' ');
+    s = s.charAt(0).toUpperCase() + s.slice(1);
+    return s.length > 40 ? s.slice(0, 39) + '…' : s;
+  }
+  function haValue(entity, st) {
+    var dom = entity.split('.')[0], s = st.state;
+    if (s === 'unavailable' || s === 'unknown' || s === '') return s === 'unavailable' ? 'Unavailable' : '—';
+    if (dom === 'calendar') { // e.g. a bin collection: when is the next one
+      if (s === 'on') return 'Today';
+      var c = parseWhen(st.start);
+      return c ? dayText(c) : 'Nothing coming up';
+    }
+    if (dom === 'weather') return niceText(s.replace('partlycloudy', 'partly cloudy')) + (st.temp !== undefined ? ' · ' + Math.round(st.temp) + '°' : '');
+    if (st.dc === 'timestamp' || st.dc === 'date' || dom === 'input_datetime') {
+      var d = parseWhen(s);
+      if (d) return dayText(d);
+    }
+    if (dom === 'binary_sensor' || dom === 'person' || dom === 'device_tracker') return prettyState(s) || niceText(s);
+    if (/^-?\d+(\.\d+)?$/.test(s)) {
+      var v = parseFloat(s), u = st.unit || '';
+      if (MONEY[u] || st.dc === 'monetary') return (MONEY[u] || '') + v.toFixed(2) + (MONEY[u] ? '' : ' ' + u);
+      return fmtNum(v) + (u ? (u === '%' || u.charAt(0) === '°' ? '' : ' ') + u : '');
+    }
+    return niceText(s) + (st.unit ? ' ' + st.unit : '');
   }
   function autoLive(b) {
     var a = b.action || {};
@@ -302,7 +362,7 @@
       if (a.name === 'topmost') return 'fg';
       if (a.name === 'vram_auto') return 'vram';
     }
-    if (a.type === 'ha' && isToggle(b)) return 'ha';
+    if (a.type === 'ha' && (isToggle(b) || isInfo(b))) return 'ha';
     return 'none';
   }
   function keyState(b) {
@@ -316,6 +376,11 @@
       var st = (live.ha || {})[a.entity];
       if (!st) return '';
       if (st.state === 'unavailable') return 'na';
+      if (isInfo(b)) { // light up a bin calendar on the day before and the day of; binary sensors when on
+        var dom = a.entity.split('.')[0];
+        if (dom === 'calendar') { var w = parseWhen(st.start); return st.state === 'on' || (w && daysAway(w) >= 0 && daysAway(w) <= 1) ? 'on' : ''; }
+        return dom === 'binary_sensor' && st.state === 'on' ? 'on' : '';
+      }
       if (isToggle(b) && ['on', 'open', 'opening', 'playing', 'unlocked', 'heat', 'cool'].indexOf(st.state) >= 0) return 'on';
     }
     return '';
@@ -346,6 +411,16 @@
       }
     });
   }
+  // Stats bar items in the user's order; theme.stats = [{id, on}]
+  var STAT_DEFS = [['cpu', 'CPU load and temperature'], ['ram', 'RAM used'], ['vram', 'VRAM used'], ['gpu', 'GPU load and temperature']];
+  function statList(t) {
+    var out = [], seen = {};
+    (Array.isArray(t.stats) ? t.stats : []).forEach(function (x) {
+      if (x && !seen[x.id] && STAT_DEFS.some(function (d) { return d[0] === x.id; })) { seen[x.id] = 1; out.push({ id: x.id, on: x.on !== false }); }
+    });
+    STAT_DEFS.forEach(function (d) { if (!seen[d[0]]) out.push({ id: d[0], on: true }); });
+    return out;
+  }
   function renderStats() {
     var s = live.stats, bar = $('#statsbar');
     if (!s || cfg.theme.showStats === false) { bar.innerHTML = ''; return; }
@@ -355,10 +430,13 @@
         Math.max(2, Math.min(100, pct)) + '%"></span></div>' : '') + '<span class="v">' + text + '</span></div>';
     }
     var html = '';
-    if (s.cpu !== undefined) html += item('CPU', s.cpu, Math.round(s.cpu) + '%' + (s.cpuTemp !== undefined ? ' · ' + Math.round(s.cpuTemp) + '°' : ''));
-    if (s.ram) html += item('RAM', s.ram.total ? s.ram.used / s.ram.total * 100 : null, fmtGB(s.ram.used) + '/' + fmtGB(s.ram.total) + ' GB');
-    if (s.vram) html += item('VRAM', s.vram.total ? s.vram.used / s.vram.total * 100 : null, fmtGB(s.vram.used) + '/' + fmtGB(s.vram.total) + ' GB');
-    if (s.gpu !== undefined) html += item('GPU', s.gpu, Math.round(s.gpu) + '%' + (s.gpuTemp !== undefined ? ' · ' + Math.round(s.gpuTemp) + '°' : ''));
+    statList(cfg.theme).forEach(function (x) {
+      if (!x.on) return;
+      if (x.id === 'cpu' && s.cpu !== undefined) html += item('CPU', s.cpu, Math.round(s.cpu) + '%' + (s.cpuTemp !== undefined ? ' · ' + Math.round(s.cpuTemp) + '°' : ''));
+      if (x.id === 'ram' && s.ram) html += item('RAM', s.ram.total ? s.ram.used / s.ram.total * 100 : null, fmtGB(s.ram.used) + '/' + fmtGB(s.ram.total) + ' GB');
+      if (x.id === 'vram' && s.vram) html += item('VRAM', s.vram.total ? s.vram.used / s.vram.total * 100 : null, fmtGB(s.vram.used) + '/' + fmtGB(s.vram.total) + ' GB');
+      if (x.id === 'gpu' && s.gpu !== undefined) html += item('GPU', s.gpu, Math.round(s.gpu) + '%' + (s.gpuTemp !== undefined ? ' · ' + Math.round(s.gpuTemp) + '°' : ''));
+    });
     bar.innerHTML = html;
   }
   function haOnPage() {
@@ -401,6 +479,12 @@
       return;
     }
     if (a.type === 'none' || !a.type) return;
+    if (isInfo(b)) {
+      var ist = (live.ha || {})[a.entity];
+      toast((b.label || a.entity) + ': ' + (ist ? haValue(a.entity, ist) : 'no data yet'));
+      pollSoon(10);
+      return;
+    }
     if (el.className.indexOf('busy') >= 0) return;
     el.classList.add('busy');
     // optimistic flip for toggles
@@ -705,7 +789,7 @@
     }
     function buildHa(a) {
       var svcSel = select([['toggle', 'Toggle'], ['turn_on', 'Turn on'], ['turn_off', 'Turn off'], ['press', 'Press (buttons)'],
-        ['open_cover', 'Open (covers)'], ['close_cover', 'Close (covers)']], a.service || 'toggle', function (v) { a.service = v; refreshPreview(); });
+        ['open_cover', 'Open (covers)'], ['close_cover', 'Close (covers)'], ['info', 'Show info (sensors, bins, energy…)']], a.service || 'toggle', function (v) { a.service = v; refreshPreview(); });
       if (!haReady) {
         add(actionBox, h('div', { class: 'note', html: '<b>Home Assistant isn\'t connected yet.</b> Add the address and a long-lived token in Settings first.' }));
       }
@@ -721,15 +805,22 @@
           list.appendChild(h('div', { class: 'it' + (a.entity === e.id ? ' on' : ''), onclick: function () {
             a.entity = e.id; cur.textContent = 'Selected: ' + e.id;
             var dom = e.id.split('.')[0];
+            var info = INFO_DOMAINS.indexOf(dom) >= 0;
             if (dom === 'button' || dom === 'input_button') { a.service = 'press'; svcSel.value = 'press'; }
-            else if (a.service === 'press') { a.service = 'toggle'; svcSel.value = 'toggle'; }
-            labelIn.value = e.name; b.label = e.name;
+            else if (info) { a.service = 'info'; svcSel.value = 'info'; }
+            else if (a.service === 'press' || a.service === 'info') { a.service = 'toggle'; svcSel.value = 'toggle'; }
+            labelIn.value = dom === 'calendar' && e.msg ? e.msg : e.name; b.label = labelIn.value;
             var ic = { light: 'bulb', switch: 'power', fan: 'fan', cover: 'curtain', button: 'power', input_boolean: 'power', script: 'bolt',
-              scene: 'star', media_player: 'tv', lock: 'lock', climate: 'thermo', vacuum: 'home' }[dom];
+              scene: 'star', media_player: 'tv', lock: 'lock', climate: 'thermo', vacuum: 'home', weather: 'cloud', sun: 'sun',
+              person: 'home', device_tracker: 'home', calendar: 'star', todo: 'check' }[dom] || (info ? 'pulse' : '');
+            var txt = e.id.split('.')[1] + ' ' + e.name;
+            if (/(^|[^a-z])bins?([^a-z]|$)|waste|recycl|refuse|rubbish|garbage/i.test(txt)) ic = 'trash';
+            else if (info && (/energy|power|monetary/.test(e.dc || '') || /kwh|wh$|^w$/i.test(e.unit || '') || /energy|tariff|electric/i.test(txt))) ic = 'bolt';
+            else if (info && (e.dc === 'temperature' || /°/.test(e.unit || ''))) ic = 'thermo';
             if (ic && (!b.icon || b.icon.type === 'svg')) b.icon = { type: 'svg', value: /light|lamp/i.test(e.name) && dom === 'switch' ? 'bulb' : ic };
             if (dom === 'light' || /light|lamp/i.test(e.name)) b.glow = b.glow || '#ffb547';
             fill(); refreshPreview(); buildIcon();
-          } }, h('span', { text: e.name }), h('span', { class: 'meta', text: e.id + ' · ' + e.state })));
+          } }, h('span', { text: e.name }), h('span', { class: 'meta', text: e.id + ' · ' + e.state + (e.unit ? ' ' + e.unit : '') })));
         });
         if (!n) list.appendChild(h('div', { class: 'empty', text: haCache ? 'No match' : 'Loading…' }));
       }
@@ -925,6 +1016,30 @@
       }, function (e) { toast(e.message, true); });
     }
 
+    // stats bar: order, which items, where
+    var statsBox = h('div');
+    function drawStatsBox() {
+      statsBox.innerHTML = '';
+      var list = statList(t);
+      list.forEach(function (x, i) {
+        var name = STAT_DEFS.filter(function (d) { return d[0] === x.id; })[0][1];
+        function move(dir) {
+          var j = i + dir;
+          if (j < 0 || j >= list.length) return;
+          var tmp = list[i]; list[i] = list[j]; list[j] = tmp;
+          t.stats = list; changed(); renderStats(); drawStatsBox();
+        }
+        add(statsBox, h('div', { class: 'pagerow' },
+          h('span', { style: 'flex:1;font-size:15px', text: name }),
+          h('div', { style: 'width:150px' }, seg([['1', 'Show'], ['0', 'Hide']], x.on ? '1' : '0', function (v) {
+            x.on = v === '1'; t.stats = list; changed(); renderStats();
+          })),
+          h('button', { class: 'btn icon', html: tdSvg('up'), 'aria-label': 'Move up', disabled: i === 0, onclick: function () { move(-1); } }),
+          h('button', { class: 'btn icon', html: tdSvg('down'), 'aria-label': 'Move down', disabled: i === list.length - 1, onclick: function () { move(1); } })));
+      });
+    }
+    drawStatsBox();
+
     var body = [
       sec('Background', themes, customBox),
       sec('Accent colour', accents),
@@ -935,6 +1050,9 @@
         h('div', { class: 'note', text: 'In portrait the grid turns on its side. Making the grid smaller hides keys past the end; they come back if you make it bigger again.' })),
       sec('Home Assistant', row('Address', haUrl), row('Token', haTok), haNote,
         h('button', { class: 'btn primary', style: 'margin-left:0', text: 'Save & test', onclick: saveHa })),
+      sec('Stats bar', row('Position', seg([['left', 'Left'], ['center', 'Centre'], ['right', 'Right']], t.statsAlign || 'center',
+        function (v) { t.statsAlign = v; changed(); })), statsBox,
+        h('div', { class: 'note', text: 'Use the arrows to change the order. Turn the whole bar off under Layout.' })),
       sec('PC stats', statsSel, aidaNote),
       sec('This deck', srvInfo, h('div', { class: 'note', text: 'Add to the iPad home screen from Safari\'s share button for a full-screen app. Long-press any key to edit it; tap the pencil to edit pages.' }),
         h('button', { class: 'btn', style: 'margin-left:0', text: 'Reload', onclick: function () { location.reload(); } }))

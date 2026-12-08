@@ -11,8 +11,10 @@ for an old iPad Air (iOS 12 Safari), so the front-end is plain ES2017 and runs o
 - Open apps (searchable Start-menu list, and the app's own icon is grabbed automatically), files,
   websites (opened on the PC) or run a PowerShell command
 - **Home Assistant**: toggle lights, switches, fans, covers, scenes, scripts, with live on/off state
+- **Info keys** from Home Assistant sensors: bin days (a bin's calendar lights up the day before and on
+  the day), energy prices and costs, power use, weather, dates and anything else with a state
 - Live stats bar: CPU, RAM, VRAM, GPU load and temperatures (from AIDA64 if it's running,
-  otherwise read directly, and only while the deck is open)
+  otherwise read directly, and only while the deck is open); reorder, hide items or move it left/right
 - Multiple pages, swipe left/right between them
 - Everything is edited on the tablet: long-press a key, pick an action, an icon (built-in symbols,
   emoji, a photo, or the app's icon) and colours
