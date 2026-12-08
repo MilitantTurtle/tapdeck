@@ -75,6 +75,7 @@ TapDeck uses psutil and NVIDIA's NVML.
 - Swipe left/right to change page (arrow keys on a PC browser).
 - **Long-press any key** to edit it, or long-press an empty slot to add one.
 - The **pencil** turns on edit mode: tap keys to edit them, and rename, add, delete or reorder pages.
+  **Grid** gives the current page its own number of columns and rows (otherwise it uses Settings > Layout).
   In a key's editor, **Move** lets you tap another slot, on any page, to swap with it.
 
 ## Settings file

@@ -114,15 +114,16 @@
   }
   function validHex(s) { return /^#[0-9a-f]{6}$/i.test(s || ''); }
   function fmtGB(v) { return v === null || v === undefined ? '?' : (v >= 10 ? v.toFixed(0) : v.toFixed(1)); }
-  function slots() { return cfg.theme.cols * cfg.theme.rows; }
-  function dims() {
-    var c = cfg.theme.cols, r = cfg.theme.rows;
+  // A page can have its own grid (page.cols/page.rows); otherwise it uses the one in Settings > Layout.
+  function grid(p) { var t = cfg.theme; return { c: (p && p.cols) || t.cols, r: (p && p.rows) || t.rows }; }
+  function slots(p) { var g = grid(p); return g.c * g.r; }
+  function dims(p) {
+    var g = grid(p), c = g.c, r = g.r;
     if (window.innerHeight > window.innerWidth && c > r) { var t = c; c = r; r = t; }
     return { c: c, r: r };
   }
   function padPages() {
-    var n = slots();
-    cfg.pages.forEach(function (p) { while (p.buttons.length < n) p.buttons.push(null); });
+    cfg.pages.forEach(function (p) { var n = slots(p); while (p.buttons.length < n) p.buttons.push(null); });
   }
   function save() {
     saving++;
@@ -226,14 +227,15 @@
     deck.style.top = (above.offsetTop + above.offsetHeight) + 'px';
     W = deck.clientWidth;
     var H = deck.clientHeight || Math.max(200, window.innerHeight - deck.getBoundingClientRect().top);
-    var d = dims(), n = slots();
     var PX = 18, PT = 6, PB = 22, GAP = 16;
-    var kw = Math.max(30, Math.floor((W - 2 * PX - GAP * (d.c - 1)) / d.c));
-    var kh = Math.max(30, Math.floor((H - PT - PB - GAP * (d.r - 1)) / d.r));
     track.style.width = (W * cfg.pages.length) + 'px';
     track.style.height = H + 'px';
     cfg.pages.forEach(function (p, pi) {
+      var d = dims(p), n = slots(p);
+      var kw = Math.max(30, Math.floor((W - 2 * PX - GAP * (d.c - 1)) / d.c));
+      var kh = Math.max(30, Math.floor((H - PT - PB - GAP * (d.r - 1)) / d.r));
       var pg = h('div', { class: 'page', style: 'left:' + (pi * W) + 'px;width:' + W + 'px;height:' + H + 'px' });
+      pg.style.setProperty('--ksz', Math.min(kh, kw * 1.05) + 'px'); // icon size follows the key size
       for (var i = 0; i < n; i++) {
         var k = keyEl(p.buttons[i], pi, i);
         k.style.left = (PX + (i % d.c) * (kw + GAP)) + 'px';
@@ -244,8 +246,6 @@
       }
       track.appendChild(pg);
     });
-    // icon size follows the key size
-    document.documentElement.style.setProperty('--ksz', Math.min(kh, kw * 1.05) + 'px');
     setTrack(0, false);
     updateLive();
   }
@@ -392,7 +392,7 @@
     var pg = track.children[page];
     if (!pg) return;
     var keys = pg.children;
-    cfg.pages[page].buttons.slice(0, slots()).forEach(function (b, i) {
+    cfg.pages[page].buttons.slice(0, slots(cfg.pages[page])).forEach(function (b, i) {
       var el = keys[i];
       if (!b || !el || el.className.indexOf('busy') >= 0) return;
       var kind = b.live && b.live !== 'auto' ? b.live : autoLive(b);
@@ -604,6 +604,7 @@
     add(bar, [
       h('span', { class: 'hint', text: 'Tap a key to edit · swipe for pages' }),
       h('button', { class: 'pill', html: tdSvg('pencil') + 'Rename page', onclick: renamePage }),
+      h('button', { class: 'pill', html: tdSvg('move') + 'Grid', onclick: pageGrid }),
       h('button', { class: 'pill', html: tdSvg('plus') + 'New page', onclick: newPage }),
       h('button', { class: 'pill', html: tdSvg('left') + 'Move page', onclick: function () { movePage(-1); } }),
       h('button', { class: 'pill', html: tdSvg('right'), onclick: function () { movePage(1); } }),
@@ -616,6 +617,27 @@
     if (n === null) return;
     cfg.pages[page].name = n.trim() || cfg.pages[page].name;
     save(); renderHeader();
+  }
+  function pageGrid() {
+    var p = cfg.pages[page], t = cfg.theme, box = h('div');
+    function set(c, r) {
+      if (c) { p.cols = c; p.rows = r; } else { delete p.cols; delete p.rows; }
+      padPages(); save(); render(); draw();
+    }
+    function draw() {
+      box.innerHTML = '';
+      var own = !!(p.cols || p.rows), g = grid(p);
+      add(box, [
+        sec('Grid for "' + p.name + '"', seg([['deck', 'Same as Settings (' + t.cols + '×' + t.rows + ')'], ['own', 'Own size']], own ? 'own' : 'deck',
+          function (v) { if (v === 'own') set(g.c, g.r); else set(0, 0); })),
+        own ? sec('Size',
+          row('Columns', select([3, 4, 5, 6, 7, 8].map(function (n) { return [String(n), String(n)]; }), String(g.c), function (v) { set(+v, g.r); })),
+          row('Rows', select([1, 2, 3, 4, 5].map(function (n) { return [String(n), String(n)]; }), String(g.r), function (v) { set(g.c, +v); }))) : null,
+        h('div', { class: 'note', text: 'Making a page smaller hides the keys past the end; they come back if you make it bigger again. In portrait the grid turns on its side.' })
+      ]);
+    }
+    draw();
+    openSheet('Page grid', [box], null);
   }
   function newPage() {
     var n = prompt('Name for the new page', 'Page ' + (cfg.pages.length + 1));
@@ -1051,7 +1073,7 @@
       sec('Layout', row('Columns', num([3, 4, 5, 6, 7, 8], 'cols')), row('Rows', num([2, 3, 4, 5], 'rows')),
         row('Stats bar', seg([['1', 'Show'], ['0', 'Hide']], t.showStats === false ? '0' : '1', function (v) { t.showStats = v === '1'; changed(); renderStats(); })),
         row('Labels', seg([['1', 'Show'], ['0', 'Icons only']], t.showLabels === false ? '0' : '1', function (v) { t.showLabels = v === '1'; changed(); })),
-        h('div', { class: 'note', text: 'In portrait the grid turns on its side. Making the grid smaller hides keys past the end; they come back if you make it bigger again.' })),
+        h('div', { class: 'note', text: 'This grid is used by every page without its own (pencil > Grid). In portrait the grid turns on its side. Making the grid smaller hides keys past the end; they come back if you make it bigger again.' })),
       sec('Home Assistant', row('Address', haUrl), row('Token', haTok), haNote,
         h('button', { class: 'btn primary', style: 'margin-left:0', text: 'Save & test', onclick: saveHa })),
       sec('Stats bar', row('Position', seg([['left', 'Left'], ['center', 'Centre'], ['right', 'Right']], t.statsAlign || 'center',
