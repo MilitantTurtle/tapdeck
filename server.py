@@ -428,7 +428,7 @@ def ha_brief(entity, s):
 
 
 def get_state(q):
-    out = {"t": time.time(), "rev": config_rev}
+    out = {"t": time.time(), "rev": config_rev, "web": web_version()}
     try:
         out["stats"] = stats.get()
     except Exception as e:

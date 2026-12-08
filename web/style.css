@@ -84,7 +84,9 @@ body {
 .ic .svg { width: 100%; height: 100%; }
 .ic img { width: 100%; height: 100%; object-fit: contain; }
 .lbl { margin-top: 8px; font-size: 15px; font-weight: 600; line-height: 1.15; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
-  white-space: nowrap; position: relative; z-index: 1; }
+  position: relative; z-index: 1; word-wrap: break-word;
+  /* long names wrap onto a second line, then end in … */
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .sub { margin-top: 3px; font-size: 12px; font-weight: 500; color: var(--ks2); line-height: 1.2; max-width: 100%; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; position: relative; z-index: 1; font-variant-numeric: tabular-nums; min-height: 14px; }
 .nolabels .lbl { display: none; }

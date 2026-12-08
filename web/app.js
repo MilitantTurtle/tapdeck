@@ -41,6 +41,8 @@
   var ACCENTS = ['#22a6c9', '#2f9fe0', '#60a5fa', '#5eead4', '#22c55e', '#a3e635', '#fbbf24', '#f97316', '#ef4444', '#ec4899', '#ffffff', '#1f2933'];
   var GLOWS = ['', '#ffb547', '#ffe08a', '#5ad1e6', '#22c55e', '#60a5fa', '#ff6b6b', '#ffffff'];
 
+  // version of the front-end this page loaded (index.html adds ?v=<newest web file time>)
+  var WEB_V = (/[?&]v=(\d+)/.exec(($('script[src*="app.js"]') || {}).src || '') || [])[1];
   var cfg = null, cfgRev = 0, saving = 0, haReady = false, vramReady = false, live = {}, page = 0, editing = false, moving = null, online = true;
   var deck = document.getElementById('deck'), track = document.getElementById('track');
   var W = 0;
@@ -455,6 +457,8 @@
     api('GET', 'state' + (ents.length ? '?ha=' + encodeURIComponent(ents.join(',')) : ''), null, 6000).then(function (s) {
       live = s;
       setOnline(true);
+      // TapDeck itself was updated: load the new code (an iPad home-screen app never reloads by itself)
+      if (s.web && WEB_V && s.web !== WEB_V && !busyEditing()) { location.reload(); return; }
       if (s.rev && cfgRev && s.rev !== cfgRev && !busyEditing()) return reloadConfig();
       updateLive();
       renderStats();
