@@ -270,6 +270,8 @@ class Handler(BaseHTTPRequestHandler):
             if method != "GET":
                 return self.err(405, "Method not allowed")
             if path in ("/", "/index.html"):
+                log.info("page load from %s (%s) %s", self.client_address[0], self.path,
+                         (self.headers.get("User-Agent") or "")[:90])
                 return self.file(os.path.join(WEB, "index.html"))
             if path.startswith("/icons/"):
                 name = os.path.basename(path)

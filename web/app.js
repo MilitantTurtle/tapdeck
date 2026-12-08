@@ -458,11 +458,32 @@
       live = s;
       setOnline(true);
       // TapDeck itself was updated: load the new code (an iPad home-screen app never reloads by itself)
-      if (s.web && WEB_V && s.web !== WEB_V && !busyEditing()) { location.reload(); return; }
+      if (s.web && WEB_V && s.web !== WEB_V && !busyEditing()) offerUpdate(s.web);
       if (s.rev && cfgRev && s.rev !== cfgRev && !busyEditing()) return reloadConfig();
       updateLive();
       renderStats();
     }, function () { setOnline(false); }).then(function () { polling = false; pollSoon(online ? 2000 : 4000); });
+  }
+  // Loading new code. iOS 12 home-screen apps can end up on a blank page if they reload the moment
+  // they come back on screen, so: wait until the deck has been showing for a few seconds, open a fresh
+  // address rather than reload(), and try each version only once; after that, offer a button instead.
+  var shownAt = Date.now();
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) shownAt = Date.now(); });
+  function loadVersion(v) { location.replace(location.pathname + '?u=' + v); }
+  function offerUpdate(v) {
+    var tried = null;
+    try { tried = localStorage.getItem('td-update'); } catch (e) { /* private mode */ }
+    if (tried !== v && Date.now() - shownAt > 5000) {
+      try { localStorage.setItem('td-update', v); } catch (e) { /* private mode */ }
+      loadVersion(v);
+      return;
+    }
+    var btn = $('#btn-update');
+    if (tried === v && btn.className.indexOf('hidden') >= 0) {
+      btn.innerHTML = tdSvg('download');
+      btn.className = 'hbtn active';
+      btn.onclick = function () { loadVersion(v); };
+    }
   }
   function pollSoon(ms) { clearTimeout(pollT); pollT = setTimeout(poll, ms); }
   function setOnline(v) { online = v; $('#conn').className = v ? '' : 'off'; }
