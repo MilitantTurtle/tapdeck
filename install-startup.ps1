@@ -1,5 +1,5 @@
-# Adds (or with -Remove, deletes) a "TapDeck" shortcut in the Startup folder so the
-# server starts hidden at logon.
+# Adds (or with -Remove, deletes) a "TapDeck" shortcut in the Startup folder so TapDeck (tray icon +
+# server) starts at logon. The tray menu's "Start with Windows" runs this too.
 param([switch]$Remove)
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'TapDeck.lnk'
@@ -7,9 +7,9 @@ if ($Remove) { Remove-Item $lnk -ErrorAction SilentlyContinue; 'Startup shortcut
 $ws = New-Object -ComObject WScript.Shell
 $s = $ws.CreateShortcut($lnk)
 $s.TargetPath = Join-Path $root '.venv\Scripts\pythonw.exe'
-$s.Arguments = '"' + (Join-Path $root 'server.py') + '"'
+$s.Arguments = '"' + (Join-Path $root 'tray.py') + '"'
 $s.WorkingDirectory = $root
 $s.IconLocation = Join-Path $root 'web\icon.ico'
-$s.Description = 'TapDeck iPad control deck server'
+$s.Description = 'TapDeck tablet control deck'
 $s.Save()
 "Startup shortcut created: $lnk"

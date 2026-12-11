@@ -1,0 +1,322 @@
+"""TapDeck tray app: runs the server and puts an icon in the notification area.
+
+Start it with  .venv\\Scripts\\pythonw.exe tray.py  (start.ps1 does this). Right-click the icon for the
+tablet's address, Start with Windows, the data folder, restart and quit; double-click opens the deck.
+
+Plain ctypes (Shell_NotifyIconW), no extra packages. The server runs in a thread of this process.
+"""
+import ctypes
+import ctypes.wintypes as wt
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import webbrowser
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+os.chdir(ROOT)
+sys.path.insert(0, ROOT)
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+LRESULT = ctypes.c_ssize_t
+WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+
+WM_DESTROY, WM_COMMAND, WM_NULL, WM_APP = 0x0002, 0x0111, 0x0000, 0x8000
+WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_CONTEXTMENU = 0x0203, 0x0205, 0x007B
+WM_TRAY = WM_APP + 1
+NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
+NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 0x1, 0x2, 0x4, 0x10
+MF_STRING, MF_SEPARATOR, MF_GRAYED, MF_CHECKED, MF_POPUP = 0x0, 0x800, 0x1, 0x8, 0x10
+TPM_RIGHTBUTTON, TPM_RETURNCMD, TPM_BOTTOMALIGN = 0x2, 0x100, 0x20
+IMAGE_ICON, LR_LOADFROMFILE = 1, 0x10
+MB_ICONERROR, MB_OK = 0x10, 0x0
+ERROR_ALREADY_EXISTS = 183
+WAIT_TIMEOUT = 0x102
+
+
+class WNDCLASSW(ctypes.Structure):
+    _fields_ = [("style", wt.UINT), ("lpfnWndProc", WNDPROC), ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
+                ("hInstance", wt.HINSTANCE), ("hIcon", wt.HICON), ("hCursor", wt.HANDLE), ("hbrBackground", wt.HBRUSH),
+                ("lpszMenuName", wt.LPCWSTR), ("lpszClassName", wt.LPCWSTR)]
+
+
+class GUID(ctypes.Structure):
+    _fields_ = [("Data1", wt.DWORD), ("Data2", wt.WORD), ("Data3", wt.WORD), ("Data4", ctypes.c_ubyte * 8)]
+
+
+class NOTIFYICONDATAW(ctypes.Structure):
+    _fields_ = [("cbSize", wt.DWORD), ("hWnd", wt.HWND), ("uID", wt.UINT), ("uFlags", wt.UINT),
+                ("uCallbackMessage", wt.UINT), ("hIcon", wt.HICON), ("szTip", wt.WCHAR * 128), ("dwState", wt.DWORD),
+                ("dwStateMask", wt.DWORD), ("szInfo", wt.WCHAR * 256), ("uVersion", wt.UINT),
+                ("szInfoTitle", wt.WCHAR * 64), ("dwInfoFlags", wt.DWORD), ("guidItem", GUID), ("hBalloonIcon", wt.HICON)]
+
+
+class POINT(ctypes.Structure):
+    _fields_ = [("x", wt.LONG), ("y", wt.LONG)]
+
+
+class MSG(ctypes.Structure):
+    _fields_ = [("hwnd", wt.HWND), ("message", wt.UINT), ("wParam", wt.WPARAM), ("lParam", wt.LPARAM),
+                ("time", wt.DWORD), ("pt", POINT)]
+
+
+def _sig(fn, res, *args):
+    fn.restype, fn.argtypes = res, list(args)
+
+
+_sig(user32.RegisterClassW, wt.ATOM, ctypes.POINTER(WNDCLASSW))
+_sig(user32.CreateWindowExW, wt.HWND, wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, ctypes.c_int, ctypes.c_int,
+     ctypes.c_int, ctypes.c_int, wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID)
+_sig(user32.DefWindowProcW, LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+_sig(user32.DestroyWindow, wt.BOOL, wt.HWND)
+_sig(user32.PostQuitMessage, None, ctypes.c_int)
+_sig(user32.GetMessageW, wt.BOOL, ctypes.POINTER(MSG), wt.HWND, wt.UINT, wt.UINT)
+_sig(user32.TranslateMessage, wt.BOOL, ctypes.POINTER(MSG))
+_sig(user32.DispatchMessageW, LRESULT, ctypes.POINTER(MSG))
+_sig(user32.PostMessageW, wt.BOOL, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+_sig(user32.RegisterWindowMessageW, wt.UINT, wt.LPCWSTR)
+_sig(user32.LoadImageW, wt.HANDLE, wt.HINSTANCE, wt.LPCWSTR, wt.UINT, ctypes.c_int, ctypes.c_int, wt.UINT)
+_sig(user32.GetSystemMetrics, ctypes.c_int, ctypes.c_int)
+_sig(user32.CreatePopupMenu, wt.HMENU)
+_sig(user32.AppendMenuW, wt.BOOL, wt.HMENU, wt.UINT, ctypes.c_size_t, wt.LPCWSTR)
+_sig(user32.DestroyMenu, wt.BOOL, wt.HMENU)
+_sig(user32.TrackPopupMenu, wt.BOOL, wt.HMENU, wt.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.HWND, wt.LPVOID)
+_sig(user32.SetForegroundWindow, wt.BOOL, wt.HWND)
+_sig(user32.GetCursorPos, wt.BOOL, ctypes.POINTER(POINT))
+_sig(user32.MessageBoxW, ctypes.c_int, wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.UINT)
+_sig(user32.OpenClipboard, wt.BOOL, wt.HWND)
+_sig(user32.EmptyClipboard, wt.BOOL)
+_sig(user32.SetClipboardData, wt.HANDLE, wt.UINT, wt.HANDLE)
+_sig(user32.CloseClipboard, wt.BOOL)
+_sig(kernel32.GlobalAlloc, wt.HGLOBAL, wt.UINT, ctypes.c_size_t)
+_sig(kernel32.GlobalLock, wt.LPVOID, wt.HGLOBAL)
+_sig(kernel32.GlobalUnlock, wt.BOOL, wt.HGLOBAL)
+_sig(kernel32.GetModuleHandleW, wt.HMODULE, wt.LPCWSTR)
+_sig(kernel32.CreateMutexW, wt.HANDLE, wt.LPVOID, wt.BOOL, wt.LPCWSTR)
+_sig(kernel32.WaitForSingleObject, wt.DWORD, wt.HANDLE, wt.DWORD)
+_sig(shell32.Shell_NotifyIconW, wt.BOOL, wt.DWORD, ctypes.POINTER(NOTIFYICONDATAW))
+
+STARTUP_LNK = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup\TapDeck.lnk")
+CREATE_NO_WINDOW = 0x08000000
+DETACHED_PROCESS = 0x00000008
+
+
+def configured_port():
+    try:
+        import json
+        with open(os.path.join(ROOT, "data", "settings.json"), encoding="utf-8") as f:
+            return int(json.load(f).get("port") or 8686)
+    except Exception:
+        return 8686
+
+
+def message_box(text, title="TapDeck", flags=MB_OK):
+    user32.MessageBoxW(None, text, title, flags)
+
+
+# Adapters a tablet can't reach the PC through (outbound VPNs, virtual switches) are left out; overlay
+# networks a tablet can join (ZeroTier, Tailscale) are listed after the real LAN.
+_SKIP = re.compile(r"mullvad|wireguard|openvpn|nordlynx|proton|wintun|\btun\b|vethernet|virtualbox|vmware|hyper-v|loopback", re.I)
+_OVERLAY = re.compile(r"zerotier|tailscale|hamachi|netbird", re.I)
+
+
+def addresses():
+    """[(adapter, ip)] other devices can use, best first: real LAN adapters, then overlay networks."""
+    import psutil
+    up = psutil.net_if_stats()
+    found = []
+    for name, addrs in psutil.net_if_addrs().items():
+        if name in up and not up[name].isup or _SKIP.search(name):
+            continue
+        for a in addrs:
+            if a.family == socket.AF_INET and not a.address.startswith(("127.", "169.254.")):
+                found.append((1 if _OVERLAY.search(name) else 0, name, a.address))
+    found.sort(key=lambda x: x[0])
+    if not found:  # fall back to the interface used for the default route
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("10.255.255.255", 1))  # no packet is sent
+            found = [(0, "default", s.getsockname()[0])]
+        except OSError:
+            found = [(0, "this PC", "127.0.0.1")]
+        finally:
+            s.close()
+    return [(n, ip) for _, n, ip in found]
+
+
+def lan_ip():
+    return addresses()[0][1]
+
+
+def copy_text(text):
+    data = ctypes.create_unicode_buffer(text)
+    size = ctypes.sizeof(data)
+    h = kernel32.GlobalAlloc(0x0002, size)  # GMEM_MOVEABLE
+    p = kernel32.GlobalLock(h)
+    ctypes.memmove(p, data, size)
+    kernel32.GlobalUnlock(h)
+    if user32.OpenClipboard(None):
+        user32.EmptyClipboard()
+        user32.SetClipboardData(13, h)  # CF_UNICODETEXT
+        user32.CloseClipboard()
+
+
+def powershell_file(script, *args):
+    subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(ROOT, script)]
+                   + list(args), creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+
+
+class Tray:
+    ID_OPEN, ID_COPY, ID_STARTUP, ID_DATA, ID_LOG, ID_RESTART, ID_QUIT = range(1, 8)
+    ID_OTHER = 100
+
+    def __init__(self, srv, port):
+        self.srv, self.port = srv, port
+        self.hinst = kernel32.GetModuleHandleW(None)
+        self._proc = WNDPROC(self._wndproc)  # keep a reference: the window calls back into it
+        wc = WNDCLASSW(lpfnWndProc=self._proc, hInstance=self.hinst, lpszClassName="TapDeckTray")
+        user32.RegisterClassW(ctypes.byref(wc))
+        # a normal (never shown) window, so it also hears "TaskbarCreated" when Explorer restarts
+        self.hwnd = user32.CreateWindowExW(0, "TapDeckTray", "TapDeck", 0, 0, 0, 0, 0, None, None, self.hinst, None)
+        self.msg_taskbar = user32.RegisterWindowMessageW("TaskbarCreated")
+        ico = os.path.join(ROOT, "web", "icon.ico")
+        cx = user32.GetSystemMetrics(49)  # SM_CXSMICON
+        self.hicon = user32.LoadImageW(None, ico, IMAGE_ICON, cx, cx, LR_LOADFROMFILE)
+        self._add()
+
+    def url_local(self):
+        return "http://127.0.0.1:%d/" % self.port
+
+    def url_tablet(self):
+        return "http://%s:%d" % (lan_ip(), self.port)
+
+    def _nid(self, flags):
+        nid = NOTIFYICONDATAW()
+        nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+        nid.hWnd, nid.uID, nid.uFlags = self.hwnd, 1, flags
+        nid.uCallbackMessage, nid.hIcon = WM_TRAY, self.hicon
+        nid.szTip = ("TapDeck: " + self.url_tablet())[:127]
+        return nid
+
+    def _add(self):
+        shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(self._nid(NIF_MESSAGE | NIF_ICON | NIF_TIP)))
+
+    def notify(self, title, text):
+        nid = self._nid(NIF_INFO)
+        nid.szInfoTitle, nid.szInfo, nid.dwInfoFlags = title[:63], text[:255], 0x1  # NIIF_INFO
+        shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(nid))
+
+    def menu(self):
+        m = user32.CreatePopupMenu()
+        user32.AppendMenuW(m, MF_STRING, self.ID_OPEN, "Open TapDeck")
+        addrs = addresses()
+        self.addrs = ["http://%s:%d" % (ip, self.port) for _, ip in addrs]
+        user32.AppendMenuW(m, MF_STRING, self.ID_COPY, "Copy tablet address  (%s)" % self.addrs[0])
+        if len(addrs) > 1:  # e.g. ZeroTier
+            sub = user32.CreatePopupMenu()
+            for i, (name, ip) in enumerate(addrs[1:]):
+                user32.AppendMenuW(sub, MF_STRING, self.ID_OTHER + i, "Copy %s  (%s)" % (self.addrs[i + 1], name))
+            user32.AppendMenuW(m, MF_POPUP, sub, "Other addresses")
+        user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
+        user32.AppendMenuW(m, MF_STRING | (MF_CHECKED if os.path.exists(STARTUP_LNK) else 0), self.ID_STARTUP,
+                           "Start with Windows")
+        user32.AppendMenuW(m, MF_STRING, self.ID_DATA, "Open data folder")
+        user32.AppendMenuW(m, MF_STRING, self.ID_LOG, "Open log")
+        user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
+        user32.AppendMenuW(m, MF_STRING, self.ID_RESTART, "Restart")
+        user32.AppendMenuW(m, MF_STRING, self.ID_QUIT, "Quit TapDeck")
+        pt = POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        user32.SetForegroundWindow(self.hwnd)  # so the menu closes when clicking elsewhere
+        cmd = user32.TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_BOTTOMALIGN, pt.x, pt.y, 0, self.hwnd, None)
+        user32.PostMessageW(self.hwnd, WM_NULL, 0, 0)
+        user32.DestroyMenu(m)
+        if cmd:
+            try:
+                self.command(cmd)
+            except Exception as e:  # an exception in a window callback would otherwise vanish
+                self.notify("TapDeck", "That didn't work: %s" % e)
+
+    def command(self, cmd):
+        if cmd == self.ID_OPEN:
+            webbrowser.open(self.url_local())
+        elif cmd == self.ID_COPY or cmd >= self.ID_OTHER:
+            url = self.addrs[0 if cmd == self.ID_COPY else 1 + cmd - self.ID_OTHER]
+            copy_text(url)
+            self.notify("Address copied", "Open %s in the tablet's browser." % url)
+        elif cmd == self.ID_STARTUP:
+            on = os.path.exists(STARTUP_LNK)
+            threading.Thread(target=powershell_file, args=("install-startup.ps1",) + (("-Remove",) if on else ()),
+                             daemon=True).start()
+            self.notify("TapDeck", "Won't start with Windows any more." if on else "Will start when you sign in.")
+        elif cmd == self.ID_DATA:
+            os.startfile(os.path.join(ROOT, "data"))
+        elif cmd == self.ID_LOG:
+            os.startfile(os.path.join(ROOT, "data", "tapdeck.log"))
+        elif cmd == self.ID_RESTART:
+            subprocess.Popen([sys.executable, os.path.join(ROOT, "tray.py"), "--restarted"], cwd=ROOT,
+                             creationflags=DETACHED_PROCESS, close_fds=True)
+            self.quit()
+        elif cmd == self.ID_QUIT:
+            self.quit()
+
+    def quit(self):
+        shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self._nid(0)))
+        threading.Thread(target=self.srv.shutdown, daemon=True).start()
+        user32.DestroyWindow(self.hwnd)
+
+    def _wndproc(self, hwnd, msg, wparam, lparam):
+        if msg == WM_TRAY:
+            if lparam in (WM_RBUTTONUP, WM_CONTEXTMENU):
+                self.menu()
+            elif lparam == WM_LBUTTONDBLCLK:
+                webbrowser.open(self.url_local())
+            return 0
+        if msg == self.msg_taskbar:  # Explorer restarted: put the icon back
+            self._add()
+            return 0
+        if msg == WM_DESTROY:
+            user32.PostQuitMessage(0)
+            return 0
+        return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    def run(self):
+        m = MSG()
+        while user32.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(m))
+            user32.DispatchMessageW(ctypes.byref(m))
+
+
+def main():
+    # one tray per PC; "Restart" starts a new copy that waits for the old one to let go
+    mutex = kernel32.CreateMutexW(None, True, "Local\\TapDeckTray")
+    if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
+        if "--restarted" not in sys.argv:  # already running: just open the deck
+            webbrowser.open("http://127.0.0.1:%d/" % configured_port())
+            return
+        if kernel32.WaitForSingleObject(mutex, 15000) == WAIT_TIMEOUT:
+            message_box("The previous TapDeck didn't close, so this one won't start.", flags=MB_ICONERROR)
+            return
+    try:
+        import server
+        srv = server.make_server()
+    except OSError as e:
+        message_box("TapDeck couldn't start its server:\n\n%s\n\nIs another copy of TapDeck (or another program) "
+                    "using the port? You can change the port in data\\settings.json." % e, flags=MB_ICONERROR)
+        return
+    except Exception as e:  # bad settings file and the like
+        message_box("TapDeck couldn't start:\n\n%s" % e, flags=MB_ICONERROR)
+        return
+    threading.Thread(target=srv.serve_forever, name="http", daemon=True).start()
+    tray = Tray(srv, srv.server_address[1])
+    tray.run()
+
+
+if __name__ == "__main__":
+    main()

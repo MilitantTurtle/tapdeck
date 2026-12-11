@@ -465,11 +465,16 @@ def get_state(q):
     return out
 
 
-def main():
+def make_server():
+    """The HTTP server, bound but not yet serving (tray.py runs it in a thread)."""
     srv = ThreadingHTTPServer((settings["bind"], int(settings["port"])), Handler)
     srv.daemon_threads = True
     log.info("TapDeck listening on %s:%s", settings["bind"], settings["port"])
-    srv.serve_forever()
+    return srv
+
+
+def main():
+    make_server().serve_forever()
 
 
 if __name__ == "__main__":

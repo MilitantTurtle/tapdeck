@@ -3,6 +3,9 @@
 A stream-deck style control panel for a Windows PC, used from a tablet's web browser. It was built
 for an old iPad Air (iOS 12 Safari), so the front-end is plain ES2017 and runs on almost anything.
 
+It needs nothing but Windows and Python: a tray icon runs it, and everything else is set up from the
+tablet. Home Assistant support is there if you want it, and stays out of the way if you don't.
+
 ![TapDeck on a tablet: PC page](docs/pc-silver.png)
 
 - Media keys, volume, mute speakers / microphone (keys light up when muted)
@@ -10,8 +13,8 @@ for an old iPad Air (iOS 12 Safari), so the front-end is plain ES2017 and runs o
 - Lock PC, monitors off, show desktop, Task Manager, any keyboard shortcut
 - Open apps (searchable Start-menu list, and the app's own icon is grabbed automatically), files,
   websites (opened on the PC) or run a PowerShell command
-- **Home Assistant**: toggle lights, switches, fans, covers, scenes, scripts, with live on/off state
-- **Info keys** from Home Assistant sensors: bin days (a bin's calendar lights up the day before and on
+- **Home Assistant** (optional): toggle lights, switches, fans, covers, scenes, scripts, with live on/off state
+- **Info keys** from Home Assistant sensors (optional): bin days (a bin's calendar lights up the day before and on
   the day), energy prices and costs, power use, weather, dates and anything else with a state
 - Live stats bar: CPU, RAM, VRAM, GPU load and temperatures (from AIDA64 if it's running,
   otherwise read directly, and only while the deck is open); reorder, hide items or move it left/right
@@ -35,7 +38,7 @@ for an old iPad Air (iOS 12 Safari), so the front-end is plain ES2017 and runs o
 - Python 3.9 or newer
 - A tablet or phone on the same network (or a VPN like ZeroTier/Tailscale)
 
-## Install
+## Quick start (Windows)
 ```powershell
 git clone https://github.com/MilitantTurtle/tapdeck.git
 cd tapdeck
@@ -43,14 +46,20 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 .\start.ps1
 ```
-Then open `http://<your-PC's-IP>:8686` on the tablet. On an iPad: Share > **Add to Home Screen**
-for a full-screen app with its own icon.
+A TapDeck icon appears in the notification area (it may be under the ^ arrow). Right-click it:
 
-### Firewall
-Windows blocks incoming connections by default. In an **admin** PowerShell:
+- **Copy tablet address**, then open that address in the tablet's browser. On an iPad: Share > **Add
+  to Home Screen** for a full-screen app with its own icon. **Other addresses** lists ZeroTier,
+  Tailscale and the like.
+- **Start with Windows** to have TapDeck start when you sign in.
+- **Open TapDeck** (or double-click the icon), **Open data folder**, **Open log**, **Restart**, **Quit**.
+
+Windows blocks incoming connections by default, so allow the port once, in an **admin** PowerShell:
 ```powershell
 New-NetFirewallRule -DisplayName "TapDeck" -Direction Inbound -Protocol TCP -LocalPort 8686 -RemoteAddress LocalSubnet -Profile Private -Action Allow
 ```
+
+## Optional extras
 
 ### Home Assistant
 In Home Assistant, open your profile > Security > **Long-lived access tokens** > Create token. On
@@ -85,13 +94,14 @@ Entities in `haBlocklist` stay blocked in PC-off mode too. Re-run steps 1-2 afte
 the PC-off deck matches. Pictures uploaded as key icons live on the PC, so they don't show while it's off.
 
 ## Running
-- `start.ps1` starts the server hidden; `start.ps1 -Restart` restarts it; `stop.ps1` stops it.
+- `start.ps1` starts TapDeck with its tray icon; `start.ps1 -Restart` restarts it; `stop.ps1` stops it
+  (or use the tray menu). `start.ps1 -NoTray` runs just the server, with no icon.
 - To run it from another folder (keeping the clone as a working copy): `install.ps1 -Dest D:\Programs\TapDeck`
   copies the app there, sets up its Python environment and starts it. Add `-CopyData` the first time to
   bring your pages and settings along; run it again after `git pull` to update. The target's `data\` is
   never overwritten.
 - `install-startup.ps1` adds a Startup-folder shortcut so it starts at logon
-  (`install-startup.ps1 -Remove` deletes it).
+  (`install-startup.ps1 -Remove` deletes it); the tray's **Start with Windows** does the same.
 - Log: `data/tapdeck.log`.
 - After an update, open decks pick up the new version by themselves within a few seconds. The page you
   open (`/`) is a small shell that never reloads; the deck runs inside it, so a home-screen app on an
@@ -115,7 +125,7 @@ the PC-off deck matches. Pictures uploaded as key icons live on the PC, so they 
 | `statsSource` | `auto` | `auto` (AIDA64 if available) or `builtin` |
 | `vramCleaner` | `""` | Optional: folder of a VRAM Cleaner install (`VramCleaner.ps1`); enables its keys |
 
-Restart the server after editing it. Your pages and keys are in `data/config.json` (the previous
+Restart TapDeck after editing it (tray > Restart). Your pages and keys are in `data/config.json` (the previous
 save is kept as `config.json.bak`).
 
 ## Security
@@ -124,7 +134,7 @@ no login. Keep it on a trusted network: leave the firewall rule limited to your 
 keep `allow` narrow.
 
 ## Files
-`server.py` (HTTP server and API), `winactions.py` (audio, keys, windows, app list),
+`tray.py` (tray icon; runs the server), `server.py` (HTTP server and API), `winactions.py` (audio, keys, windows, app list),
 `stats.py` (AIDA64 shared memory/registry, fallback psutil + NVML), `appicons.py` (shell icons to
 PNG), `defaults.py` (first-run pages and settings), `web/index.html` + `web/shell.js` (the shell),
 `web/app.html` + `web/app.js` (the deck), `make-ha-bundle.ps1` (PC-off mode files), `web/` (front-end, plain ES2017 for iOS 12
