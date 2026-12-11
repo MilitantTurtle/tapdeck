@@ -67,6 +67,10 @@ TapDeck uses psutil and NVIDIA's NVML.
 
 ## Running
 - `start.ps1` starts the server hidden; `start.ps1 -Restart` restarts it; `stop.ps1` stops it.
+- To run it from another folder (keeping the clone as a working copy): `install.ps1 -Dest D:\Programs\TapDeck`
+  copies the app there, sets up its Python environment and starts it. Add `-CopyData` the first time to
+  bring your pages and settings along; run it again after `git pull` to update. The target's `data\` is
+  never overwritten.
 - `install-startup.ps1` adds a Startup-folder shortcut so it starts at logon
   (`install-startup.ps1 -Remove` deletes it).
 - Log: `data/tapdeck.log`.
