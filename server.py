@@ -275,6 +275,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.file(os.path.join(WEB, "index.html"))
             if path == "/app.html":
                 return self.file(os.path.join(WEB, "app.html"))
+            if path == "/shell-config.js":  # only exists in the Home Assistant copy (make-ha-bundle.ps1)
+                return self.send(200, b"/* served by the PC: no shell settings */\n", "application/javascript; charset=utf-8")
             if path.startswith("/icons/"):
                 name = os.path.basename(path)
                 p = os.path.join(ICONS, name)
@@ -297,7 +299,15 @@ class Handler(BaseHTTPRequestHandler):
         global config_rev
         if ep == "config" and method == "GET":
             return self.send(200, {"config": config, "rev": config_rev, "ha": ha.ready(),
-                                   "vram": bool(settings.get("vramCleaner"))})
+                                   "vram": bool(settings.get("vramCleaner")), "haBlocklist": sorted(HA_BLOCKLIST)})
+        if ep == "ha/handoff" and method == "GET":
+            # PC-off mode: a deck running inside a shell hosted on Home Assistant asks for the token so the
+            # tablet can talk to HA itself while the PC is off (Settings > "Set up on this tablet").
+            if not ha.ready():
+                return self.send(200, {"ok": False, "error": "Set up Home Assistant in Settings first"})
+            log.info("HA token handed to %s for PC-off mode", self.client_address[0])
+            return self.send(200, {"ok": True, "url": settings["haUrl"].rstrip("/"), "token": settings["haToken"],
+                                   "blocklist": sorted(HA_BLOCKLIST)})
         if ep == "config" and method == "PUT":
             new = self.body()
             check_config(new)

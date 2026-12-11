@@ -55,8 +55,8 @@ New-NetFirewallRule -DisplayName "TapDeck" -Direction Inbound -Protocol TCP -Loc
 ### Home Assistant
 In Home Assistant, open your profile > Security > **Long-lived access tokens** > Create token. On
 the deck, open Settings (gear) > Home Assistant, enter your HA address and the token, and press
-**Save & test**. The token stays on the PC in `data/settings.json` and is never sent back to the
-tablet. Then long-press an empty slot on any page and choose *Home Assistant* to add entities.
+**Save & test**. The token stays on the PC in `data/settings.json` and is only sent to the
+tablet if you turn on PC-off mode (below). Then long-press an empty slot on any page and choose *Home Assistant* to add entities.
 
 ### AIDA64 (optional)
 If AIDA64 is running, TapDeck can read its sensor values instead of polling the hardware itself:
@@ -64,6 +64,25 @@ Preferences > Hardware Monitoring > External Applications > tick *Enable shared 
 CPU Utilization, Memory Utilization, Used Memory, Free Memory, GPU Utilization and the GPU
 dedicated/used memory items. Settings > PC stats shows which source is in use. Without AIDA64,
 TapDeck uses psutil and NVIDIA's NVML.
+
+### PC-off mode (optional)
+Normally the tablet loads TapDeck from the PC, so when the PC is off there's nothing to show. PC-off
+mode hosts the page on Home Assistant instead: the tablet loads the full deck from the PC as usual,
+and when the PC doesn't answer it switches by itself to a Home Assistant-only deck (your layout, with
+the Home Assistant keys working and the PC keys dimmed), then back again when the PC returns.
+
+1. Build the files, giving the PC's address as the tablet reaches it:
+   `.\make-ha-bundle.ps1 -PcUrl http://<pc-ip>:8686` (writes `ha-bundle\tapdeck`).
+2. Copy that `tapdeck` folder into Home Assistant's `config/www/` (Home Assistant serves `www` at
+   `/local`; if `www` didn't exist before, restart Home Assistant once).
+3. On the tablet open `http://<home-assistant>:8123/local/tapdeck/index.html` and add *that* to the
+   home screen (it replaces the old icon).
+4. With the PC on, open Settings > *Home Assistant when the PC is off* > **Set up on this tablet**.
+   This copies the Home Assistant token from the PC to the tablet (stored in the browser there), so
+   the tablet can talk to Home Assistant itself. **Forget** removes it.
+
+Entities in `haBlocklist` stay blocked in PC-off mode too. Re-run steps 1-2 after updating TapDeck so
+the PC-off deck matches. Pictures uploaded as key icons live on the PC, so they don't show while it's off.
 
 ## Running
 - `start.ps1` starts the server hidden; `start.ps1 -Restart` restarts it; `stop.ps1` stops it.
@@ -107,8 +126,8 @@ keep `allow` narrow.
 ## Files
 `server.py` (HTTP server and API), `winactions.py` (audio, keys, windows, app list),
 `stats.py` (AIDA64 shared memory/registry, fallback psutil + NVML), `appicons.py` (shell icons to
-PNG), `defaults.py` (first-run pages and settings), `web/index.html` (the shell), `web/app.html` +
-`web/app.js` (the deck), `web/` (front-end, plain ES2017 for iOS 12
+PNG), `defaults.py` (first-run pages and settings), `web/index.html` + `web/shell.js` (the shell),
+`web/app.html` + `web/app.js` (the deck), `make-ha-bundle.ps1` (PC-off mode files), `web/` (front-end, plain ES2017 for iOS 12
 Safari: no `?.`, `??` or flex `gap`), `tools/make_icons.py` (home-screen icon).
 
 ## License

@@ -44,6 +44,7 @@ body {
 #hdr-right { display: flex; align-items: center; justify-content: flex-end; min-width: 150px; }
 #conn { width: 9px; height: 9px; border-radius: 50%; background: #22c55e; margin-right: 12px; box-shadow: 0 0 6px #22c55e; }
 #conn.off { background: var(--alert); box-shadow: 0 0 6px var(--alert); }
+#conn.ha { background: #f59e0b; box-shadow: 0 0 6px #f59e0b; } /* PC off: Home Assistant keys only */
 .hbtn { width: 40px; height: 40px; border-radius: 12px; border: 0; margin-left: 6px; padding: 9px; color: var(--ht);
   background: rgba(255,255,255,.22); cursor: pointer; }
 .hbtn .svg { width: 22px; height: 22px; display: block; }

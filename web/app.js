@@ -47,11 +47,29 @@
   var deck = document.getElementById('deck'), track = document.getElementById('track');
   var W = 0;
 
-  // The shell (index.html) hosts the deck in a frame and swaps in new versions without navigating.
-  var shell = null;
-  try { if (window.parent !== window && window.parent.tdShell) shell = window.parent.tdShell; } catch (e) { shell = null; }
-  var STANDALONE = !!(window.navigator.standalone || (shell && shell.standalone));
+  // The shell (index.html + shell.js) hosts the deck in a frame; they talk with postMessage, which also
+  // works when the shell is hosted on Home Assistant and the deck comes from the PC.
+  var Q = {};
+  location.search.slice(1).split('&').forEach(function (kv) {
+    var i = kv.indexOf('=');
+    if (kv) Q[decodeURIComponent(i < 0 ? kv : kv.slice(0, i))] = i < 0 ? '' : decodeURIComponent(kv.slice(i + 1));
+  });
+  var SELF = location.protocol + '//' + location.host;
+  var IN_FRAME = window.parent !== window;
+  var SHELL_ORIGIN = (Q.shell || SELF).toLowerCase();
+  var REMOTE_SHELL = IN_FRAME && SHELL_ORIGIN !== SELF.toLowerCase(); // PC deck inside a shell hosted on Home Assistant
+  // 'ha' = the Home Assistant-only deck the shell shows while the PC is off (talks to HA directly)
+  var MODE = Q.mode === 'ha' ? 'ha' : 'pc';
+  var STANDALONE = !!(window.navigator.standalone || Q.sa === '1');
   if (STANDALONE) document.documentElement.className += ' standalone';
+  function toShell(m) { if (IN_FRAME) { try { window.parent.postMessage(JSON.stringify(m), SHELL_ORIGIN); } catch (e) { /* no shell */ } } }
+  var shellReplies = {};
+  window.addEventListener('message', function (e) {
+    if (String(e.origin).toLowerCase() !== SHELL_ORIGIN) return;
+    var d;
+    try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch (x) { return; }
+    if (d && d.td && shellReplies[d.td]) shellReplies[d.td](d);
+  });
 
   // ------------------------------------------------------------------ helpers
   function $(s, r) { return (r || document).querySelector(s); }
@@ -79,6 +97,7 @@
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   function uid() { return 'k' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36); }
   function api(method, path, body, timeout) {
+    if (MODE === 'ha') return Promise.reject(new Error('The PC is off'));
     return new Promise(function (resolve, reject) {
       var x = new XMLHttpRequest();
       x.open(method, '/api/' + path);
@@ -133,15 +152,20 @@
     saving++;
     return api('PUT', 'config', cfg).then(function (r) {
       if (r && r.rev) cfgRev = r.rev;
+      shareLayout();
     }, function (e) { toast('Not saved: ' + e.message, true); }).then(function () { saving--; });
   }
   // Another device saved: pick up its changes, unless this one is in the middle of editing.
   function reloadConfig() {
     return api('GET', 'config').then(function (r) {
-      cfg = r.config; cfgRev = r.rev; haReady = r.ha; vramReady = !!r.vram;
+      cfg = r.config; cfgRev = r.rev; haReady = r.ha; vramReady = !!r.vram; haBlock = r.haBlocklist || haBlock;
       render();
+      shareLayout();
     });
   }
+  // A shell hosted on Home Assistant keeps a copy of the layout for when the PC is off.
+  var haBlock = [];
+  function shareLayout() { if (REMOTE_SHELL && MODE === 'pc' && cfg) toShell({ td: 'layout', cfg: cfg, blocklist: haBlock }); }
   function busyEditing() {
     return saving > 0 || editing || moving || $('#sheet-wrap').className.indexOf('hidden') < 0;
   }
@@ -165,7 +189,7 @@
     // page colour under the gradient: the gradient's last colour, so any uncovered strip blends in
     var hexes = String(bg).match(/#[0-9a-f]{6}/gi);
     root.setProperty('--bgend', hexes ? hexes[hexes.length - 1] : '#7d858f');
-    if (shell && shell.bg) shell.bg(hexes ? hexes[hexes.length - 1] : '#7d858f');
+    toShell({ td: 'bg', color: hexes ? hexes[hexes.length - 1] : '#7d858f' });
     root.setProperty('--ka', ka);
     root.setProperty('--kb', kb);
     root.setProperty('--kt', kt);
@@ -184,7 +208,7 @@
     if (!icon || icon.type === 'none') return fallback ? tdSvg(fallback) : '';
     if (icon.type === 'svg') return tdSvg(icon.value);
     if (icon.type === 'emoji') return '<span>' + escapeHtml(icon.value || '') + '</span>';
-    if (icon.type === 'img') return '<img src="' + escapeHtml(icon.value) + '" alt="">';
+    if (icon.type === 'img') return '<img src="' + escapeHtml(icon.value) + '" alt="" onerror="this.style.display=\'none\'">';
     return '';
   }
   function escapeHtml(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -374,6 +398,7 @@
   }
   function keyState(b) {
     var a = b.action || {}, au = live.audio || {};
+    if (MODE === 'ha' && a.type !== 'ha' && a.type !== 'page') return 'na'; // needs the PC
     if (a.type === 'builtin') {
       if (a.name === 'mute') return au.spk && au.spk.muted ? 'alert' : '';
       if (a.name === 'mic') return au.mic && au.mic.muted ? 'alert' : '';
@@ -430,6 +455,7 @@
   }
   function renderStats() {
     var s = live.stats, bar = $('#statsbar');
+    if (MODE === 'ha') { bar.innerHTML = '<div class="stat"><b>PC OFF</b><span class="v">Home Assistant keys only</span></div>'; return; }
     if (!s || cfg.theme.showStats === false) { bar.innerHTML = ''; return; }
     function item(name, pct, text) {
       var cls = pct >= 90 ? 'crit' : pct >= 75 ? 'hot' : '';
@@ -454,37 +480,47 @@
     return out;
   }
   var pollT = null, polling = false;
+  var pollFails = 0;
   function poll() {
     pollT = null;
     if (document.hidden || polling) { pollSoon(2000); return; }
+    if (MODE === 'ha') { pollHa(); return; }
     polling = true;
     var ents = haOnPage();
     api('GET', 'state' + (ents.length ? '?ha=' + encodeURIComponent(ents.join(',')) : ''), null, 6000).then(function (s) {
       live = s;
+      pollFails = 0;
       setOnline(true);
       // TapDeck itself was updated: load the new code (an iPad home-screen app never reloads by itself)
       if (s.web && WEB_V && s.web !== WEB_V && !busyEditing()) offerUpdate(s.web);
       if (s.rev && cfgRev && s.rev !== cfgRev && !busyEditing()) return reloadConfig();
       updateLive();
       renderStats();
-    }, function () { setOnline(false); }).then(function () { polling = false; pollSoon(online ? 2000 : 4000); });
+    }, function () {
+      setOnline(false);
+      if (++pollFails >= 3) toShell({ td: 'offline' }); // a shell on Home Assistant switches to the HA-only deck
+    }).then(function () { polling = false; pollSoon(online ? 2000 : 4000); });
   }
   // Loading new code. Inside the shell, only the frame reloads, so it's safe to do by itself. Without the
   // shell, an iOS 12 home-screen app can end up on a blank page after a reload, so there it waits for a
   // tap. Each version is tried once by itself; after that, the update button is offered instead.
   var shownAt = Date.now();
   document.addEventListener('visibilitychange', function () { if (!document.hidden) shownAt = Date.now(); });
-  function loadVersion(v) { if (shell) shell.load(v); else location.replace(location.pathname + '?u=' + v); }
+  function loadVersion(v) {
+    toShell({ td: 'reloading' });
+    var q = location.search.replace(/([?&])u=[^&]*&?/, '$1').replace(/[?&]$/, '');
+    location.replace(location.pathname + q + (q ? '&' : '?') + 'u=' + v);
+  }
   function offerUpdate(v) {
     var tried = null;
     try { tried = localStorage.getItem('td-update'); } catch (e) { /* private mode */ }
-    if ((shell || !STANDALONE) && tried !== v && Date.now() - shownAt > 3000) {
+    if ((IN_FRAME || !STANDALONE) && tried !== v && Date.now() - shownAt > 3000) {
       try { localStorage.setItem('td-update', v); } catch (e) { /* private mode */ }
       loadVersion(v);
       return;
     }
     var btn = $('#btn-update');
-    if ((tried === v || (STANDALONE && !shell)) && btn.className.indexOf('hidden') >= 0) {
+    if ((tried === v || (STANDALONE && !IN_FRAME)) && btn.className.indexOf('hidden') >= 0) {
       btn.innerHTML = tdSvg('download');
       btn.className = 'hbtn active';
       btn.onclick = function () { loadVersion(v); };
@@ -519,7 +555,7 @@
     el.classList.add('busy');
     // optimistic flip for toggles
     if (isToggle(b)) el.classList.toggle('on');
-    api('POST', 'run', { action: a }, 200000).then(function (r) {
+    runAction(a).then(function (r) {
       el.classList.remove('busy');
       flash(el, r.ok);
       if (!r.ok) { toast(r.error || 'Failed', true); updateLive(); }
@@ -613,6 +649,7 @@
 
   // ------------------------------------------------------------------ edit mode
   function setEditing(v) {
+    if (MODE === 'ha' && v) { toast('Editing needs the PC', true); return; }
     editing = v;
     moving = null;
     render();
@@ -735,6 +772,7 @@
   // ------------------------------------------------------------------ key editor
   var appsCache = null, haCache = null;
   function openEditor(pi, i) {
+    if (MODE === 'ha') { toast('Editing needs the PC', true); return; }
     var orig = cfg.pages[pi].buttons[i];
     var b = orig ? clone(orig) : { id: uid(), label: '', icon: { type: 'svg', value: 'star' }, action: { type: 'builtin', name: 'play_pause' } };
     var isNew = !orig;
@@ -1002,6 +1040,7 @@
 
   // ------------------------------------------------------------------ settings
   function openSettings() {
+    if (MODE === 'ha') { toast('Settings need the PC', true); return; }
     var t = cfg.theme;
     t.custom = t.custom || { c1: '#dfe3e8', c2: '#9aa3ad', c3: '#5d6670', angle: 160 };
     function changed() { applyTheme(); save(); }
@@ -1092,6 +1131,30 @@
     }
     drawStatsBox();
 
+    // PC-off mode: only when this deck runs inside a shell hosted on Home Assistant
+    var fbNote = h('div', { class: 'note' }), fbButtons = h('div');
+    if (!REMOTE_SHELL) {
+      fbNote.textContent = 'To keep the Home Assistant keys working while the PC is off, open TapDeck from Home Assistant\'s address instead (see "PC-off mode" in the README).';
+    } else {
+      shellReplies['ha-status'] = function (d) {
+        fbNote.textContent = d.saved ? 'Set up on this tablet: if the PC is off, TapDeck switches to your Home Assistant keys by itself.'
+          : 'Not set up on this tablet yet. This copies the Home Assistant token from the PC to this tablet, so it can talk to Home Assistant directly.';
+      };
+      shellReplies['ha-saved'] = function () { toast('Saved on this tablet'); toShell({ td: 'ha-status' }); };
+      toShell({ td: 'ha-status' });
+      add(fbButtons, [
+        h('button', { class: 'btn primary', style: 'margin-left:0', text: 'Set up on this tablet', onclick: function () {
+          api('GET', 'ha/handoff').then(function (r) {
+            if (!r.ok) { toast(r.error, true); return; }
+            var o = (/^(https?:\/\/[^\/]+)/i.exec(r.url || '') || [])[1];
+            if (!o || o.toLowerCase() !== SHELL_ORIGIN) { toast('Open TapDeck from ' + (o || 'Home Assistant') + '/local/tapdeck/index.html to use this', true); return; }
+            toShell({ td: 'ha', token: r.token, blocklist: r.blocklist });
+          }, function (e) { toast(e.message, true); });
+        } }),
+        h('button', { class: 'btn', text: 'Forget', onclick: function () { toShell({ td: 'ha-forget' }); toast('Removed from this tablet'); } })
+      ]);
+    }
+
     var body = [
       sec('Background', themes, customBox),
       sec('Accent colour', accents),
@@ -1102,6 +1165,7 @@
         h('div', { class: 'note', text: 'This grid is used by every page without its own (pencil > Grid). In portrait the grid turns on its side. Making the grid smaller hides keys past the end; they come back if you make it bigger again.' })),
       sec('Home Assistant', row('Address', haUrl), row('Token', haTok), haNote,
         h('button', { class: 'btn primary', style: 'margin-left:0', text: 'Save & test', onclick: saveHa })),
+      sec('Home Assistant when the PC is off', fbNote, fbButtons),
       sec('Stats bar', row('Position', seg([['left', 'Left'], ['center', 'Centre'], ['right', 'Right']], t.statsAlign || 'center',
         function (v) { t.statsAlign = v; changed(); })), statsBox,
         h('div', { class: 'note', text: 'Use the arrows to change the order. Turn the whole bar off under Layout.' })),
@@ -1118,15 +1182,101 @@
   $('#btn-edit').addEventListener('click', function () { setEditing(!editing); });
   $('#btn-settings').addEventListener('click', openSettings);
 
+  // ------------------------------------------------------------------ Home Assistant-only mode (PC off)
+  // The shell (hosted on Home Assistant) shows this deck while the PC doesn't answer. It runs from HA's own
+  // address, so it calls HA's API directly with the token the PC deck handed over (Settings > Home Assistant
+  // when the PC is off). Entities on the blocklist are never read or called.
+  var HA = null; // { token, blocklist }
+  function runAction(a) {
+    if (MODE !== 'ha') return api('POST', 'run', { action: a }, 200000);
+    if (a.type === 'ha') {
+      return haCall(a.entity || '', a.service || 'toggle').then(function () { return { ok: true }; },
+        function (e) { return { ok: false, error: e.message }; });
+    }
+    return Promise.resolve({ ok: false, error: 'The PC is off: only Home Assistant keys work right now' });
+  }
+  function haBlocked(entity) { return ((HA && HA.blocklist) || []).concat(haBlock).indexOf(entity) >= 0; }
+  function haReq(method, path, body) {
+    return new Promise(function (resolve, reject) {
+      if (!HA || !HA.token) return reject(new Error('Home Assistant isn\'t set up on this tablet'));
+      var x = new XMLHttpRequest();
+      x.open(method, '/api/' + path); // same address as Home Assistant
+      x.timeout = 8000;
+      x.setRequestHeader('Authorization', 'Bearer ' + HA.token);
+      x.setRequestHeader('Content-Type', 'application/json');
+      x.onload = function () {
+        if (x.status === 401) return reject(new Error('Home Assistant refused the token: set it up again from Settings while the PC is on'));
+        if (x.status >= 400) return reject(new Error('Home Assistant said ' + x.status));
+        var d = null;
+        try { d = JSON.parse(x.responseText); } catch (e) { d = null; }
+        resolve(d);
+      };
+      x.onerror = function () { reject(new Error('Can\'t reach Home Assistant')); };
+      x.ontimeout = function () { reject(new Error('Home Assistant took too long to answer')); };
+      x.send(body ? JSON.stringify(body) : null);
+    });
+  }
+  // same mapping as the server's HA.call
+  function haCall(entity, service) {
+    if (!/^[a-z_]+\.[a-z0-9_]+$/.test(entity)) return Promise.reject(new Error('Bad entity'));
+    if (haBlocked(entity)) return Promise.reject(new Error(entity + ' is blocked on this deck'));
+    if (service === 'info') return Promise.resolve(null);
+    var domain = entity.split('.')[0], sd = domain, sn = service;
+    if (service.indexOf('.') >= 0) { sd = service.split('.')[0]; sn = service.split('.')[1]; }
+    else if (service === 'toggle' && (domain === 'button' || domain === 'input_button')) sn = 'press';
+    else if (service === 'toggle' && domain === 'scene') sn = 'turn_on';
+    return haReq('POST', 'services/' + sd + '/' + sn, { entity_id: entity }).then(function () { pollSoon(400); });
+  }
+  // the bits of a state a key shows (same as the server's ha_brief)
+  function haBrief(s) {
+    var a = s.attributes || {}, d = { state: s.state, name: a.friendly_name || s.entity_id };
+    [['unit_of_measurement', 'unit'], ['device_class', 'dc'], ['start_time', 'start'], ['message', 'msg'],
+      ['temperature', 'temp'], ['temperature_unit', 'tunit']].forEach(function (p) { if (a[p[0]] !== undefined && a[p[0]] !== null) d[p[1]] = a[p[0]]; });
+    return d;
+  }
+  function bootHa() {
+    var raw = null;
+    try {
+      raw = localStorage.getItem('td-layout');
+      HA = JSON.parse(localStorage.getItem('td-ha') || 'null');
+      haBlock = JSON.parse(localStorage.getItem('td-block') || '[]');
+    } catch (e) { raw = null; }
+    if (!raw) { $('#pagename').textContent = 'Open TapDeck while the PC is on first'; toShell({ td: 'ready' }); return; }
+    cfg = JSON.parse(raw);
+    haReady = !!(HA && HA.token);
+    var p = 0;
+    try { p = +(localStorage.getItem('td-page') || 0); } catch (e) { p = 0; }
+    page = Math.min(Math.max(0, p || 0), cfg.pages.length - 1);
+    render();
+    $('#conn').className = 'ha';
+    toShell({ td: 'ready' });
+    poll();
+  }
+  function pollHa() {
+    polling = true;
+    var ents = haOnPage().filter(function (e) { return !haBlocked(e); });
+    var done = function (m) { live = { ha: m }; updateLive(); renderStats(); polling = false; pollSoon(3000); };
+    if (!HA || !ents.length) { done({}); return; }
+    Promise.all(ents.map(function (e) {
+      return haReq('GET', 'states/' + e).then(function (s) { return s ? [e, haBrief(s)] : null; }, function () { return null; });
+    })).then(function (rows) {
+      var m = {};
+      rows.forEach(function (r) { if (r) m[r[0]] = r[1]; });
+      done(m);
+    });
+  }
+
   function boot() {
+    if (MODE === 'ha') { bootHa(); return; }
     api('GET', 'config').then(function (r) {
-      cfg = r.config; cfgRev = r.rev; haReady = r.ha; vramReady = !!r.vram;
+      cfg = r.config; cfgRev = r.rev; haReady = r.ha; vramReady = !!r.vram; haBlock = r.haBlocklist || [];
       var p = 0;
       try { p = +(localStorage.getItem('td-page') || 0); } catch (e) { p = 0; }
       page = Math.min(Math.max(0, p || 0), cfg.pages.length - 1);
       render();
       setOnline(true);
-      if (shell && shell.ready) shell.ready();
+      toShell({ td: 'ready' });
+      shareLayout();
       poll();
     }, function (e) {
       setOnline(false);

@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <!--
-  TapDeck shell. This is the page a home-screen app opens, and it never navigates: the deck runs in the
-  frame below. When TapDeck is updated, only the frame reloads. An iOS 12 home-screen app has no reload
-  button, so a top-level reload that goes wrong would leave it blank. Keep this page small and stable.
+  TapDeck shell: the page a home-screen app opens. It never navigates; the deck runs in a frame (see
+  shell.js). Keep this file tiny and stable: when it's hosted on Home Assistant (/local/tapdeck/), HA
+  tells browsers to cache it for a month, so all the logic is in shell.js, which is fetched fresh.
 -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -14,9 +14,9 @@
 <meta name="apple-mobile-web-app-title" content="TapDeck">
 <meta name="format-detection" content="telephone=no">
 <meta name="theme-color" content="#8e959e">
-<link rel="apple-touch-icon" href="/icon-180.png">
-<link rel="icon" type="image/png" href="/icon-180.png">
-<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
 <title>TapDeck</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #7d858f; }
@@ -28,40 +28,16 @@
   #msg p { font-weight: 400; font-size: 15px; opacity: .85; margin: 10px 0 18px; }
   #msg button { font: inherit; font-size: 16px; padding: 10px 22px; border: 0; border-radius: 12px; background: rgba(255,255,255,.9);
     color: #1f2a34; cursor: pointer; }
-  #msg a { display: block; margin-top: 16px; font-size: 13px; font-weight: 400; color: #fff; opacity: .7; }
 </style>
 </head>
 <body>
-<iframe id="deck" src="/app.html?v={{v}}" scrolling="no" title="TapDeck"></iframe>
 <div id="msg">
-  Can't reach the PC
+  Can't reach TapDeck
   <p>Retrying every 10 seconds. Check that the PC is on and TapDeck is running.</p>
-  <button onclick="tdShell.load()">Try again</button>
-  <a href="/app.html">Open without the shell</a>
+  <button onclick="location.reload()">Try again</button>
 </div>
 <script>
-(function () {
-  var frame = document.getElementById('deck'), msg = document.getElementById('msg'), ready = false, timer = null;
-  function newFrame(v) { // a fresh frame each time: one stuck on an error page won't always navigate again
-    var f = document.createElement('iframe');
-    f.id = 'deck'; f.title = 'TapDeck'; f.setAttribute('scrolling', 'no');
-    f.src = '/app.html?v=' + (v || Date.now());
-    frame.parentNode.replaceChild(f, frame);
-    frame = f;
-  }
-  function watch() { // the deck says it's ready once it has its config; if it doesn't, show the message
-    clearTimeout(timer);
-    timer = setTimeout(function () { if (!ready) msg.style.display = 'block'; }, 8000);
-  }
-  window.tdShell = {
-    standalone: !!window.navigator.standalone,
-    ready: function () { ready = true; clearTimeout(timer); msg.style.display = 'none'; },
-    load: function (v) { ready = false; newFrame(v); watch(); },
-    bg: function (color) { document.body.style.background = color; }
-  };
-  setInterval(function () { if (!ready && msg.style.display === 'block') window.tdShell.load(); }, 10000);
-  watch();
-})();
+  document.write('<script src="shell-config.js?t=' + Date.now() + '"><\/script><script src="shell.js?t=' + Date.now() + '"><\/script>');
 </script>
 </body>
 </html>

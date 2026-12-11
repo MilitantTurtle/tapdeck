@@ -17,7 +17,7 @@ New-Item -ItemType Directory -Force $Dest | Out-Null
 
 # app files
 $files = 'server.py', 'winactions.py', 'stats.py', 'appicons.py', 'defaults.py', 'requirements.txt',
-         'start.ps1', 'stop.ps1', 'install-startup.ps1', 'LICENSE', 'README.md'
+         'start.ps1', 'stop.ps1', 'install-startup.ps1', 'make-ha-bundle.ps1', 'LICENSE', 'README.md'
 foreach ($f in $files) { Copy-Item (Join-Path $src $f) (Join-Path $Dest $f) -Force }
 # web\ is mirrored, so files removed here go there too
 robocopy (Join-Path $src 'web') (Join-Path $Dest 'web') /MIR /NJH /NJS /NP /NFL /NDL | Out-Null
