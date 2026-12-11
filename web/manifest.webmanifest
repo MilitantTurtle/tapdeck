@@ -1,7 +1,6 @@
 {
   "name": "TapDeck",
   "short_name": "TapDeck",
-  "start_url": "./",
   "display": "standalone",
   "orientation": "landscape",
   "background_color": "#a9b0b9",

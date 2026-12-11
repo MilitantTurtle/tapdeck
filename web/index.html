@@ -16,7 +16,9 @@
 <meta name="theme-color" content="#8e959e">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" type="image/png" href="icon-180.png">
-<link rel="manifest" href="manifest.webmanifest">
+<!-- no start_url in the manifest: the home-screen app opens the address it was added from
+     (Home Assistant answers 403 for the bare /local/tapdeck/ folder). Bump ?v= if the manifest changes. -->
+<link rel="manifest" href="manifest.webmanifest?v=2">
 <title>TapDeck</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #7d858f; }
