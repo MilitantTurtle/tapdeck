@@ -36,6 +36,8 @@ tablet. Home Assistant support is there if you want it, and stays out of the way
 | Home Assistant page (Graphite theme) | Apps page (Ocean theme, Glass keys) |
 | ![Settings](docs/settings.png) | ![Editing a key](docs/editor.png) |
 | Settings: themes, colours and layout | Editing a key on the tablet |
+| ![Soundboard page](docs/soundboard-midnight.png) | ![Voice changer page](docs/voice-ember.png) |
+| Soundboard page (Midnight theme) | Voice changer page (Ember theme) |
 
 <sub>Screenshots use demo data.</sub>
 
@@ -99,6 +101,12 @@ driver create one, and TapDeck doesn't install drivers.
    **Put new sounds on the deck** fills the Soundboard page.
 4. In Discord: User Settings > Voice & Video > Input Device: the cable's recording side (the mixer
    names it, e.g. "CABLE Output" or "TapDeck Mic").
+
+![Mixer: levels, mic presets, clean-up and soundboard](docs/mixer.png)
+
+![Mixer: effects, voice changer and devices](docs/mixer-voice.png)
+
+<sub>The mixer window (tray > Mic & Soundboard), with demo sounds and devices.</sub>
 
 Your mic first goes through clean-up filters (**noise reduction** for steady hiss and fans, low cut for
 rumble, a **whine filter** and an optional high cut), then gain, noise gate, compressor and normaliser; then sounds are mixed in and a limiter stops

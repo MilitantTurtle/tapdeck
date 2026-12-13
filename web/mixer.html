@@ -24,7 +24,7 @@
   .row { display: flex; align-items: center; margin: 7px 0; }
   .row > label { width: 118px; flex: none; color: var(--mut); }
   .row .grow { flex: 1; min-width: 0; }
-  .row .val { width: 74px; flex: none; text-align: right; font-variant-numeric: tabular-nums; color: var(--tx); }
+  .row .val { min-width: 74px; flex: none; white-space: nowrap; padding-left: 8px; text-align: right; font-variant-numeric: tabular-nums; color: var(--tx); }
   select, input[type=text] { width: 100%; font-size: 16px; background: #111417; color: var(--tx); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
   input[type=range] { width: 100%; margin: 0; accent-color: var(--acc); }
   button { font: inherit; color: var(--tx); background: #2a3036; border: 1px solid #39414a; border-radius: 8px; padding: 6px 12px; cursor: pointer; margin: 0 6px 6px 0; }
