@@ -44,6 +44,7 @@ BLOCK = 480            # 10 ms
 CHUNK = 48             # detectors run every 1 ms
 DT = CHUNK / RATE
 SOUND_EXT = (".wav", ".mp3", ".ogg", ".oga", ".opus", ".flac", ".aif", ".aiff", ".m4a", ".aac", ".webm", ".wma")
+WIN_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % i for i in range(1, 10)} | {"LPT%d" % i for i in range(1, 10)}
 MAX_SOUND_S = 180      # longer files are cut (they're kept decoded in memory)
 CACHE_FRAMES = RATE * 60 * 10
 CREATE_NO_WINDOW = 0x08000000
@@ -1247,6 +1248,88 @@ class MicEngine:
             if vol is not None:
                 m["vol"] = max(0, min(300, int(vol)))
             self._save()
+
+    def rename_sound_files(self):
+        """Rename sound files on disk to match their display names in TapDeck. Returns {old_file: new_file}."""
+        with self.lock:
+            try:
+                all_entries = os.listdir(self.dir)
+            except FileNotFoundError:
+                return {}
+            meta = self.s["sounds"]
+            files = sorted(
+                (f for f in all_entries
+                 if os.path.isfile(os.path.join(self.dir, f)) and os.path.splitext(f)[1].lower() in SOUND_EXT),
+                key=str.lower,
+            )
+            taken = {e.lower(): e for e in all_entries}
+            plan = []
+            for f in files:
+                m = meta.get(f) or {}
+                label = (m.get("name") or "").strip()
+                if not label:
+                    continue
+                ext = os.path.splitext(f)[1]
+                base = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", label).strip(" ._")[:60].strip(" ._")
+                if not base:
+                    continue
+                if base.upper() in WIN_RESERVED:
+                    base += "_"
+                cand = base + ext
+                i = 2
+                while cand.lower() in taken and cand.lower() != f.lower():
+                    cand = "%s (%d)%s" % (base[:56].strip(" ._"), i, ext)
+                    i += 1
+                if cand == f:
+                    continue
+                taken.pop(f.lower(), None)
+                taken[cand.lower()] = cand
+                plan.append((f, cand))
+            if not plan:
+                return {}
+            # Two-phase rename via temp names so case-only renames always succeed on Windows
+            temps, done = [], []
+            stamp = time.time_ns()
+            try:
+                for idx, (old, new) in enumerate(plan):
+                    if HAVE:
+                        self.mix_local.stop(old)
+                        self.mix_cable.stop(old)
+                    tmp = ".tapdeck-rename-%d-%d-%d%s" % (os.getpid(), stamp, idx, os.path.splitext(old)[1])
+                    os.replace(os.path.join(self.dir, old), os.path.join(self.dir, tmp))
+                    temps.append((old, tmp, new))
+                for old, tmp, new in temps:
+                    os.replace(os.path.join(self.dir, tmp), os.path.join(self.dir, new))
+                    done.append((old, new))
+            except Exception:
+                for old, new in reversed(done):
+                    np_ = os.path.join(self.dir, new)
+                    if os.path.exists(np_):
+                        try:
+                            os.replace(np_, os.path.join(self.dir, old))
+                        except Exception:
+                            pass
+                for old, tmp, new in temps:
+                    tp = os.path.join(self.dir, tmp)
+                    if os.path.exists(tp):
+                        try:
+                            os.replace(tp, os.path.join(self.dir, old))
+                        except Exception:
+                            pass
+                raise
+            renamed = dict(plan)
+            old_meta = {old: meta.pop(old) for old, _ in plan if old in meta}
+            for old, new in plan:
+                if old in old_meta:
+                    meta[new] = old_meta[old]
+            old_cache = {old: self.cache.pop(old) for old, _ in plan if old in self.cache}
+            for old, new in plan:
+                if old in old_cache:
+                    self.cache[new] = old_cache[old]
+            self.cache_order = [renamed.get(x, x) for x in self.cache_order]
+            self._save()
+            log.info("Renamed %d sound file(s)", len(renamed))
+            return renamed
 
     def delete_sound(self, f):
         """Moves the file to sounds\\deleted (not gone for good)."""

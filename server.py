@@ -668,6 +668,23 @@ def _api_mic(self, method, ep):
     if ep == "sounds/folder" and method == "POST":
         os.startfile(mic.dir)
         return self.send(200, {"ok": True})
+    if ep == "sounds/renamefiles" and method == "POST":
+        renamed = mic.rename_sound_files()
+        if renamed:
+            changed = False
+            for p in config["pages"]:
+                for b in p["buttons"]:
+                    if b and (b.get("action") or {}).get("type") == "sound":
+                        old = b["action"].get("file")
+                        if old in renamed:
+                            b["action"]["file"] = renamed[old]
+                            changed = True
+            if changed:
+                bump_config()
+        n = len(renamed)
+        msg = ("Renamed %d sound file%s" % (n, "" if n == 1 else "s")) if n else \
+            ("All sound files already match their names" if mic.sounds() else "No sounds yet")
+        return self.send(200, {"ok": True, "renamed": renamed, "msg": msg, "sounds": mic.sounds()})
     return self.err(404, "Unknown API")
 
 

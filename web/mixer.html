@@ -66,6 +66,9 @@
   .snd input[type=range] { width: 90px; flex: none; margin-right: 6px; }
   .snd .v { width: 42px; flex: none; color: var(--mut); font-size: 12px; text-align: right; margin-right: 6px; }
   .snd button { margin: 0; }
+  .snd-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; margin: 6px 0 4px; padding: 6px 10px; background: #171a1e; border: 1px solid var(--line); border-radius: 8px; color: var(--tx); font-size: 13px; text-align: left; }
+  .snd-toggle:hover { background: #23282e; }
+  .snd-toggle span { color: var(--mut); font-size: 12px; }
   .drop { border: 2px dashed #39414a; border-radius: 10px; padding: 14px; text-align: center; color: var(--mut); margin: 10px 0; }
   .drop.over { border-color: var(--acc); color: var(--tx); }
   .upload { position: relative; overflow: hidden; display: inline-block; }
@@ -119,6 +122,7 @@
         <h2>Soundboard</h2>
         <div id="snd-ctl"></div>
         <div id="drop" class="drop">Drop sound files here, or <label class="upload"><button class="small" style="margin:0">choose files…</button><input type="file" id="file" multiple accept="audio/*,.wav,.mp3,.ogg,.opus,.flac,.m4a"></label></div>
+        <button type="button" id="snd-toggle" class="snd-toggle hidden"></button>
         <div id="sounds"></div>
       </div>
       <div class="card">

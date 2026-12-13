@@ -449,16 +449,46 @@
           api('POST', 'sounds/todeck').then(function (r) { toast(r.msg); }, function (e) { toast(e.message, true); });
         } }),
         LOCAL ? h('button', { class: 'small', text: 'Open sounds folder', onclick: function () { api('POST', 'sounds/folder'); } }) : null,
+        h('button', { class: 'small', text: 'Rename files to match', title: 'Renames files in the sounds folder to match their names below (updates deck keys too)', onclick: function () {
+          api('POST', 'sounds/renamefiles').then(function (r) {
+            toast(r.msg);
+            if (r.sounds) { info.sounds = r.sounds; drawSounds(); }
+          }, function (e) { toast(e.message, true); });
+        } }),
         h('button', { class: 'small', text: 'Import from Discord', title: 'Copies soundboard sounds from the Discord app on this PC', onclick: function () {
           api('POST', 'sounds/discord', null, 30000).then(function (r) { toast(r.msg); if (r.added && r.added.length) load(); }, function (e) { toast(e.message, true); });
         } })),
       h('div', { class: 'note', text: 'Import from Discord: Discord keeps your favourites online, but every sound it plays is cached on this PC. Play or preview your favourites in Discord once, then press Import. Built-in sounds keep their names; server sounds come in as "Discord sound 1234": rename them below.' })
     ]);
   }
+  var soundsCollapsed = false;
+  try { soundsCollapsed = localStorage.getItem('td-sounds-collapsed') === '1'; } catch (e) { /* private mode */ }
+  function updateSoundsToggle(count) {
+    var tog = $('#snd-toggle'), box = $('#sounds');
+    if (!tog) return;
+    if (!count) {
+      tog.className = 'snd-toggle hidden';
+      box.className = '';
+      return;
+    }
+    tog.className = 'snd-toggle';
+    tog.innerHTML = '';
+    add(tog, [
+      (soundsCollapsed ? '▸ ' : '▾ ') + 'Sounds (' + count + ')',
+      h('span', { text: soundsCollapsed ? 'Show' : 'Hide' })
+    ]);
+    box.className = soundsCollapsed ? 'hidden' : '';
+  }
+  $('#snd-toggle').addEventListener('click', function () {
+    soundsCollapsed = !soundsCollapsed;
+    try { localStorage.setItem('td-sounds-collapsed', soundsCollapsed ? '1' : '0'); } catch (e) { /* private mode */ }
+    updateSoundsToggle((info && info.sounds ? info.sounds : []).length);
+  });
   function drawSounds() {
     var box = $('#sounds'), list = info.sounds || [];
     soundsKey = JSON.stringify(list);
     box.innerHTML = '';
+    updateSoundsToggle(list.length);
     if (!list.length) { add(box, h('div', { class: 'note', text: 'No sounds yet. Add wav, mp3, ogg, flac, opus or m4a files.' })); return; }
     list.forEach(function (s) {
       var name = h('input', { type: 'text', value: s.name, onchange: function () {
