@@ -597,6 +597,8 @@ class MicEngine:
         self.in_name = self.out_name = self.local_name = ""
         self.err, self.local_err = "", ""
         self.next_try, self.local_idle = 0.0, 0.0
+        self.next_refresh, self.refreshing = 0.0, False
+        self.default_out = None  # optional: gives Windows' current default output's name (server.py sets it)
         self.thread = None
         self.probe = None
         self.zero_run = 0
@@ -914,9 +916,56 @@ class MicEngine:
     def _need_local(self):
         return self.mix_local.busy() or (self.s["monitor"]["on"] and self.in_stream is not None)
 
-    def _open_local_if_needed(self):
-        if not HAVE or self.local or not self._need_local():
+    def _open_local_if_needed(self, force=False):
+        if not HAVE or self.local or self.refreshing or not (force or self._need_local()):
             return
+        # PortAudio keeps the device list (and default) from when it started, and can't re-read it while
+        # TapDeck Mic runs. So if Windows' default output has changed since (a Bluetooth headset switched
+        # off, say), or the speakers won't open, re-read it now: the mic drops out for a moment.
+        if self._default_changed():
+            self._refresh_devices()
+        self._open_local()
+        if self.local is None and self._refresh_devices():
+            self._open_local()
+
+    def _default_changed(self):
+        if self.default_out is None:
+            return False
+        try:
+            want = self.default_out()
+            hi, h = self._wasapi()
+            di = h["default_output_device"]
+            have = sd.query_devices(di)["name"] if di >= 0 else ""
+        except Exception:
+            return False
+        return bool(want) and want != have
+
+    def _refresh_devices(self):
+        """Re-read the device list, even while TapDeck Mic runs (stopped for a moment). At most every 10 s."""
+        now = time.monotonic()
+        if now < self.next_refresh:
+            return False
+        self.next_refresh = now + 10
+        self.refreshing = True
+        try:
+            was = self.in_stream is not None
+            if was:
+                self.stop_mic()
+            self._close_local()
+            self._rescan()
+            if was:
+                try:
+                    self.start_mic()
+                except Exception as e:
+                    self.err = str(e)
+                    self.next_try = 0  # the watchdog keeps trying
+            log.info("audio devices re-read (speakers: %s)", self._find("", "out")[1]["name"]
+                     if self._find("", "out")[0] is not None else "none")
+        finally:
+            self.refreshing = False
+        return True
+
+    def _open_local(self):
         with self.lock:
             if self.local:
                 return
@@ -1112,13 +1161,16 @@ class MicEngine:
             self.mix_cable.stop(f)
             if mode == "stop":
                 return "Stopped"
+        if self.local is None:  # open the speakers first: that may re-read the devices and restart the mic
+            self._call(lambda: self._open_local_if_needed(force=True), timeout=10)
         if self.cable is not None:
             self.mix_cable.add(Voice(f, data))
-        self.mix_local.add(Voice(f, data))
-        if self.local is None:
-            self._call(self._open_local_if_needed)
+        if self.local is not None:
+            self.mix_local.add(Voice(f, data))
         if self.local is None and self.cable is None:
             raise RuntimeError(self.local_err or self.err or "Nothing to play on")
+        if self.local is None:
+            return "Playing into the mic only: your speakers won't open (%s)" % (self.local_err or "unknown error")
         return None
 
     def stop_sounds(self):

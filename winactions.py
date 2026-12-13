@@ -85,6 +85,21 @@ def audio_state():
     return _com.submit(_audio_state).result(5)
 
 
+def _default_output_name():
+    from pycaw.pycaw import AudioUtilities
+    dev = AudioUtilities.GetSpeakers()
+    if dev is None:
+        return ""
+    if not hasattr(dev, "FriendlyName"):  # older pycaw hands back the raw IMMDevice
+        dev = AudioUtilities.CreateDevice(dev)
+    return dev.FriendlyName or ""
+
+
+def default_output_name():
+    """Windows' default playback device right now, e.g. "Speakers (Realtek(R) Audio)"."""
+    return _com.submit(_default_output_name).result(5)
+
+
 def audio(what, mic=False, step=None, value=None):
     return _com.submit(_audio_do, what, mic, step, value).result(5)
 

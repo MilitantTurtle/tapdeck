@@ -82,6 +82,7 @@ ALLOW = [ipaddress.ip_network(n, strict=False) for n in settings["allow"]]
 HA_BLOCKLIST = set(settings.get("haBlocklist") or [])
 # TapDeck Mic + soundboard (micfx.py); settings in data/mic.json, sounds in data/sounds
 mic = micfx.MicEngine(DATA)
+mic.default_out = wa.default_output_name  # so the soundboard follows Windows' default speakers
 
 
 # ---------------------------------------------------------------- Home Assistant
