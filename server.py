@@ -244,6 +244,10 @@ def run_action(a):
         return wa.run_powershell(a.get("cmd", ""), wait=bool(a.get("wait")))
     if t == "sound":
         return mic.play(a.get("file", ""))
+    if t == "micpreset":
+        if not micfx.HAVE:
+            raise RuntimeError(micfx.WHY)
+        return mic.apply_mic_preset(a.get("preset", ""))
     if t == "voice":
         if not micfx.HAVE:
             raise RuntimeError(micfx.WHY)
@@ -493,7 +497,8 @@ def sound_keys(f, fn):
 
 def mic_info():
     return {"available": micfx.HAVE, "why": micfx.WHY, "settings": mic.settings(), "status": mic.status(),
-            "devices": mic.devices(), "sounds": mic.sounds(), "winMic": _win_mic(), "voices": voice_list()}
+            "devices": mic.devices(), "sounds": mic.sounds(), "winMic": _win_mic(), "voices": voice_list(),
+            "micPresets": mic.mic_presets() if micfx.HAVE else [], "micPreset": mic.s.get("micPreset", "")}
 
 
 def voice_list():
@@ -598,6 +603,22 @@ def _api_mic(self, method, ep):
         if left:
             msg += "; %d didn't fit (make the page's grid bigger or add them by hand)" % left
         return self.send(200, {"ok": True, "msg": msg, "rev": config_rev})
+    if ep == "mic/presetsave" and method == "POST":
+        b = self.body()
+        pid = mic.save_mic_preset(b.get("name"), b.get("emoji"))
+        return self.send(200, dict(mic_info(), ok=True, id=pid, msg="Saved mic preset \"%s\"" % b.get("name", "").strip()))
+    if ep == "mic/presetapply" and method == "POST":
+        msg = mic.apply_mic_preset(self.body().get("id", ""))
+        return self.send(200, dict(mic_info(), ok=True, msg=msg))
+    if ep == "mic/presetdelete" and method == "POST":
+        pid = self.body().get("id", "")
+        mic.delete_mic_preset(pid)
+        for p in config["pages"]:  # its deck keys go too
+            for i, k in enumerate(p["buttons"]):
+                if k and (k.get("action") or {}).get("type") == "micpreset" and k["action"].get("preset") == pid:
+                    p["buttons"][i] = None
+        bump_config()
+        return self.send(200, dict(mic_info(), ok=True))
     if ep == "mic/voicesave" and method == "POST":
         b = self.body()
         vid = mic.save_voice(b.get("name"), b.get("emoji"), b.get("settings"), b.get("select", True))

@@ -104,7 +104,8 @@ Your mic first goes through clean-up filters (**noise reduction** for steady his
 rumble, a **whine filter** and an optional high cut), then gain, noise gate, compressor and normaliser; then sounds are mixed in and a limiter stops
 clipping (about 20 ms of extra delay). For a mic that whines (USB mics often pick up a tone every 1 kHz),
 press **Find whine** in the mixer while you're quiet: it listens for 2.5 s and puts narrow notch filters
-on every tone it hears, filling in the rest of a harmonic series. Your voice only reaches TapDeck Mic while TapDeck is
+on every tone it hears, filling in the rest of a harmonic series. **My mic presets** saves all of that
+(clean-up, boost, gate, compressor, normaliser, limiter) under a name, and a *Mic preset* key switches to it. Your voice only reaches TapDeck Mic while TapDeck is
 running; the *TapDeck Mic* and *Mic effects* keys switch it and the effects on and off. Settings live in
 `data/mic.json`. It needs `numpy`, `sounddevice`, `soundfile` and `scipy` (in `requirements.txt`); without
 them the rest of TapDeck works as before.

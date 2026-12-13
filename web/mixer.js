@@ -141,6 +141,41 @@
       patch(o);
     };
   }
+  // ------------------------------------------------------------------ my mic presets
+  function redrawMic() { drawPresets(); drawClean(); drawFx(); drawStatus(); }
+  var mpKey = '';
+  function drawMicPresets() {
+    var box = $('#mpresets'), list = info.micPresets || [], cur = info.micPreset || '';
+    mpKey = JSON.stringify([list, cur]);
+    box.innerHTML = '';
+    var chips = h('div', { class: 'chips' });
+    list.forEach(function (p) {
+      add(chips, h('span', { class: 'notch', style: 'padding:0;margin:0 6px 6px 0;border-radius:8px' },
+        h('button', { class: 'small vbtn' + (p.id === cur ? ' on' : ''), style: 'margin:0;border:0', text: (p.emoji ? p.emoji + ' ' : '') + p.name, onclick: function () {
+          api('POST', 'mic/presetapply', { id: p.id }).then(function (r) { info = r; S = r.settings; redrawMic(); drawMicPresets(); toast(r.msg); },
+            function (e) { toast(e.message, true); });
+        } }),
+        h('button', { text: '×', title: 'Delete this preset', onclick: function () {
+          if (!confirm('Delete your mic preset "' + p.name + '"? (Its deck keys go too.)')) return;
+          api('POST', 'mic/presetdelete', { id: p.id }).then(function (r) { info = r; drawMicPresets(); toast('Deleted'); }, function (e) { toast(e.message, true); });
+        } })));
+    });
+    if (!list.length) add(chips, h('span', { class: 'note', style: 'margin:0 0 6px', text: 'None yet.' }));
+    var current = list.filter(function (p) { return p.id === cur; })[0];
+    add(box, [chips, h('div', { class: 'chips' },
+      h('button', { class: 'small primary', text: 'Save current settings…', onclick: function () {
+        var name = prompt('Name for this mic preset', current ? current.name : 'My mic');
+        if (name === null || !name.trim()) return;
+        var emoji = prompt('Emoji for its deck key (optional)', current ? current.emoji : '\uD83C\uDFA4');
+        if (patchT) { clearTimeout(patchT); flush(); }
+        setTimeout(function () {
+          api('POST', 'mic/presetsave', { name: name.trim(), emoji: emoji || '' }).then(function (r) { info = r; drawMicPresets(); toast(r.msg); },
+            function (e) { toast(e.message, true); });
+        }, 300);
+      } })),
+      h('div', { class: 'note', text: 'Saves clean-up (noise reduction, whine notches, cuts), boost, gate, compressor, normaliser and limiter. Not the voice changer, devices or sound volumes. Saving with the same name updates it. Long-press a deck key and pick "Mic preset" to switch from the tablet.' })]);
+  }
+
   // ------------------------------------------------------------------ clean-up filters
   function hz(v) { return v >= 1000 ? (Math.round(v / 10) / 100) + ' kHz' : Math.round(v) + ' Hz'; }
   function setClean(sub) { return set('clean', sub); }
@@ -516,7 +551,11 @@
       info = r; S = r.settings;
       drawStatus();
       if (!first && !full && JSON.stringify(S.voice) !== voiceKey) drawVoice(); // changed from the deck
-      if (first || full) { drawPresets(); drawClean(); drawFx(); drawVoice(); drawDevices(); drawMonitor(); drawSoundCtl(); }
+      if (!first && !full && JSON.stringify([r.micPresets || [], r.micPreset || '']) !== mpKey) {
+        drawMicPresets();
+        if (S.gain !== undefined) redrawMic(); // a preset was applied from the deck
+      }
+      if (first || full) { drawMicPresets(); drawPresets(); drawClean(); drawFx(); drawVoice(); drawDevices(); drawMonitor(); drawSoundCtl(); }
       var editingName = document.activeElement && document.activeElement.closest && document.activeElement.closest('.snd');
       if (JSON.stringify(r.sounds) !== soundsKey && !editingName) drawSounds();
     }, function (e) { $('#status').className = 'status bad'; $('#status').textContent = e.message; });

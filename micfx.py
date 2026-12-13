@@ -69,6 +69,8 @@ DEFAULTS = {
     "voice": {"on": False, "preset": "deep", "pitch": -5.0, "ring": 0.0, "ringMix": 0.0, "echoMs": 0.0,
               "echoFb": 0.0, "echoMix": 0.0, "drive": 0.0, "radio": False},
     "sounds": {},           # file -> {"name": ..., "vol": 100}
+    "micPresets": [],       # your own mic presets: [{"id", "name", "emoji", "settings": {MIC_KEYS...}}]
+    "micPreset": "",        # the mic preset last applied ("" once you change one of its settings)
     "customVoices": [],     # your own voice presets: [{"id", "name", "emoji", "settings"}]
     "discordIds": [],       # Discord soundboard sounds already imported (not imported again, even if deleted)
 }
@@ -84,6 +86,7 @@ RANGES = {
 }
 
 
+MIC_KEYS = ("clean", "gain", "gate", "comp", "norm", "limiter")  # what a mic preset holds (not the voice changer)
 VOICE_KEYS = ("pitch", "ring", "ringMix", "echoMs", "echoFb", "echoMix", "drive", "radio")
 # name -> (label, emoji, settings); keys left out are 0 / off
 VOICES = [
@@ -634,14 +637,17 @@ class MicEngine:
         out.pop("sounds", None)
         out.pop("discordIds", None)
         out.pop("customVoices", None)
+        out.pop("micPresets", None)
         return out
 
-    def update(self, patch):
+    def update(self, patch, keep_preset=False):
         """Merge a partial settings dict from the mixer page. Returns True if the streams need a restart."""
         with self.lock:
             restart = False
+            if not keep_preset and any(k in MIC_KEYS for k in (patch or {})):
+                self.s["micPreset"] = ""  # the settings no longer match the preset
             for k, v in (patch or {}).items():
-                if k not in DEFAULTS or k in ("sounds", "discordIds", "customVoices"):
+                if k not in DEFAULTS or k in ("sounds", "discordIds", "customVoices", "micPresets", "micPreset"):
                     continue
                 if isinstance(DEFAULTS[k], dict):
                     if not isinstance(v, dict):
@@ -1210,6 +1216,44 @@ class MicEngine:
                 "out": round(self.out_pk if self.cable is not None else -90, 1),
                 "lim": round(self.lim.gr if self.cable is not None else 0, 1), "playing": self.playing()}
 
+    def mic_presets(self):
+        return [{"id": p["id"], "name": p["name"], "emoji": p.get("emoji") or ""} for p in self.s.get("micPresets") or []]
+
+    def save_mic_preset(self, name, emoji=""):
+        """Save the current mic settings (clean-up, boost, gate, compressor, normaliser, limiter) under a name."""
+        name = str(name or "").strip()[:30]
+        if not name:
+            raise ValueError("Give the preset a name")
+        pid = "mp-" + (re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "preset")
+        with self.lock:
+            lst = [p for p in self.s.get("micPresets") or [] if p["id"] != pid]
+            lst.append({"id": pid, "name": name, "emoji": str(emoji or "").strip()[:8],
+                        "settings": copy.deepcopy(dict((k, self.s[k]) for k in MIC_KEYS))})
+            self.s["micPresets"] = lst
+            self.s["micPreset"] = pid
+            self._save()
+        return pid
+
+    def apply_mic_preset(self, pid):
+        p = next((x for x in self.s.get("micPresets") or [] if x["id"] == pid), None)
+        if p is None:
+            raise ValueError("No mic preset called %s" % pid)
+        self.update(copy.deepcopy(p["settings"]), keep_preset=True)
+        with self.lock:
+            self.s["micPreset"] = pid
+            self._save()
+        return "Mic: " + p["name"]
+
+    def delete_mic_preset(self, pid):
+        with self.lock:
+            lst = self.s.get("micPresets") or []
+            if not any(p["id"] == pid for p in lst):
+                raise ValueError("No mic preset called %s" % pid)
+            self.s["micPresets"] = [p for p in lst if p["id"] != pid]
+            if self.s["micPreset"] == pid:
+                self.s["micPreset"] = ""
+            self._save()
+
     def voices(self):
         """Every voice preset: Discord-style built-ins, then your own. [{"id", "name", "emoji", "settings", "custom"}]"""
         out = [{"id": k, "name": label, "emoji": e, "settings": voice_preset(k), "custom": False} for k, label, e, x in VOICES]
@@ -1268,5 +1312,5 @@ class MicEngine:
     def brief(self):
         v = self.s["voice"]
         return {"on": self.in_stream is not None, "enabled": bool(self.s["enabled"]), "fx": not self.s["bypass"],
-                "voice": v["preset"] if v["on"] else "",
+                "voice": v["preset"] if v["on"] else "", "micPreset": self.s.get("micPreset") or "",
                 "playing": self.playing(), "error": self.err}

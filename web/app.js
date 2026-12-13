@@ -15,7 +15,7 @@
     ['mic_fx', 'Mic effects on/off (toggle)', 'sparkle']
   ];
   var ACTION_TYPES = [
-    ['builtin', 'PC action'], ['sound', 'Play a sound (soundboard)'], ['voice', 'Voice changer'], ['ha', 'Home Assistant'], ['launch', 'Open an app or file'], ['hotkey', 'Keyboard shortcut'],
+    ['builtin', 'PC action'], ['sound', 'Play a sound (soundboard)'], ['voice', 'Voice changer'], ['micpreset', 'Mic preset'], ['ha', 'Home Assistant'], ['launch', 'Open an app or file'], ['hotkey', 'Keyboard shortcut'],
     ['url', 'Open a website on the PC'], ['command', 'PowerShell command'], ['page', 'Go to a page'], ['none', 'Nothing (label only)']
   ];
   var LIVE = [
@@ -445,6 +445,7 @@
       if (a.name === 'mic_fx') return tm.fx ? 'on' : '';
     }
     if (a.type === 'sound') return ((live.mic || {}).playing || []).indexOf(a.file) >= 0 ? 'on' : '';
+    if (a.type === 'micpreset') return (live.mic || {}).micPreset === a.preset ? 'on' : '';
     if (a.type === 'voice') { var vc = (live.mic || {}).voice || ''; return vc === a.preset || (a.preset === 'off' && live.mic && !vc) ? 'on' : ''; }
     if (a.type === 'ha') {
       var st = (live.ha || {})[a.entity];
@@ -880,6 +881,7 @@
         if (v === 'ha') b.action.service = 'toggle';
         if (v === 'page') b.action.page = cfg.pages[0].id;
         if (v === 'voice') { b.action.preset = 'deep'; }
+        if (v === 'micpreset') { b.action.preset = ''; }
         if (v === 'sound') { b.action.file = ''; if (!b.icon || b.icon.type === 'svg') b.icon = { type: 'svg', value: 'wave' }; }
         buildAction(); refreshPreview();
       });
@@ -897,6 +899,8 @@
         buildSound(a);
       } else if (a.type === 'voice') {
         buildVoice(a);
+      } else if (a.type === 'micpreset') {
+        buildMicPreset(a);
       } else if (a.type === 'ha') {
         buildHa(a);
       } else if (a.type === 'launch') {
@@ -972,6 +976,24 @@
         h('button', { class: 'btn small', html: tdSvg('sliders') + 'Mixer & sounds', onclick: openMixer })),
         h('div', { class: 'note', text: 'Tapping a sound here plays it. Sounds go to your speakers and, while TapDeck Mic is on, to Discord too.' })]);
       api('GET', 'mic').then(function (r) { fill(r.sounds || []); }, function (e) { list.innerHTML = ''; list.appendChild(h('div', { class: 'empty', text: e.message })); });
+    }
+    function buildMicPreset(a) {
+      var holder = h('div', null, h('div', { class: 'empty', text: 'Loading mic presets…' }));
+      add(actionBox, [holder, h('div', { class: 'note', text: 'Switches your mic\'s clean-up and effects to a preset saved in the mixer (My mic presets).' })]);
+      api('GET', 'mic').then(function (r) {
+        var ps = r.micPresets || [];
+        holder.innerHTML = '';
+        if (!ps.length) { add(holder, h('div', { class: 'empty', text: 'No mic presets yet: save one in the mixer first.' })); return; }
+        function pick(id) {
+          a.preset = id;
+          var p = ps.filter(function (x) { return x.id === id; })[0];
+          if (p && (!labelIn.value || isNew)) { labelIn.value = p.name; b.label = p.name; }
+          if (p && p.emoji && (!b.icon || b.icon.type !== 'img')) b.icon = { type: 'emoji', value: p.emoji };
+          refreshPreview(); buildIcon();
+        }
+        add(holder, row('Preset', select(ps.map(function (p) { return [p.id, (p.emoji ? p.emoji + '  ' : '') + p.name]; }), a.preset || ps[0].id, pick)));
+        if (isNew || !a.preset) pick(a.preset || ps[0].id);
+      }, function (e) { holder.innerHTML = ''; add(holder, h('div', { class: 'empty', text: e.message })); });
     }
     function buildVoice(a) {
       var holder = h('div', null, h('div', { class: 'empty', text: 'Loading voices…' }));
