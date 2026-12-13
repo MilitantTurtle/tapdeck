@@ -459,6 +459,7 @@
     // the neighbours too, so a page is already up to date when it slides in
     for (var p = page - 1; p <= page + 1; p++) if (cfg.pages[p]) updatePage(p);
   }
+  // Only what actually changed is written: any write makes an iPad redraw the whole page of keys.
   function updatePage(pi) {
     var pg = track.children[pi];
     if (!pg) return;
@@ -468,13 +469,17 @@
       if (!b || !el || el.className.indexOf('busy') >= 0) return;
       var kind = b.live && b.live !== 'auto' ? b.live : autoLive(b);
       var sub = $('.sub', el);
-      if (sub) sub.textContent = kind === 'none' ? '' : liveText(kind, b);
+      var txt = kind === 'none' ? '' : liveText(kind, b);
+      if (sub && sub.textContent !== txt) sub.textContent = txt;
       var st = keyState(b);
-      el.classList.toggle('on', st === 'on' || st === 'alert');
-      el.classList.toggle('na', st === 'na');
-      if (st === 'alert') el.style.setProperty('--glow', '#ff4d4f');
-      else if (b.glow) el.style.setProperty('--glow', b.glow);
-      else el.style.removeProperty('--glow');
+      var on = st === 'on' || st === 'alert', na = st === 'na';
+      if (el.classList.contains('on') !== on) el.classList.toggle('on', on);
+      if (el.classList.contains('na') !== na) el.classList.toggle('na', na);
+      var glow = st === 'alert' ? '#ff4d4f' : b.glow || '';
+      if (el.getAttribute('data-glow') !== glow) {
+        el.setAttribute('data-glow', glow);
+        if (glow) el.style.setProperty('--glow', glow); else el.style.removeProperty('--glow');
+      }
       // swap speaker / mic icons when muted (only for the stock icons)
       var a = b.action || {};
       if (a.type === 'builtin' && b.icon && b.icon.type === 'svg' && (b.icon.value === 'speaker' || b.icon.value === 'mic')) {
@@ -496,8 +501,9 @@
   }
   function renderStats() {
     var s = live.stats, bar = $('#statsbar');
-    if (MODE === 'ha') { bar.innerHTML = '<div class="stat"><b>PC OFF</b><span class="v">Home Assistant keys only</span></div>'; return; }
-    if (!s || cfg.theme.showStats === false) { bar.innerHTML = ''; return; }
+    var fixed = MODE === 'ha' ? '<div class="stat"><b>PC OFF</b><span class="v">Home Assistant keys only</span></div>'
+      : !s || cfg.theme.showStats === false ? '' : null;
+    if (fixed !== null) { bar.innerHTML = fixed; bar.removeAttribute('data-html'); return; }
     function item(name, pct, text) {
       var cls = pct >= 90 ? 'crit' : pct >= 75 ? 'hot' : '';
       return '<div class="stat"><b>' + name + '</b>' + (pct !== null ? '<div class="bar"><span class="' + cls + '" style="width:' +
@@ -511,7 +517,7 @@
       if (x.id === 'vram' && s.vram) html += item('VRAM', s.vram.total ? s.vram.used / s.vram.total * 100 : null, fmtGB(s.vram.used) + '/' + fmtGB(s.vram.total) + ' GB');
       if (x.id === 'gpu' && s.gpu !== undefined) html += item('GPU', s.gpu, Math.round(s.gpu) + '%' + (s.gpuTemp !== undefined ? ' · ' + Math.round(s.gpuTemp) + '°' : ''));
     });
-    bar.innerHTML = html;
+    if (bar.getAttribute('data-html') !== html) { bar.innerHTML = html; bar.setAttribute('data-html', html); }
   }
   function haOnPage() { // this page and its neighbours
     var out = [];
@@ -631,7 +637,10 @@
     var p = pt(e), key = e.target.closest ? e.target.closest('.key') : null;
     tStart = { x: p.x, y: p.y, t: Date.now(), key: key, drag: false, moved: false, long: false };
     if (key) {
-      key.classList.add('down');
+      // The pressed look waits a moment: most swipes start on a key, and shrinking it (then letting
+      // it spring back) redraws the whole page on an iPad just as the swipe begins.
+      var s0 = tStart;
+      s0.dt = setTimeout(function () { if (tStart === s0 && !s0.drag && !s0.moved) key.classList.add('down'); }, 70);
       tStart.lt = setTimeout(function () {
         if (!tStart || tStart.drag || tStart.moved) return;
         tStart.long = true;
@@ -657,15 +666,28 @@
     if (e.cancelable) e.preventDefault();
   }
   function cancelKey() {
-    if (tStart.key) tStart.key.classList.remove('down');
+    clearTimeout(tStart.dt);
     clearTimeout(tStart.lt);
+    var k = tStart.key;
+    if (k && k.classList.contains('down')) { // snap back without animating
+      var f = k.firstChild;
+      f.style.webkitTransition = f.style.transition = 'none';
+      k.classList.remove('down');
+      setTimeout(function () { f.style.webkitTransition = f.style.transition = ''; }, 30);
+    }
   }
   function onUp(e) {
     if (!tStart) return;
     var s = tStart;
     tStart = null;
     clearTimeout(s.lt);
-    if (s.key) s.key.classList.remove('down');
+    clearTimeout(s.dt);
+    if (s.key && !s.drag && !s.moved && !s.long && !s.key.classList.contains('down')) {
+      // a quick tap: still show the press
+      var qk = s.key;
+      qk.classList.add('down');
+      setTimeout(function () { qk.classList.remove('down'); }, 90);
+    } else if (s.key) s.key.classList.remove('down');
     var p = pt(e), dx = p.x - s.x, dt = Math.max(1, Date.now() - s.t);
     if (s.drag) {
       var v = Math.abs(dx) / dt;
