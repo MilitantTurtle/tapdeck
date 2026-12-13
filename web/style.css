@@ -63,8 +63,11 @@ body {
 /* Sized in pixels from app.js: iOS 12 WebKit collapses 1fr grid rows and flexed heights to slivers. */
 #deck { position: absolute; left: 0; right: 0; top: 50px; bottom: 0; overflow: hidden; }
 #track { position: absolute; left: 0; top: 0; bottom: 0; will-change: transform; }
-#track.anim { -webkit-transition: -webkit-transform .34s cubic-bezier(.2,.85,.25,1); transition: transform .34s cubic-bezier(.2,.85,.25,1); }
-.page { position: absolute; top: 0; bottom: 0; }
+#track.anim { -webkit-transition: -webkit-transform .28s cubic-bezier(.2,.85,.25,1); transition: transform .28s cubic-bezier(.2,.85,.25,1); }
+/* each page is its own GPU layer, and only the current page and its neighbours are drawn (app.js showNear) */
+.page { position: absolute; top: 0; bottom: 0; -webkit-transform: translateZ(0); transform: translateZ(0);
+  -webkit-backface-visibility: hidden; backface-visibility: hidden; }
+.page.off { display: none; }
 .page .key { position: absolute; }
 .key { position: relative; cursor: pointer; }
 .face { position: absolute; left: 0; top: 0; right: 0; bottom: 0; border-radius: var(--radius); overflow: hidden;

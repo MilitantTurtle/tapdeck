@@ -278,10 +278,33 @@
       track.appendChild(pg);
     });
     setTrack(0, false);
+    showNear(page, -1);
     updateLive();
+  }
+  // Swiping speed on old iPads: only this page and its two neighbours are drawn (each on its own GPU
+  // layer), and nothing on them changes while a page is sliding. Six pages drawn as one strip six
+  // screens wide was too big for an iPad Air's memory, so parts of it were redrawn mid-swipe.
+  var SLIDE_MS = 280, slideEnd = 0, slideT = null, liveDue = false;
+  function sliding() { return Date.now() < slideEnd || !!(tStart && tStart.drag); }
+  function showNear(p, prev) { // prev: the page being left (-1 for none); the pages in between show too
+    var pages = track.children, lo = Math.min(p, prev < 0 ? p : prev) - 1, hi = Math.max(p, prev) + 1;
+    for (var i = 0; i < pages.length; i++) {
+      var cls = i >= lo && i <= hi ? 'page' : 'page off';
+      if (pages[i].className !== cls) pages[i].className = cls;
+    }
+  }
+  function afterSlide() {
+    slideT = null;
+    showNear(page, -1); // drop the pages that are now two away
+    if (liveDue) { liveDue = false; updateLive(); renderStats(); }
   }
   function setTrack(dx, anim) {
     track.className = anim ? 'anim' : '';
+    if (anim) {
+      slideEnd = Date.now() + SLIDE_MS + 30;
+      clearTimeout(slideT);
+      slideT = setTimeout(afterSlide, SLIDE_MS + 40);
+    }
     var x = -page * W + dx;
     track.style.webkitTransform = 'translate3d(' + x + 'px,0,0)';
     track.style.transform = 'translate3d(' + x + 'px,0,0)';
@@ -296,12 +319,16 @@
   }
   function goPage(i, anim) {
     if (i < 0 || i >= cfg.pages.length) { setTrack(0, true); return; }
+    var prev = page;
     page = i;
     try { localStorage.setItem('td-page', String(i)); } catch (e) { /* private mode */ }
+    showNear(i, prev); // the next page along is drawn now, in case of another swipe straight away
     setTrack(0, anim !== false);
     renderHeader();
-    updateLive();
-    pollSoon(50);
+    // the page arriving was already kept up to date as a neighbour; refresh once it has stopped
+    liveDue = true;
+    if (anim === false) afterSlide();
+    pollSoon(SLIDE_MS + 60);
   }
 
   // ------------------------------------------------------------------ live state
@@ -428,10 +455,15 @@
   }
   function updateLive() {
     if (!cfg) return;
-    var pg = track.children[page];
+    if (sliding()) { liveDue = true; return; } // a repaint mid-swipe makes it stutter
+    // the neighbours too, so a page is already up to date when it slides in
+    for (var p = page - 1; p <= page + 1; p++) if (cfg.pages[p]) updatePage(p);
+  }
+  function updatePage(pi) {
+    var pg = track.children[pi];
     if (!pg) return;
     var keys = pg.children;
-    cfg.pages[page].buttons.slice(0, slots(cfg.pages[page])).forEach(function (b, i) {
+    cfg.pages[pi].buttons.slice(0, slots(cfg.pages[pi])).forEach(function (b, i) {
       var el = keys[i];
       if (!b || !el || el.className.indexOf('busy') >= 0) return;
       var kind = b.live && b.live !== 'auto' ? b.live : autoLive(b);
@@ -481,12 +513,20 @@
     });
     bar.innerHTML = html;
   }
-  function haOnPage() {
+  function haOnPage() { // this page and its neighbours
     var out = [];
-    (cfg.pages[page].buttons || []).forEach(function (b) {
-      if (b && b.action && b.action.type === 'ha' && b.action.entity && out.indexOf(b.action.entity) < 0) out.push(b.action.entity);
-    });
+    for (var p = page - 1; p <= page + 1; p++) {
+      if (!cfg.pages[p]) continue;
+      (cfg.pages[p].buttons || []).forEach(function (b) {
+        if (b && b.action && b.action.type === 'ha' && b.action.entity && out.indexOf(b.action.entity) < 0) out.push(b.action.entity);
+      });
+    }
     return out;
+  }
+  function showLive() { // after a poll: wait for a swipe to finish before touching the page
+    if (sliding()) { liveDue = true; return; }
+    updateLive();
+    renderStats();
   }
   var pollT = null, polling = false;
   var pollFails = 0;
@@ -502,9 +542,8 @@
       setOnline(true);
       // TapDeck itself was updated: load the new code (an iPad home-screen app never reloads by itself)
       if (s.web && WEB_V && s.web !== WEB_V && !busyEditing()) offerUpdate(s.web);
-      if (s.rev && cfgRev && s.rev !== cfgRev && !busyEditing()) return reloadConfig();
-      updateLive();
-      renderStats();
+      if (s.rev && cfgRev && s.rev !== cfgRev && !busyEditing() && !sliding()) return reloadConfig();
+      showLive();
     }, function () {
       setOnline(false);
       if (++pollFails >= 3) toShell({ td: 'offline' }); // a shell on Home Assistant switches to the HA-only deck
@@ -630,8 +669,8 @@
     var p = pt(e), dx = p.x - s.x, dt = Math.max(1, Date.now() - s.t);
     if (s.drag) {
       var v = Math.abs(dx) / dt;
-      if (dx < 0 && (dx < -W * 0.18 || v > 0.45)) goPage(page + 1);
-      else if (dx > 0 && (dx > W * 0.18 || v > 0.45)) goPage(page - 1);
+      if (dx < 0 && (dx < -W * 0.15 || v > 0.35)) goPage(page + 1);
+      else if (dx > 0 && (dx > W * 0.15 || v > 0.35)) goPage(page - 1);
       else setTrack(0, true);
     } else if (s.key && !s.moved && !s.long) {
       press(s.key);
@@ -1319,7 +1358,7 @@
   function pollHa() {
     polling = true;
     var ents = haOnPage().filter(function (e) { return !haBlocked(e); });
-    var done = function (m) { live = { ha: m }; updateLive(); renderStats(); polling = false; pollSoon(3000); };
+    var done = function (m) { live = { ha: m }; showLive(); polling = false; pollSoon(3000); };
     if (!HA || !ents.length) { done({}); return; }
     Promise.all(ents.map(function (e) {
       return haReq('GET', 'states/' + e).then(function (s) { return s ? [e, haBrief(s)] : null; }, function () { return null; });
