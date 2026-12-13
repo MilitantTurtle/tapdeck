@@ -43,10 +43,33 @@ tablet. Home Assistant support is there if you want it, and stays out of the way
 
 ## Requirements
 - Windows 10 or 11
-- Python 3.9 or newer
 - A tablet or phone on the same network (or a VPN like ZeroTier/Tailscale)
 
-## Quick start (Windows)
+## Install (Windows)
+1. Download **TapDeck-Setup.exe** from the [latest release](https://github.com/MilitantTurtle/tapdeck/releases/latest)
+   and run it. It installs just for you, no admin rights needed. The installer isn't code-signed, so Windows
+   SmartScreen may say *Windows protected your PC*: click **More info > Run anyway**.
+2. The **setup wizard** opens and walks you through it:
+   - **Your tablet**: scan the QR code (or type the address), then *Add to Home Screen* for a full-screen app.
+     The wizard shows when the tablet has connected.
+   - **Microphone & soundboard** (optional): installs [VB-CABLE](https://vb-audio.com/Cable/) for you (downloaded
+     from VB-Audio, signature checked; you click *Yes* and *Install Driver*), picks your mic, sets the sound,
+     removes whine and tells you what to choose in Discord.
+   - **Home Assistant** (optional) and **Start with Windows**.
+3. If Windows asks whether TapDeck may use the network, choose **Allow** for **private networks**.
+
+TapDeck then lives in the notification area (it may be under the ^ arrow). Right-click it for
+**Copy tablet address**, **Mic & Soundboard** (the mixer), **Setup wizard**, **Start with Windows**, the data
+folder, the log, **Restart** and **Quit**. Your pages, settings and sounds are in `%LOCALAPPDATA%\TapDeck`;
+uninstall from Windows Settings > Apps (it asks before deleting them).
+
+If the tablet can't connect and Windows never asked, allow the port once in an **admin** PowerShell:
+```powershell
+New-NetFirewallRule -DisplayName "TapDeck" -Direction Inbound -Protocol TCP -LocalPort 8686 -RemoteAddress LocalSubnet -Profile Private -Action Allow
+```
+
+## Run from source
+Needs Python 3.9 or newer.
 ```powershell
 git clone https://github.com/MilitantTurtle/tapdeck.git
 cd tapdeck
@@ -54,18 +77,9 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 .\start.ps1
 ```
-A TapDeck icon appears in the notification area (it may be under the ^ arrow). Right-click it:
-
-- **Copy tablet address**, then open that address in the tablet's browser. On an iPad: Share > **Add
-  to Home Screen** for a full-screen app with its own icon. **Other addresses** lists ZeroTier,
-  Tailscale and the like.
-- **Start with Windows** to have TapDeck start when you sign in.
-- **Open TapDeck** (or double-click the icon), **Open data folder**, **Open log**, **Restart**, **Quit**.
-
-Windows blocks incoming connections by default, so allow the port once, in an **admin** PowerShell:
-```powershell
-New-NetFirewallRule -DisplayName "TapDeck" -Direction Inbound -Protocol TCP -LocalPort 8686 -RemoteAddress LocalSubnet -Profile Private -Action Allow
-```
+From source, settings live in the `data` folder next to the code, and the setup wizard opens on the first start.
+`.\build.ps1` builds `dist\TapDeck\TapDeck.exe` (PyInstaller) and, with [Inno Setup 6](https://jrsoftware.org/isdl.php)
+installed, `dist\TapDeck-Setup-<version>.exe`.
 
 ## Optional extras
 
@@ -179,7 +193,8 @@ keep `allow` narrow.
 
 ## Files
 `tray.py` (tray icon; runs the server), `server.py` (HTTP server and API), `winactions.py` (audio, keys, windows, app list),
-`micfx.py` (TapDeck Mic: mic effects, voice changer, soundboard mixing), `discordcache.py` (sounds from Discord's cache), `web/mixer.html` + `web/mixer.js` (the mixer),
+`micfx.py` (TapDeck Mic: mic effects, voice changer, soundboard mixing), `discordcache.py` (sounds from Discord's cache), `vbcable.py` (VB-CABLE installer), `paths.py` (where files live, source or exe), `netinfo.py`, `startup.py`,
+`web/setup.html` + `web/setup.js` (setup wizard), `build.ps1` + `packaging/` (exe and installer), `web/mixer.html` + `web/mixer.js` (the mixer),
 `stats.py` (AIDA64 shared memory/registry, fallback psutil + NVML), `appicons.py` (shell icons to
 PNG), `defaults.py` (first-run pages and settings), `web/index.html` + `web/shell.js` (the shell),
 `web/app.html` + `web/app.js` (the deck), `make-ha-bundle.ps1` (PC-off mode files), `web/` (front-end, plain ES2017 for iOS 12

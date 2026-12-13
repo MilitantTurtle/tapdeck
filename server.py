@@ -20,13 +20,14 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import micfx
+import paths
 import winactions as wa
 from defaults import DEFAULT_CONFIG, DEFAULT_SETTINGS
 from stats import Stats
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
-WEB = os.path.join(ROOT, "web")
-DATA = os.path.join(ROOT, "data")
+ROOT = paths.APP
+WEB = paths.WEB
+DATA = paths.DATA  # data\ next to the code, or %LOCALAPPDATA%\TapDeck for TapDeck.exe (see paths.py)
 ICONS = os.path.join(DATA, "icons")
 CONFIG_PATH = os.path.join(DATA, "config.json")
 SETTINGS_PATH = os.path.join(DATA, "settings.json")
@@ -63,10 +64,15 @@ def save_json(path, data, backup=False):
         os.replace(tmp, path)
 
 
+FIRST_RUN = not os.path.exists(CONFIG_PATH)
 settings = load_json(SETTINGS_PATH, DEFAULT_SETTINGS)
 for k, v in DEFAULT_SETTINGS.items():
     settings.setdefault(k, v)
+if "setupDone" not in settings:  # installs from before the setup wizard count as set up
+    settings["setupDone"] = not FIRST_RUN
+    save_json(SETTINGS_PATH, settings)
 config = load_json(CONFIG_PATH, DEFAULT_CONFIG)
+LAST_TABLET = {}  # the last device (not this PC) that opened the deck, for the setup wizard
 # Bumped on every save; open decks compare it while polling and reload when another device changed something.
 config_rev = int(time.time() * 1000)
 stats = Stats()
@@ -345,6 +351,9 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/", "/index.html"):  # the shell; the deck itself is app.html, loaded inside it
                 log.info("page load from %s (%s) %s", self.client_address[0], self.path,
                          (self.headers.get("User-Agent") or "")[:90])
+                if not self.client_address[0].startswith(("127.", "::1", "::ffff:127.")):
+                    LAST_TABLET.update(ip=self.client_address[0], ua=(self.headers.get("User-Agent") or "")[:200],
+                                       t=time.time())
                 return self.file(os.path.join(WEB, "index.html"))
             if path == "/app.html":
                 return self.file(os.path.join(WEB, "app.html"))
@@ -468,6 +477,8 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     ok, msg = False, str(e)
             return self.send(200, {"ok": ok, "msg": msg})
+        if ep.startswith("setup") or ep == "qr":
+            return self.api_setup(method, ep, q)
         if ep.startswith("mic") or ep.startswith("sounds"):
             return self.api_mic(method, ep)
         if ep == "aida" and method == "GET":
@@ -660,6 +671,78 @@ def _api_mic(self, method, ep):
 
 
 Handler.api_mic = _api_mic  # the mic & soundboard part of Handler.api
+
+
+# ---------------------------------------------------------------- setup wizard (web/setup.html)
+VB = None  # the VB-CABLE installer (vbcable.py), made on first use
+
+
+def _vb():
+    global VB
+    if VB is None:
+        import vbcable
+        VB = vbcable.Installer(DATA, mic.devices, mic.rescan)
+    return VB
+
+
+def setup_info():
+    import netinfo
+    import startup
+    import vbcable
+    port = int(settings["port"])
+    addrs = [{"name": n, "ip": ip, "url": "http://%s:%d" % (ip, port)} for n, ip in netinfo.addresses()]
+    dev = mic.devices() if micfx.HAVE else {}
+    st = mic.status()
+    return {"setupDone": bool(settings.get("setupDone")), "firstRun": FIRST_RUN, "port": port, "addresses": addrs,
+            "startup": startup.is_on(), "frozen": paths.FROZEN, "dataDir": DATA,
+            "tablet": dict(LAST_TABLET, ago=round(time.time() - LAST_TABLET["t"])) if LAST_TABLET else None,
+            "ha": ha.ready(), "haUrl": settings.get("haUrl", ""),
+            "mic": {"available": micfx.HAVE, "why": micfx.WHY, "freeCable": vbcable.cable_devices(dev),
+                    "cables": dev.get("cables", []), "listen": dev.get("listen", {}), "inputs": dev.get("inputs", []),
+                    "cableInputs": dev.get("cableInputs", []), "defaultIn": dev.get("defaultIn", ""),
+                    "enabled": bool(mic.s["enabled"]) if micfx.HAVE else False,
+                    "output": mic.s["output"] if micfx.HAVE else "", "input": mic.s["input"] if micfx.HAVE else "",
+                    "on": st["on"], "error": st["error"], "using": st["output"]},
+            "vb": _vb().state if micfx.HAVE else {"state": "idle", "msg": ""}}
+
+
+def _api_setup(self, method, ep, q):
+    import startup
+    if ep == "setup" and method == "GET":
+        return self.send(200, setup_info())
+    if ep == "qr" and method == "GET":
+        text = (q.get("text", [""])[0])[:300]
+        try:
+            import qrcode
+            import qrcode.image.svg
+            img = qrcode.make(text, image_factory=qrcode.image.svg.SvgPathFillImage, border=2, box_size=10)
+            return self.send(200, img.to_string(), "image/svg+xml", {"Cache-Control": "max-age=3600"})
+        except ImportError:
+            return self.err(404, "QR codes need the qrcode package")
+    if ep == "setup/startup" and method == "POST":
+        on = startup.set_on(bool(self.body().get("on")))
+        return self.send(200, {"ok": True, "startup": on})
+    if ep == "setup/vbcable" and method == "POST":
+        if not micfx.HAVE:
+            return self.send(200, {"ok": False, "error": micfx.WHY})
+        _vb().start()
+        return self.send(200, {"ok": True})
+    if ep == "setup/usecable" and method == "POST":
+        if not micfx.HAVE:
+            return self.send(200, {"ok": False, "error": micfx.WHY})
+        b = self.body()
+        mic.update({"output": b.get("device", ""), "input": b.get("input", mic.s["input"]), "enabled": True})
+        ok = mic.wait_started()
+        return self.send(200, {"ok": ok, "error": "" if ok else (mic.err or "TapDeck Mic didn't start"),
+                               "setup": setup_info()})
+    if ep == "setup/done" and method == "POST":
+        settings["setupDone"] = True
+        save_json(SETTINGS_PATH, settings)
+        return self.send(200, {"ok": True})
+    return self.err(404, "Unknown API")
+
+
+Handler.api_setup = _api_setup
 
 
 def save_icon(png):

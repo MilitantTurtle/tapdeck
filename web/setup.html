@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up TapDeck</title>
+<link rel="icon" href="/icon-180.png">
+<style>
+  :root { --bg: #15181c; --card: #1e2227; --line: #2c3238; --tx: #e8edf2; --mut: #8b96a1; --acc: #38bdf8; --ok: #22c55e; --bad: #ef4444; --warn: #fbbf24; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--tx); font: 15px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { padding: 22px; }
+  .wrap { max-width: 820px; margin: 0 auto; }
+  .head { display: flex; align-items: center; margin-bottom: 18px; }
+  .head img { width: 44px; height: 44px; border-radius: 10px; margin-right: 14px; }
+  .head h1 { font-size: 21px; margin: 0; font-weight: 600; flex: 1; }
+  .steps { display: flex; }
+  .steps span { width: 10px; height: 10px; border-radius: 5px; background: #39414a; margin-left: 7px; }
+  .steps span.on { background: var(--acc); width: 26px; }
+  .steps span.done { background: #2b6c86; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 22px 24px; }
+  h2 { font-size: 19px; margin: 0 0 6px; font-weight: 600; }
+  .lead { color: var(--mut); margin: 0 0 16px; }
+  .row { display: flex; align-items: center; margin: 10px 0; }
+  .row > label { width: 150px; flex: none; color: var(--mut); }
+  .row .grow { flex: 1; min-width: 0; }
+  select, input[type=text], input[type=password] { width: 100%; font-size: 15px; background: #111417; color: var(--tx); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  button { font: inherit; color: var(--tx); background: #2a3036; border: 1px solid #39414a; border-radius: 9px; padding: 8px 16px; cursor: pointer; margin: 0 8px 8px 0; }
+  button:hover { background: #333a42; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: #0e6a8f; border-color: #1688b5; }
+  button.primary:hover { background: #107aa5; }
+  .nav { display: flex; align-items: center; justify-content: flex-end; margin-top: 18px; }
+  .nav .left { flex: 1; }
+  .nav button { margin: 0 0 0 8px; }
+  .tablet { display: flex; align-items: flex-start; }
+  .qr { width: 210px; height: 210px; flex: none; background: #fff; border-radius: 12px; padding: 8px; margin-right: 24px; }
+  .qr img { width: 100%; height: 100%; display: block; }
+  .addr { font-size: 26px; font-weight: 600; letter-spacing: .3px; margin: 4px 0 8px; user-select: all; }
+  .note { color: var(--mut); font-size: 13.5px; margin: 6px 0; }
+  .note b { color: var(--tx); }
+  ol, ul { margin: 6px 0 6px 20px; padding: 0; } li { margin: 4px 0; }
+  .status { display: flex; align-items: center; padding: 10px 12px; border-radius: 10px; background: #171a1e; border: 1px solid var(--line); margin: 12px 0; }
+  .status .dot { width: 12px; height: 12px; border-radius: 6px; background: #4a525b; margin-right: 10px; flex: none; }
+  .status.ok { border-color: #1f6b3a; } .status.ok .dot { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .status.busy .dot { background: var(--acc); animation: pulse 1s infinite alternate; }
+  .status.bad { border-color: #7a2a2a; } .status.bad .dot { background: var(--bad); }
+  .status.warn { border-color: #6b5a1f; } .status.warn .dot { background: var(--warn); }
+  @keyframes pulse { from { opacity: .35; } to { opacity: 1; } }
+  .meter { position: relative; height: 14px; background: #0f1215; border-radius: 4px; overflow: hidden; border: 1px solid #262c32; }
+  .meter span { position: absolute; top: 0; bottom: 0; left: 0; width: 0; background: linear-gradient(90deg, #22c55e 0%, #22c55e 70%, #fbbf24 85%, #ef4444 100%); background-size: 600px 100%; transition: width .08s; }
+  .seg { display: inline-flex; border: 1px solid #39414a; border-radius: 9px; overflow: hidden; flex-wrap: wrap; }
+  .seg button { margin: 0; border: 0; border-radius: 0; border-right: 1px solid #39414a; }
+  .seg button:last-child { border-right: 0; }
+  .seg button.on { background: #0e6a8f; }
+  .check { display: flex; align-items: center; margin: 12px 0; cursor: pointer; }
+  .check input { width: 18px; height: 18px; margin: 0 10px 0 0; }
+  .sub { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; }
+  .hidden { display: none !important; }
+  a { color: var(--acc); }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="head"><img src="/icon-180.png" alt=""><h1>Set up TapDeck</h1><div class="steps" id="steps"></div></div>
+    <div class="card" id="page"></div>
+  </div>
+  <script src="/setup.js?v={{v}}"></script>
+</body>
+</html>

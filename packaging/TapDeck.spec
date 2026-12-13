@@ -1,0 +1,20 @@
+# PyInstaller spec for TapDeck.exe (the tray app with the server inside). Built by build.ps1.
+# One folder (dist\TapDeck): TapDeck.exe + _internal\ (Python, packages, web\). No console window.
+import os
+
+ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
+
+a = Analysis(
+    [os.path.join(ROOT, "tray.py")],
+    pathex=[ROOT],
+    datas=[(os.path.join(ROOT, "web"), "web")],
+    hiddenimports=["server", "micfx", "discordcache", "vbcable", "netinfo", "startup", "appicons", "stats",
+                   "winactions", "defaults", "paths", "version", "qrcode.image.svg", "scipy.signal",
+                   "pycaw.pycaw", "comtypes.stream"],
+    excludes=["tkinter", "matplotlib", "PIL", "IPython", "pytest", "PyInstaller"],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="TapDeck", console=False,
+          icon=os.path.join(ROOT, "web", "icon.ico"), version=os.path.join(SPECPATH, "version_info.txt"))
+coll = COLLECT(exe, a.binaries, a.datas, name="TapDeck")

@@ -1,6 +1,6 @@
 """TapDeck tray app: runs the server and puts an icon in the notification area.
 
-Start it with  .venv\\Scripts\\pythonw.exe tray.py  (start.ps1 does this). Right-click the icon for the
+Start it with  .venv\\Scripts\\pythonw.exe tray.py  (start.ps1 does this), or run TapDeck.exe. Right-click the icon for the
 tablet's address, Start with Windows, the data folder, restart and quit; double-click opens the deck.
 
 Plain ctypes (Shell_NotifyIconW), no extra packages. The server runs in a thread of this process.
@@ -8,16 +8,17 @@ Plain ctypes (Shell_NotifyIconW), no extra packages. The server runs in a thread
 import ctypes
 import ctypes.wintypes as wt
 import os
-import re
-import socket
 import subprocess
 import sys
 import threading
 import webbrowser
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+import paths
+
+ROOT = paths.APP
 os.chdir(ROOT)
 sys.path.insert(0, ROOT)
+import startup  # noqa: E402
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
@@ -101,7 +102,6 @@ _sig(kernel32.CreateMutexW, wt.HANDLE, wt.LPVOID, wt.BOOL, wt.LPCWSTR)
 _sig(kernel32.WaitForSingleObject, wt.DWORD, wt.HANDLE, wt.DWORD)
 _sig(shell32.Shell_NotifyIconW, wt.BOOL, wt.DWORD, ctypes.POINTER(NOTIFYICONDATAW))
 
-STARTUP_LNK = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup\TapDeck.lnk")
 CREATE_NO_WINDOW = 0x08000000
 DETACHED_PROCESS = 0x00000008
 
@@ -109,7 +109,7 @@ DETACHED_PROCESS = 0x00000008
 def configured_port():
     try:
         import json
-        with open(os.path.join(ROOT, "data", "settings.json"), encoding="utf-8") as f:
+        with open(os.path.join(paths.DATA, "settings.json"), encoding="utf-8") as f:
             return int(json.load(f).get("port") or 8686)
     except Exception:
         return 8686
@@ -119,34 +119,7 @@ def message_box(text, title="TapDeck", flags=MB_OK):
     user32.MessageBoxW(None, text, title, flags)
 
 
-# Adapters a tablet can't reach the PC through (outbound VPNs, virtual switches) are left out; overlay
-# networks a tablet can join (ZeroTier, Tailscale) are listed after the real LAN.
-_SKIP = re.compile(r"mullvad|wireguard|openvpn|nordlynx|proton|wintun|\btun\b|vethernet|virtualbox|vmware|hyper-v|loopback", re.I)
-_OVERLAY = re.compile(r"zerotier|tailscale|hamachi|netbird", re.I)
-
-
-def addresses():
-    """[(adapter, ip)] other devices can use, best first: real LAN adapters, then overlay networks."""
-    import psutil
-    up = psutil.net_if_stats()
-    found = []
-    for name, addrs in psutil.net_if_addrs().items():
-        if name in up and not up[name].isup or _SKIP.search(name):
-            continue
-        for a in addrs:
-            if a.family == socket.AF_INET and not a.address.startswith(("127.", "169.254.")):
-                found.append((1 if _OVERLAY.search(name) else 0, name, a.address))
-    found.sort(key=lambda x: x[0])
-    if not found:  # fall back to the interface used for the default route
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            s.connect(("10.255.255.255", 1))  # no packet is sent
-            found = [(0, "default", s.getsockname()[0])]
-        except OSError:
-            found = [(0, "this PC", "127.0.0.1")]
-        finally:
-            s.close()
-    return [(n, ip) for _, n, ip in found]
+from netinfo import addresses  # noqa: E402  (after sys.path is set)
 
 
 def lan_ip():
@@ -166,14 +139,8 @@ def copy_text(text):
         user32.CloseClipboard()
 
 
-def powershell_file(script, *args):
-    subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(ROOT, script)]
-                   + list(args), creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-
-
 class Tray:
-    ID_OPEN, ID_COPY, ID_STARTUP, ID_DATA, ID_LOG, ID_RESTART, ID_QUIT, ID_MIXER, ID_MICON = range(1, 10)
+    ID_OPEN, ID_COPY, ID_STARTUP, ID_DATA, ID_LOG, ID_RESTART, ID_QUIT, ID_MIXER, ID_MICON, ID_SETUP = range(1, 11)
     ID_OTHER = 100
 
     def __init__(self, srv, port):
@@ -185,7 +152,7 @@ class Tray:
         # a normal (never shown) window, so it also hears "TaskbarCreated" when Explorer restarts
         self.hwnd = user32.CreateWindowExW(0, "TapDeckTray", "TapDeck", 0, 0, 0, 0, 0, None, None, self.hinst, None)
         self.msg_taskbar = user32.RegisterWindowMessageW("TaskbarCreated")
-        ico = os.path.join(ROOT, "web", "icon.ico")
+        ico = os.path.join(paths.WEB, "icon.ico")
         cx = user32.GetSystemMetrics(49)  # SM_CXSMICON
         self.hicon = user32.LoadImageW(None, ico, IMAGE_ICON, cx, cx, LR_LOADFROMFILE)
         self._add()
@@ -230,7 +197,8 @@ class Tray:
             user32.AppendMenuW(m, MF_STRING | (MF_CHECKED if mic.s["enabled"] else 0), self.ID_MICON,
                                "TapDeck Mic on")
         user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
-        user32.AppendMenuW(m, MF_STRING | (MF_CHECKED if os.path.exists(STARTUP_LNK) else 0), self.ID_STARTUP,
+        user32.AppendMenuW(m, MF_STRING, self.ID_SETUP, "Setup wizard...")
+        user32.AppendMenuW(m, MF_STRING | (MF_CHECKED if startup.is_on() else 0), self.ID_STARTUP,
                            "Start with Windows")
         user32.AppendMenuW(m, MF_STRING, self.ID_DATA, "Open data folder")
         user32.AppendMenuW(m, MF_STRING, self.ID_LOG, "Open log")
@@ -254,21 +222,29 @@ class Tray:
         server = sys.modules.get("server")
         return getattr(server, "mic", None) if server else None
 
-    def open_mixer(self):
-        """The mixer page in its own app window (Edge --app), else the default browser."""
-        url = self.url_local() + "mixer.html"
+    def open_window(self, page, size="1060,900"):
+        """A TapDeck page in its own app window (Edge --app), else the default browser."""
+        url = self.url_local() + page
         for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
             edge = os.path.join(base or "", "Microsoft", "Edge", "Application", "msedge.exe")
             if base and os.path.exists(edge):
-                subprocess.Popen([edge, "--app=" + url, "--window-size=1060,900"], close_fds=True)
+                subprocess.Popen([edge, "--app=" + url, "--window-size=" + size], close_fds=True)
                 return
         webbrowser.open(url)
+
+    def open_mixer(self):
+        self.open_window("mixer.html")
+
+    def open_setup(self):
+        self.open_window("setup.html", "900,820")
 
     def command(self, cmd):
         if cmd == self.ID_OPEN:
             webbrowser.open(self.url_local())
         elif cmd == self.ID_MIXER:
             self.open_mixer()
+        elif cmd == self.ID_SETUP:
+            self.open_setup()
         elif cmd == self.ID_MICON:
             mic = self.mic()
             mic.update({"enabled": not mic.s["enabled"]})
@@ -288,16 +264,15 @@ class Tray:
             copy_text(url)
             self.notify("Address copied", "Open %s in the tablet's browser." % url)
         elif cmd == self.ID_STARTUP:
-            on = os.path.exists(STARTUP_LNK)
-            threading.Thread(target=powershell_file, args=("install-startup.ps1",) + (("-Remove",) if on else ()),
-                             daemon=True).start()
+            on = startup.is_on()
+            threading.Thread(target=startup.set_on, args=(not on,), daemon=True).start()
             self.notify("TapDeck", "Won't start with Windows any more." if on else "Will start when you sign in.")
         elif cmd == self.ID_DATA:
-            os.startfile(os.path.join(ROOT, "data"))
+            os.startfile(paths.DATA)
         elif cmd == self.ID_LOG:
-            os.startfile(os.path.join(ROOT, "data", "tapdeck.log"))
+            os.startfile(os.path.join(paths.DATA, "tapdeck.log"))
         elif cmd == self.ID_RESTART:
-            subprocess.Popen([sys.executable, os.path.join(ROOT, "tray.py"), "--restarted"], cwd=ROOT,
+            subprocess.Popen(paths.launch_command() + ["--restarted"], cwd=ROOT,
                              creationflags=DETACHED_PROCESS, close_fds=True)
             self.quit()
         elif cmd == self.ID_QUIT:
@@ -332,7 +307,10 @@ class Tray:
 
 def main():
     # one tray per PC; "Restart" starts a new copy that waits for the old one to let go
-    mutex = kernel32.CreateMutexW(None, True, "Local\\TapDeckTray")
+    # (one per data folder, so a test copy with TAPDECK_DATA can run beside the real one on another port)
+    import hashlib
+    tag = hashlib.md5(paths.DATA.lower().encode("utf-8")).hexdigest()[:8]
+    mutex = kernel32.CreateMutexW(None, True, "Local\\TapDeckTray-" + tag)
     if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
         if "--restarted" not in sys.argv:  # already running: just open the deck
             webbrowser.open("http://127.0.0.1:%d/" % configured_port())
@@ -352,6 +330,8 @@ def main():
         return
     threading.Thread(target=srv.serve_forever, name="http", daemon=True).start()
     tray = Tray(srv, srv.server_address[1])
+    if not server.settings.get("setupDone"):  # first run: walk through setting things up
+        tray.open_setup()
     tray.run()
 
 
