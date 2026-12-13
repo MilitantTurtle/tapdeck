@@ -334,6 +334,7 @@
     else if (S.enabled) { el.className = 'status bad'; el.innerHTML = '<b>Not running.</b> '; add(el, st.error || 'Starting…'); }
     else { el.className = 'status'; el.innerHTML = '<b>Off.</b> Sounds still play on your speakers; turn this on to send your mic and sounds to Discord.'; }
     if (st.speakersError) add(el, h('div', { style: 'color:#fbbf24', text: 'Speakers: ' + st.speakersError }));
+    if (st.silent) add(el, h('div', { style: 'color:#fbbf24', text: st.silent }));
     drawHelp();
   }
   // "Microphone (3- USB Audio Device   )" -> "Microphone (USB Audio Device)": the bracket part is what tells mics apart

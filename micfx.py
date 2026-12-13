@@ -599,6 +599,7 @@ class MicEngine:
         self.next_try, self.local_idle = 0.0, 0.0
         self.thread = None
         self.probe = None
+        self.zero_run = 0
         self.jobs, self.wake = [], threading.Event()  # work for the audio thread
         if not HAVE:
             self.err = WHY
@@ -815,11 +816,13 @@ class MicEngine:
             if self._driver(idev["name"]) == self._driver(od["name"]) and "vb-audio" in od["name"].lower():
                 raise RuntimeError("The microphone is the TapDeck cable itself; pick your real mic")
             self.chain.reset()
+            self.zero_run = 0
             self.ring_cable.clear()
             self.ring_mon.clear()
             ich = 1 if idev["max_input_channels"] == 1 else 2
             try:
-                self.cable = sd.OutputStream(device=oi, samplerate=RATE, channels=2, dtype="float32",
+                self.cable = sd.OutputStream(device=oi, samplerate=RATE, channels=1 if od["max_output_channels"] < 2 else 2,
+                                             dtype="float32",
                                              blocksize=BLOCK, latency="low", extra_settings=ws,
                                              callback=self._cable_cb)
                 self.in_stream = sd.InputStream(device=ii, samplerate=RATE, channels=ich, dtype="float32",
@@ -883,6 +886,8 @@ class MicEngine:
     def _in_cb(self, indata, frames, t, status):
         try:
             x = indata.mean(axis=1) if indata.shape[1] > 1 else indata[:, 0].copy()
+            # count how long the mic has sent nothing at all (a muted or disconnected mic sends exact zeros)
+            self.zero_run = self.zero_run + frames if not x.any() else 0
             if self.probe is not None:
                 self.probe.append(x.copy())
             y = self.chain.process(x.astype(np.float32), self.s)
@@ -898,7 +903,8 @@ class MicEngine:
             y = np.repeat(mic[:, None], 2, axis=1)
             self.mix_cable.mix(y)
             lim = self.s["limiter"]
-            outdata[:] = self.lim.process(y, lim["ceiling"], lim["on"])
+            y = self.lim.process(y, lim["ceiling"], lim["on"])
+            outdata[:] = y if outdata.shape[1] == 2 else y.mean(axis=1, keepdims=True)
             self.out_pk = peak_db(outdata)
         except Exception as e:
             outdata.fill(0)
@@ -922,7 +928,9 @@ class MicEngine:
                 if self.out_name and od["name"] == self.out_name:
                     raise RuntimeError("Windows' default speakers are the TapDeck cable; pick your real speakers "
                                        "in Windows sound settings")
-                self.local = sd.OutputStream(device=oi, samplerate=RATE, channels=2, dtype="float32",
+                # a Bluetooth headset in hands-free mode only offers mono: stereo would be refused
+                ch = 1 if od["max_output_channels"] < 2 else 2
+                self.local = sd.OutputStream(device=oi, samplerate=RATE, channels=ch, dtype="float32",
                                              latency="low", extra_settings=sd.WasapiSettings(auto_convert=True),
                                              callback=self._local_cb)
                 self.local.start()
@@ -931,7 +939,9 @@ class MicEngine:
             except Exception as e:
                 self.local, self.local_err = None, str(e)
                 self.mix_local.stop()
-                log.warning("speakers for sounds: %s", e)
+                if str(e) != getattr(self, "_last_local_warn", ""):  # the watchdog retries every second
+                    self._last_local_warn = str(e)
+                    log.warning("speakers for sounds: %s", e)
 
     def _close_local(self):
         if self.local is not None:
@@ -945,12 +955,13 @@ class MicEngine:
 
     def _local_cb(self, outdata, frames, t, status):
         try:
-            outdata.fill(0)
+            y = np.zeros((frames, 2), np.float32)
             if self.s["monitor"]["on"]:
                 mon = self.ring_mon.read(frames) * (self.s["monitor"]["vol"] / 100.0)
-                outdata += mon[:, None]
-            self.mix_local.mix(outdata)
-            np.clip(outdata, -1.0, 1.0, out=outdata)
+                y += mon[:, None]
+            self.mix_local.mix(y)
+            np.clip(y, -1.0, 1.0, out=y)
+            outdata[:] = y if outdata.shape[1] == 2 else y.mean(axis=1, keepdims=True)
         except Exception as e:
             outdata.fill(0)
             self.local_err = str(e)
@@ -1203,7 +1214,12 @@ class MicEngine:
     # ---- what the pages show
     def status(self):
         on = self.in_stream is not None
-        return {"available": HAVE, "on": on, "enabled": bool(self.s["enabled"]), "error": self.err,
+        silent = ""
+        if on and self.zero_run > 8 * RATE:
+            silent = ("No sound at all from %s for a while. Bluetooth headsets do this while you're quiet; if it stays "
+                      "silent while you talk, check the mic isn't muted (on the headset or in Windows Sound settings), "
+                      "or pick another mic." % (self.in_name or "the microphone"))
+        return {"available": HAVE, "on": on, "enabled": bool(self.s["enabled"]), "error": self.err, "silent": silent,
                 "input": self.in_name, "output": self.out_name, "speakers": self.local_name,
                 "speakersError": self.local_err}
 
