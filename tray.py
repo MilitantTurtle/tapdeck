@@ -173,7 +173,7 @@ def powershell_file(script, *args):
 
 
 class Tray:
-    ID_OPEN, ID_COPY, ID_STARTUP, ID_DATA, ID_LOG, ID_RESTART, ID_QUIT = range(1, 8)
+    ID_OPEN, ID_COPY, ID_STARTUP, ID_DATA, ID_LOG, ID_RESTART, ID_QUIT, ID_MIXER, ID_MICON = range(1, 10)
     ID_OTHER = 100
 
     def __init__(self, srv, port):
@@ -224,6 +224,12 @@ class Tray:
                 user32.AppendMenuW(sub, MF_STRING, self.ID_OTHER + i, "Copy %s  (%s)" % (self.addrs[i + 1], name))
             user32.AppendMenuW(m, MF_POPUP, sub, "Other addresses")
         user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
+        user32.AppendMenuW(m, MF_STRING, self.ID_MIXER, "Mic && Soundboard...")
+        mic = self.mic()
+        if mic is not None:
+            user32.AppendMenuW(m, MF_STRING | (MF_CHECKED if mic.s["enabled"] else 0), self.ID_MICON,
+                               "TapDeck Mic on")
+        user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(m, MF_STRING | (MF_CHECKED if os.path.exists(STARTUP_LNK) else 0), self.ID_STARTUP,
                            "Start with Windows")
         user32.AppendMenuW(m, MF_STRING, self.ID_DATA, "Open data folder")
@@ -243,9 +249,40 @@ class Tray:
             except Exception as e:  # an exception in a window callback would otherwise vanish
                 self.notify("TapDeck", "That didn't work: %s" % e)
 
+    @staticmethod
+    def mic():
+        server = sys.modules.get("server")
+        return getattr(server, "mic", None) if server else None
+
+    def open_mixer(self):
+        """The mixer page in its own app window (Edge --app), else the default browser."""
+        url = self.url_local() + "mixer.html"
+        for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
+            edge = os.path.join(base or "", "Microsoft", "Edge", "Application", "msedge.exe")
+            if base and os.path.exists(edge):
+                subprocess.Popen([edge, "--app=" + url, "--window-size=1060,900"], close_fds=True)
+                return
+        webbrowser.open(url)
+
     def command(self, cmd):
         if cmd == self.ID_OPEN:
             webbrowser.open(self.url_local())
+        elif cmd == self.ID_MIXER:
+            self.open_mixer()
+        elif cmd == self.ID_MICON:
+            mic = self.mic()
+            mic.update({"enabled": not mic.s["enabled"]})
+            if not mic.s["enabled"]:
+                self.notify("TapDeck Mic", "Off: your voice isn't sent to TapDeck Mic.")
+                return
+            # the menu runs on the tray's window thread: wait for the result elsewhere
+            def report():
+                if mic.wait_started():
+                    self.notify("TapDeck Mic", "On: sending to %s." % mic.out_name)
+                else:
+                    self.notify("TapDeck Mic isn't working", (mic.err or "Still starting") +
+                                " (Mic & Soundboard has the details)")
+            threading.Thread(target=report, daemon=True).start()
         elif cmd == self.ID_COPY or cmd >= self.ID_OTHER:
             url = self.addrs[0 if cmd == self.ID_COPY else 1 + cmd - self.ID_OTHER]
             copy_text(url)

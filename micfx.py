@@ -1,0 +1,1272 @@
+"""TapDeck Mic: your microphone with effects plus soundboard sounds, played into a virtual audio cable that
+Discord (or anything else) uses as its microphone.
+
+    real mic -> clean-up (low cut, whine notches, high cut, noise reduction) -> gain -> gate -> compressor -> normaliser
+             -> voice changer (pitch, ring mod, echo, grit, radio) ------------------------------------------------+
+                                                                              +-> limiter -> cable ("TapDeck Mic")
+    soundboard sounds --------------------------------------------------------+
+    soundboard sounds (+ "hear myself") ---------------------------------------------> your speakers / headphones
+
+Windows only lets a driver create a microphone, so this needs a virtual cable (VB-Audio Cable A works well:
+rename its playback side "TapDeck Feed" and its recording side "TapDeck Mic"). Without one the soundboard
+still plays on the speakers. Needs numpy, sounddevice and soundfile (scipy for the clean-up filters); ffmpeg
+on the PATH adds m4a/aac/webm.
+"""
+import base64
+import copy
+import json
+import logging
+import math
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+
+log = logging.getLogger("tapdeck")
+
+try:
+    import numpy as np
+    import sounddevice as sd
+    import soundfile as sf
+    HAVE, WHY = True, ""
+except Exception as e:  # pragma: no cover - missing packages
+    HAVE, WHY = False, "Mic & soundboard need numpy, sounddevice and soundfile (%s)" % e
+try:
+    from scipy import signal as sps
+    HAVE_FILTERS = True
+except Exception:  # pragma: no cover
+    HAVE_FILTERS = False
+
+RATE = 48000
+BLOCK = 480            # 10 ms
+CHUNK = 48             # detectors run every 1 ms
+DT = CHUNK / RATE
+SOUND_EXT = (".wav", ".mp3", ".ogg", ".oga", ".opus", ".flac", ".aif", ".aiff", ".m4a", ".aac", ".webm", ".wma")
+MAX_SOUND_S = 180      # longer files are cut (they're kept decoded in memory)
+CACHE_FRAMES = RATE * 60 * 10
+CREATE_NO_WINDOW = 0x08000000
+
+DEFAULTS = {
+    "enabled": False,       # TapDeck Mic running (your voice + sounds into the cable)
+    "input": "",            # microphone name; "" = the Windows default
+    "output": "",           # the cable's playback side; "" = find "TapDeck" / "CABLE-A Input"
+    "bypass": False,        # effects off (the clean-up filters stay on)
+    # clean-up filters, before everything else: low cut (rumble), notches (whine/hum tones), high cut (hiss)
+    "clean": {"lowCut": True, "lowCutHz": 80.0, "notch": False, "notches": [], "notchWidth": 40.0,
+              "highCut": False, "highCutHz": 12000.0, "denoise": False, "denoiseDb": 15.0},
+    "gain": 6.0,            # dB
+    "gate": {"on": True, "threshold": -50.0},
+    "comp": {"on": True, "threshold": -24.0, "ratio": 3.0, "attack": 5.0, "release": 150.0, "makeup": 4.0},
+    "norm": {"on": False, "target": -20.0, "maxBoost": 12.0},
+    "limiter": {"on": True, "ceiling": -1.0},
+    "monitor": {"on": False, "vol": 80},     # hear your processed mic (use headphones)
+    "soundsMic": 80,        # % sounds into TapDeck Mic
+    "soundsLocal": 70,      # % sounds on your speakers
+    "retrigger": "restart",  # pressing a sound that's playing: restart | stop | overlap
+    # voice changer, last in the mic chain (see VOICES for the presets)
+    "voice": {"on": False, "preset": "deep", "pitch": -5.0, "ring": 0.0, "ringMix": 0.0, "echoMs": 0.0,
+              "echoFb": 0.0, "echoMix": 0.0, "drive": 0.0, "radio": False},
+    "sounds": {},           # file -> {"name": ..., "vol": 100}
+    "customVoices": [],     # your own voice presets: [{"id", "name", "emoji", "settings"}]
+    "discordIds": [],       # Discord soundboard sounds already imported (not imported again, even if deleted)
+}
+RANGES = {
+    ("gain",): (-12, 36), ("gate", "threshold"): (-80, -10), ("comp", "threshold"): (-60, 0),
+    ("comp", "ratio"): (1, 20), ("comp", "attack"): (0.5, 100), ("comp", "release"): (10, 1000),
+    ("comp", "makeup"): (0, 24), ("norm", "target"): (-40, -6), ("norm", "maxBoost"): (0, 24),
+    ("limiter", "ceiling"): (-12, 0), ("monitor", "vol"): (0, 150), ("soundsMic",): (0, 200),
+    ("soundsLocal",): (0, 200), ("clean", "lowCutHz"): (20, 300), ("clean", "highCutHz"): (3000, 20000),
+    ("voice", "pitch"): (-12, 12), ("voice", "ring"): (0, 2000), ("voice", "ringMix"): (0, 1),
+    ("voice", "echoMs"): (0, 800), ("voice", "echoFb"): (0, 0.9), ("voice", "echoMix"): (0, 1), ("voice", "drive"): (0, 1),
+    ("clean", "notchWidth"): (5, 200), ("clean", "denoiseDb"): (3, 40), ("clean", "notches"): (30, RATE / 2 - 150),
+}
+
+
+VOICE_KEYS = ("pitch", "ring", "ringMix", "echoMs", "echoFb", "echoMix", "drive", "radio")
+# name -> (label, emoji, settings); keys left out are 0 / off
+VOICES = [
+    ("deep", "Deep", "\U0001F43B", {"pitch": -5}),
+    ("monster", "Monster", "\U0001F996", {"pitch": -9, "drive": 0.35, "echoMs": 70, "echoFb": 0.25, "echoMix": 0.25}),
+    ("high", "High", "\U0001F388", {"pitch": 5}),
+    ("chipmunk", "Chipmunk", "\U0001F43F\uFE0F", {"pitch": 9}),
+    ("alien", "Alien", "\U0001F47D", {"pitch": 3, "ring": 90, "ringMix": 0.45, "echoMs": 110, "echoFb": 0.35, "echoMix": 0.3}),
+    ("robot", "Robot", "\U0001F916", {"ring": 55, "ringMix": 0.9, "echoMs": 11, "echoFb": 0.55, "echoMix": 0.45}),
+    ("radio", "Radio", "\U0001F4FB", {"radio": True, "drive": 0.5}),
+    ("cave", "Cave", "\U0001F987", {"echoMs": 280, "echoFb": 0.45, "echoMix": 0.35}),
+]
+
+
+def voice_preset(name):
+    for k, label, emoji, vals in VOICES:
+        if k == name:
+            d = dict((x, False if x == "radio" else 0.0) for x in VOICE_KEYS)
+            d.update(vals)
+            return d
+    return None
+
+
+def db2lin(d):
+    return 10.0 ** (d / 20.0)
+
+
+def lin2db(x):
+    return 20.0 * math.log10(max(float(x), 1e-6))
+
+
+def coef(tau_s):
+    return 1.0 - math.exp(-DT / max(tau_s, 1e-4))
+
+
+# ---------------------------------------------------------------- building blocks
+class Ring:
+    """Mono sample FIFO between the mic callback and an output callback (different devices, different clocks)."""
+
+    def __init__(self, cap=RATE // 2, target=2 * BLOCK):
+        self.buf = np.zeros(cap, np.float32)
+        self.cap, self.target = cap, target
+        self.r = self.n = 0
+        self.primed = False
+        self.lock = threading.Lock()
+
+    def clear(self):
+        with self.lock:
+            self.r = self.n = 0
+            self.primed = False
+
+    def write(self, x):
+        with self.lock:
+            m = len(x)
+            if m > self.cap:
+                x, m = x[-self.cap:], self.cap
+            over = self.n + m - self.cap
+            if over > 0:
+                self.r = (self.r + over) % self.cap
+                self.n -= over
+            w = (self.r + self.n) % self.cap
+            k = min(m, self.cap - w)
+            self.buf[w:w + k] = x[:k]
+            self.buf[:m - k] = x[k:]
+            self.n += m
+
+    def read(self, m):
+        out = np.zeros(m, np.float32)
+        with self.lock:
+            if not self.primed:
+                if self.n < self.target + m:
+                    return out
+                self.primed = True
+            if self.n > 4 * self.target + m:  # clocks drifted: drop the excess so the delay stays small
+                drop = self.n - self.target - m
+                self.r = (self.r + drop) % self.cap
+                self.n -= drop
+            if self.n < m:  # ran dry: wait until there's a cushion again
+                self.primed = False
+                return out
+            k = min(m, self.cap - self.r)
+            out[:k] = self.buf[self.r:self.r + k]
+            out[k:] = self.buf[:m - k]
+            self.r = (self.r + m) % self.cap
+            self.n -= m
+        return out
+
+
+def _interp_gain(prev, gains, n):
+    centers = np.arange(len(gains)) * CHUNK + CHUNK / 2.0
+    return np.interp(np.arange(n), np.concatenate(([-1.0], centers)), np.concatenate(([prev], gains))).astype(np.float32)
+
+
+def _chunks(x):
+    n = len(x)
+    nc = (n + CHUNK - 1) // CHUNK
+    xp = np.pad(x, (0, nc * CHUNK - n)) if nc * CHUNK != n else x
+    return xp.reshape(nc, CHUNK)
+
+
+class Filters:
+    """Low cut, notch filters and high cut as one chain of biquads (scipy), rebuilt when the settings change."""
+
+    def __init__(self):
+        self.key, self.sos, self.zi = None, None, None
+
+    def process(self, x, c):
+        if not HAVE_FILTERS:
+            return x
+        key = (c["lowCut"], c["lowCutHz"], c["notch"], tuple(c["notches"]), c["notchWidth"], c["highCut"], c["highCutHz"])
+        if key != self.key:
+            self.key = key
+            self._build(c)
+        if self.sos is None:
+            return x
+        y, self.zi = sps.sosfilt(self.sos, x, zi=self.zi)
+        return y.astype(np.float32)
+
+    def _build(self, c):
+        secs = []
+        if c["lowCut"]:
+            secs.append(sps.butter(2, c["lowCutHz"], "highpass", fs=RATE, output="sos"))
+        if c["notch"]:
+            for f in c["notches"][:48]:
+                if 30 < f < RATE / 2 - 150:
+                    b, a = sps.iirnotch(f, f / max(c["notchWidth"], 1.0), fs=RATE)
+                    secs.append(np.array([[b[0], b[1], b[2], a[0], a[1], a[2]]]))
+        if c["highCut"]:
+            secs.append(sps.butter(4, c["highCutHz"], "lowpass", fs=RATE, output="sos"))
+        if secs:
+            self.sos = np.concatenate(secs)
+            self.zi = np.zeros((len(self.sos), 2))
+        else:
+            self.sos = self.zi = None
+
+
+class VoiceFX:
+    """Voice changer: delay-line pitch shifter, ring modulator, radio band-pass, grit (soft clip) and echo."""
+    PW = int(0.05 * RATE)  # pitch shifter window: 50 ms (adds ~25 ms delay while pitch is shifted)
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.hist = np.zeros(self.PW + 4, np.float32)
+        self.phase = 0.0
+        self.ring_ph = 0.0
+        self.echo = np.zeros(int(0.8 * RATE) + 2, np.float32)  # past output, newest last
+        self.radio_sos = None
+        self.radio_zi = None
+
+    def _pitch(self, x, semis):
+        n, W = len(x), self.PW
+        ratio = 2.0 ** (semis / 12.0)
+        buf = np.concatenate((self.hist, x))
+        H = len(self.hist)
+        ph = (self.phase + (1.0 - ratio) / W * np.arange(1, n + 1)) % 1.0
+        self.phase = float(ph[-1])
+        out = np.zeros(n, np.float32)
+        base = H + np.arange(n)
+        for off in (0.0, 0.5):  # two read taps half a window apart, cross-faded (sin^2 + cos^2 = 1)
+            p = (ph + off) % 1.0
+            pos = base - (p * W + 2.0)
+            i0 = np.floor(pos).astype(np.int64)
+            fr = (pos - i0).astype(np.float32)
+            out += (buf[i0] * (1 - fr) + buf[i0 + 1] * fr) * (np.sin(np.pi * p) ** 2).astype(np.float32)
+        self.hist = buf[-H:]
+        return out
+
+    def _echo(self, x, ms, fb, mix):
+        d = max(1, int(ms * RATE / 1000))
+        out = np.empty_like(x)
+        i = 0
+        while i < len(x):  # in pieces no longer than the delay, so each piece only needs past output
+            m = min(d, len(x) - i)
+            past = self.echo[len(self.echo) - d:len(self.echo) - d + m]
+            y = x[i:i + m] + fb * past
+            out[i:i + m] = y
+            self.echo = np.concatenate((self.echo[m:], y))
+            i += m
+        return (1 - mix) * x + mix * out
+
+    def process(self, x, v):
+        y = x
+        if abs(v["pitch"]) > 0.05:
+            y = self._pitch(y, v["pitch"])
+        if v["ring"] > 0 and v["ringMix"] > 0:
+            n = len(y)
+            ph = self.ring_ph + 2 * np.pi * v["ring"] / RATE * np.arange(n)
+            self.ring_ph = float((ph[-1] + 2 * np.pi * v["ring"] / RATE) % (2 * np.pi))
+            y = ((1 - v["ringMix"]) * y + v["ringMix"] * y * np.sin(ph).astype(np.float32)) * (1 + 0.45 * v["ringMix"])
+        if v["radio"] and HAVE_FILTERS:
+            if self.radio_sos is None:
+                self.radio_sos = sps.butter(2, (450, 3000), "bandpass", fs=RATE, output="sos")
+                self.radio_zi = np.zeros((len(self.radio_sos), 2))
+            y, self.radio_zi = sps.sosfilt(self.radio_sos, y, zi=self.radio_zi)
+            y = (y * 2.0).astype(np.float32)
+        if v["drive"] > 0:
+            k = 1 + 15 * v["drive"]  # quiet parts pass at about the same level, loud parts get squashed
+            y = (np.tanh(k * y) / k * (1 + v["drive"])).astype(np.float32)
+        if v["echoMs"] > 0 and v["echoMix"] > 0:
+            y = self._echo(y, v["echoMs"], v["echoFb"], v["echoMix"])
+        return y.astype(np.float32)
+
+
+class Denoise:
+    """Steady background noise (hiss, fans, 'ocean') removed per frequency band, under speech too.
+
+    STFT (512-point frames, 50% overlap, sqrt-Hann windows) with a noise estimate that follows the quietest
+    level of each band over the last ~1.5 s (so it adapts by itself), and a decision-directed Wiener gain
+    (Ephraim-Malah), which keeps the 'musical noise' of plain spectral subtraction down. Adds N samples
+    (about 11 ms) of delay.
+    """
+    N, HOP = 512, 256
+
+    def __init__(self):
+        self.win = np.sqrt(np.hanning(self.N + 1)[:-1]).astype(np.float32)  # periodic: sums to 1 at 50% overlap
+        self.reset()
+
+    def reset(self):
+        nb = self.N // 2 + 1
+        self.inbuf = np.zeros(0, np.float32)
+        self.outacc = np.zeros(self.N, np.float32)
+        self.outq = np.zeros(self.N, np.float32)
+        self.smooth = None
+        self.mins = []                 # per-section minimum of the smoothed power
+        self.cur_min = np.full(nb, np.inf)
+        self.frames = 0
+        self.noise = None
+        self.g_prev = np.ones(nb)
+        self.p_prev = np.zeros(nb)
+
+    def process(self, x, reduction_db):
+        floor = db2lin(-reduction_db)
+        self.inbuf = np.concatenate((self.inbuf, x))
+        out = []
+        sec = 30                        # frames per minimum-tracking section (~160 ms); 9 sections ~ 1.5 s
+        while len(self.inbuf) >= self.N:
+            fr = self.inbuf[:self.N] * self.win
+            self.inbuf = self.inbuf[self.HOP:]
+            X = np.fft.rfft(fr)
+            P = (X.real ** 2 + X.imag ** 2)
+            self.smooth = P if self.smooth is None else 0.8 * self.smooth + 0.2 * P
+            self.cur_min = np.minimum(self.cur_min, self.smooth)
+            self.frames += 1
+            if self.frames % sec == 0:
+                self.mins.append(self.cur_min)
+                self.mins = self.mins[-9:]
+                self.cur_min = self.smooth.copy()
+            if self.mins:
+                est = np.minimum(np.min(self.mins, axis=0), self.cur_min) * 2.0  # the minimum sits below the mean
+            else:
+                est = self.smooth
+            self.noise = est if self.noise is None else 0.9 * self.noise + 0.1 * est
+            nz = self.noise + 1e-12
+            gamma = P / nz
+            xi = 0.98 * (self.g_prev ** 2) * self.p_prev / nz + 0.02 * np.maximum(gamma - 1.0, 0.0)
+            g = xi / (1.0 + xi)
+            g = np.convolve(g, (0.25, 0.5, 0.25), mode="same")  # a little smoothing across bands
+            g = np.maximum(g, floor)
+            self.g_prev, self.p_prev = g, P
+            y = np.fft.irfft(X * g, self.N).astype(np.float32) * self.win
+            self.outacc += y
+            out.append(self.outacc[:self.HOP].copy())
+            self.outacc = np.concatenate((self.outacc[self.HOP:], np.zeros(self.HOP, np.float32)))
+        if out:
+            self.outq = np.concatenate([self.outq] + out)
+        y, self.outq = self.outq[:len(x)], self.outq[len(x):]
+        return y
+
+
+def find_tones(x, sr=RATE):
+    """Steady tones (whine, hum) in a recording of 'silence': [(Hz, dB above the noise around it)]."""
+    n = 8192
+    if len(x) < 3 * n:
+        raise RuntimeError("Not enough audio to look for a whine")
+    win = np.hanning(n)
+    P = np.mean([np.abs(np.fft.rfft(x[i:i + n] * win)) ** 2 for i in range(0, len(x) - n, n // 2)], axis=0)
+    db = 10 * np.log10(P + 1e-20)
+    f = np.fft.rfftfreq(n, 1.0 / sr)
+    k = int(150 / (sr / n))
+    floor = np.median(np.lib.stride_tricks.sliding_window_view(np.pad(db, k, mode="edge"), 2 * k + 1), axis=1)
+    ex = db - floor
+    found = []
+    for i in range(2, len(db) - 2):
+        if ex[i] > 10 and db[i] >= db[i - 1] and db[i] >= db[i + 1] and 45 < f[i] < min(20500, sr / 2 - 200):
+            a, b, c = db[i - 1], db[i], db[i + 1]
+            d = 0.5 * (a - c) / (a - 2 * b + c) if (a - 2 * b + c) != 0 else 0.0
+            found.append(((i + d) * sr / n, float(ex[i])))
+    found.sort(key=lambda t: -t[1])
+    out = []
+    for fr, e in found:
+        if all(abs(fr - g) > 20 for g, _ in out):
+            out.append((fr, e))
+    return out[:40]
+
+
+def plan_notches(tones):
+    """Notch frequencies for the tones found. A harmonic series (e.g. USB noise every 1 kHz) is filled in."""
+    fs = sorted(t[0] for t in tones)
+    if not fs:
+        return [], None
+
+    def fits(f, b0):
+        k = int(round(f / b0))
+        return k >= 1 and abs(f - k * b0) < max(8.0, 0.004 * f)
+    best = None
+    if len(fs) >= 3:
+        cands = set(int(round(v)) for v in fs[:4]) | set(int(round(b - a)) for a, b in zip(fs, fs[1:]))
+        for b0 in cands:
+            if b0 < 150:
+                continue
+            score = sum(1 for f in fs if fits(f, b0))
+            if score >= max(3, 0.6 * len(fs)) and (best is None or (score, b0) > best):
+                best = (score, b0)
+    if not best:
+        return [round(float(f), 1) for f in fs], None
+    b0 = best[1]
+    matched = [(f, int(round(f / b0))) for f in fs if fits(f, b0)]
+    base = sum(f * k for f, k in matched) / sum(k * k for _, k in matched)
+    top = max(k for _, k in matched)
+    exact = dict((k, f) for f, k in matched)
+    notches = [exact.get(k, base * k) for k in range(1, top + 1) if base * k < RATE / 2 - 150]
+    extras = [f for f in fs if all(abs(f - x) > 15 for x in notches)]
+    return [round(float(f), 1) for f in sorted(notches + extras)][:48], round(float(base), 1)
+
+
+class Chain:
+    """Clean-up filters, gain, noise gate, compressor and normaliser for the mic (mono float32 blocks)."""
+
+    def __init__(self):
+        self.filters = Filters()
+        self.denoise = Denoise()
+        self.dn_on = False
+        self.voice = VoiceFX()
+        self.voice_on = False
+        self.reset()
+
+    def reset(self):
+        self.g_gate, self.hold, self.env, self.agc, self.loud, self.prev = 1.0, 0.0, -90.0, 0.0, -30.0, 1.0
+        self.m = {"in": -90.0, "gate": False, "gr": 0.0, "agc": 0.0, "out": -90.0}
+        self.filters.key = None
+        self.denoise.reset()
+
+    def process(self, x, s):
+        c = s["clean"]
+        x = self.filters.process(x, c)
+        if c["denoise"]:
+            if not self.dn_on:
+                self.denoise.reset()
+                self.dn_on = True
+            x = self.denoise.process(x, c["denoiseDb"])
+        else:
+            self.dn_on = False
+        if s.get("bypass"):
+            self.m.update({"in": peak_db(x), "gate": True, "gr": 0.0, "agc": 0.0, "out": peak_db(x)})
+            return x
+        x = x * db2lin(s["gain"])
+        ch = _chunks(x)
+        lv = 10.0 * np.log10((ch * ch).mean(axis=1) + 1e-12)  # dB RMS per 1 ms
+        gate, comp, norm = s["gate"], s["comp"], s["norm"]
+        gfloor = db2lin(-40.0)
+        g_open, g_close = coef(0.002), coef(0.12)
+        r = max(1.0, comp["ratio"])
+        c_att, c_rel = coef(comp["attack"] / 1000.0), coef(comp["release"] / 1000.0)
+        c_loud, c_agc = coef(1.5), coef(0.6)
+        knee = 6.0
+        gains = np.empty(len(lv))
+        gr_max, any_open = 0.0, False
+        for i in range(len(lv)):
+            L = float(lv[i])
+            if gate["on"]:
+                if L > gate["threshold"]:
+                    self.hold = 0.2
+                else:
+                    self.hold -= DT
+                is_open = self.hold > 0
+                tgt = 1.0 if is_open else gfloor
+                self.g_gate += (tgt - self.g_gate) * (g_open if tgt > self.g_gate else g_close)
+            else:
+                self.g_gate, is_open = 1.0, L > -60
+            any_open = any_open or is_open
+            gdb = lin2db(self.g_gate) if self.g_gate < 0.9999 else 0.0
+            Lc = L + gdb
+            cdb = 0.0
+            if comp["on"]:
+                self.env += (Lc - self.env) * (c_att if Lc > self.env else c_rel)
+                over = self.env - comp["threshold"]
+                if over <= -knee / 2:
+                    gr = 0.0
+                elif over >= knee / 2:
+                    gr = over * (1 - 1 / r)
+                else:
+                    gr = (1 - 1 / r) * (over + knee / 2) ** 2 / (2 * knee)
+                gr_max = max(gr_max, gr)
+                cdb = comp["makeup"] - gr
+            if norm["on"]:
+                if is_open and Lc > -55:
+                    self.loud += (Lc + cdb - self.loud) * c_loud
+                want = min(norm["maxBoost"], max(-12.0, norm["target"] - self.loud))
+                self.agc += (want - self.agc) * c_agc
+            else:
+                self.agc = 0.0
+            gains[i] = 10.0 ** ((gdb + cdb + self.agc) / 20.0)
+        g = _interp_gain(self.prev, gains, len(x))
+        self.prev = float(gains[-1])
+        y = x * g
+        v = s["voice"]
+        if v["on"]:
+            if not self.voice_on:
+                self.voice.reset()
+                self.voice_on = True
+            y = self.voice.process(y, v)
+        else:
+            self.voice_on = False
+        self.m.update({"in": peak_db(x), "gate": any_open, "gr": gr_max, "agc": self.agc, "out": peak_db(y)})
+        return y
+
+
+class Limiter:
+    def __init__(self):
+        self.g = 1.0
+        self.gr = 0.0
+
+    def process(self, y, ceiling_db, on):
+        """y: frames x 2."""
+        if not on:
+            self.gr = 0.0
+            return np.clip(y, -1.0, 1.0, out=y)
+        ceil = db2lin(ceiling_db)
+        pk = np.abs(_chunks(np.abs(y).max(axis=1))).max(axis=1)
+        rel = coef(0.08)
+        gains = np.empty(len(pk))
+        g = self.g
+        prev = g
+        for i in range(len(pk)):
+            want = min(1.0, ceil / pk[i]) if pk[i] > 1e-9 else 1.0
+            g = want if want < g else g + (want - g) * rel
+            gains[i] = g
+        self.g = g
+        gv = _interp_gain(prev, gains, len(y))
+        y *= gv[:, None]
+        self.gr = -lin2db(float(gains.min()))
+        return np.clip(y, -ceil, ceil, out=y)
+
+
+def peak_db(x):
+    return lin2db(float(np.abs(x).max())) if len(x) else -90.0
+
+
+class Voice:
+    __slots__ = ("file", "data", "pos")
+
+    def __init__(self, file, data):
+        self.file, self.data, self.pos = file, data, 0
+
+
+class Mixer:
+    """Sounds playing into one output. gain_of(file) gives the live volume (sliders work mid-sound)."""
+
+    def __init__(self, gain_of):
+        self.voices = []
+        self.lock = threading.Lock()
+        self.gain_of = gain_of
+
+    def add(self, v):
+        with self.lock:
+            self.voices.append(v)
+
+    def stop(self, file=None):
+        with self.lock:
+            self.voices = [v for v in self.voices if file is not None and v.file != file]
+
+    def playing(self):
+        with self.lock:
+            return [v.file for v in self.voices]
+
+    def busy(self):
+        return bool(self.voices)
+
+    def mix(self, out):
+        if not self.voices:
+            return
+        m = len(out)
+        with self.lock:
+            keep = []
+            for v in self.voices:
+                take = v.data[v.pos:v.pos + m]
+                g = self.gain_of(v.file)
+                if g > 0:
+                    out[:len(take)] += take * g
+                v.pos += m
+                if v.pos < len(v.data):
+                    keep.append(v)
+            self.voices = keep
+
+
+# ---------------------------------------------------------------- engine
+class MicEngine:
+    def __init__(self, data_dir):
+        self.dir = os.path.join(data_dir, "sounds")
+        os.makedirs(self.dir, exist_ok=True)
+        self.path = os.path.join(data_dir, "mic.json")
+        self.s = self._load()
+        self.lock = threading.RLock()
+        self.cache, self.cache_order = {}, []
+        self.in_stream = self.cable = self.local = None
+        self.in_name = self.out_name = self.local_name = ""
+        self.err, self.local_err = "", ""
+        self.next_try, self.local_idle = 0.0, 0.0
+        self.thread = None
+        self.probe = None
+        self.jobs, self.wake = [], threading.Event()  # work for the audio thread
+        if not HAVE:
+            self.err = WHY
+            return
+        self.chain, self.lim = Chain(), Limiter()
+        self.ring_cable, self.ring_mon = Ring(), Ring()
+        self.mix_cable = Mixer(lambda f: self._vol(f) * self.s["soundsMic"] / 100.0)
+        self.mix_local = Mixer(lambda f: self._vol(f) * self.s["soundsLocal"] / 100.0)
+        self.out_pk = -90.0
+
+    # ---- settings
+    def _load(self):
+        s = copy.deepcopy(DEFAULTS)
+        try:
+            with open(self.path, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+            for k, v in saved.items():
+                if isinstance(s.get(k), dict) and isinstance(v, dict) and k != "sounds":
+                    s[k].update(v)
+                elif k in s:
+                    s[k] = v
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            log.warning("mic.json unreadable, using defaults: %s", e)
+        return s
+
+    def _save(self):
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.s, f, indent=2, ensure_ascii=False)
+        os.replace(tmp, self.path)
+
+    def settings(self):
+        out = copy.deepcopy(self.s)
+        out.pop("sounds", None)
+        out.pop("discordIds", None)
+        out.pop("customVoices", None)
+        return out
+
+    def update(self, patch):
+        """Merge a partial settings dict from the mixer page. Returns True if the streams need a restart."""
+        with self.lock:
+            restart = False
+            for k, v in (patch or {}).items():
+                if k not in DEFAULTS or k in ("sounds", "discordIds", "customVoices"):
+                    continue
+                if isinstance(DEFAULTS[k], dict):
+                    if not isinstance(v, dict):
+                        continue
+                    for kk, vv in v.items():
+                        if kk in DEFAULTS[k]:
+                            self.s[k][kk] = self._clean((k, kk), DEFAULTS[k][kk], vv)
+                else:
+                    new = self._clean((k,), DEFAULTS[k], v)
+                    if k in ("input", "output", "enabled") and new != self.s[k]:
+                        restart = True
+                    self.s[k] = new
+            self._save()
+        if restart:
+            self._call(self.stop_mic)
+            self.err = ""
+            self.next_try = 0
+            self.wake.set()
+        return restart
+
+    def wait_started(self, timeout=4.0):
+        """After switching on: wait for the first start attempt. True if TapDeck Mic is really running."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self.in_stream is not None:
+                return True
+            if self.err:
+                return False
+            time.sleep(0.1)
+        return self.in_stream is not None
+
+    @staticmethod
+    def _clean(key, default, v):
+        if isinstance(default, bool):
+            return bool(v)
+        if isinstance(default, (int, float)):
+            v = float(v)
+            if not math.isfinite(v):
+                raise ValueError("Bad number for %s" % ".".join(key))
+            lo, hi = RANGES.get(key, (-1e9, 1e9))
+            return max(lo, min(hi, v))
+        if isinstance(default, list):
+            lo, hi = RANGES.get(key, (-1e9, 1e9))
+            vals = [float(i) for i in (v if isinstance(v, list) else [])]
+            return sorted(round(max(lo, min(hi, i)), 1) for i in vals if math.isfinite(i))[:48]
+        if key == ("retrigger",):
+            return v if v in ("restart", "stop", "overlap") else "restart"
+        return str(v)[:200]
+
+    # ---- devices
+    def _wasapi(self):
+        for i, h in enumerate(sd.query_hostapis()):
+            if "WASAPI" in h["name"]:
+                return i, h
+        raise RuntimeError("No WASAPI audio on this PC")
+
+    def devices(self):
+        if not HAVE:
+            return {"inputs": [], "outputs": []}
+        with self.lock:
+            hi, h = self._wasapi()
+            ins, outs = [], []
+            for i, d in enumerate(sd.query_devices()):
+                if d["hostapi"] != hi:
+                    continue
+                if d["max_input_channels"] > 0:
+                    ins.append(d["name"])
+                if d["max_output_channels"] > 0:
+                    outs.append(d["name"])
+            dfi, dfo = h["default_input_device"], h["default_output_device"]
+            # a cable's recording side has the same "(driver)" suffix as its playback side
+            listen = {}
+            for o in outs:
+                if self.is_cable(o):
+                    m = [i for i in ins if self._driver(i) == self._driver(o)]
+                    if m:
+                        listen[o] = m[0]
+            return {"inputs": ins, "outputs": outs,
+                    "cables": [o for o in outs if self.is_cable(o)],
+                    "cableInputs": [i for i in ins if self.is_cable(i)],
+                    "listen": listen,
+                    "defaultIn": sd.query_devices(dfi)["name"] if dfi >= 0 else "",
+                    "defaultOut": sd.query_devices(dfo)["name"] if dfo >= 0 else "",
+                    "autoOut": self._auto_out(outs)}
+
+    @classmethod
+    def is_cable(cls, name):
+        """Virtual audio devices (VB-CABLE, VoiceMeeter, Virtual Audio Cable...), as opposed to real hardware."""
+        d, n = cls._driver(name), name.lower()
+        return any(k in d for k in ("vb-audio", "virtual", "voicemeeter")) or "tapdeck" in n
+
+    @staticmethod
+    def _auto_out(outs):
+        for want in ("tapdeck", "cable-a input"):
+            for n in outs:
+                if want in n.lower():
+                    return n
+        return ""
+
+    def _find(self, name, kind):
+        hi, h = self._wasapi()
+        chans = "max_input_channels" if kind == "in" else "max_output_channels"
+        cands = [(i, d) for i, d in enumerate(sd.query_devices()) if d["hostapi"] == hi and d[chans] > 0]
+        if not name:
+            di = h["default_input_device" if kind == "in" else "default_output_device"]
+            for i, d in cands:
+                if i == di:
+                    return i, d
+            return None, None
+        for i, d in cands:
+            if d["name"] == name:
+                return i, d
+        for i, d in cands:
+            if name.lower() in d["name"].lower():
+                return i, d
+        return None, None
+
+    @staticmethod
+    def _driver(name):
+        m = re.search(r"\(([^()]*)\)\s*$", name)
+        return m.group(1).strip().lower() if m else name.lower()
+
+    def _rescan(self):
+        """PortAudio only sees devices (and default changes) from when it started: restart it while idle."""
+        if self.in_stream or self.cable or self.local:
+            return
+        try:
+            sd._terminate()
+            sd._initialize()
+        except Exception as e:
+            log.warning("audio rescan failed: %s", e)
+
+    def rescan(self):
+        """Look for newly connected devices (closes the streams for a moment; the watchdog reopens them)."""
+        if not HAVE:
+            return
+
+        def job():
+            self.stop_mic()
+            self._close_local()
+            self._rescan()
+            self.next_try = 0
+        self._call(job)
+
+    # ---- the mic path (input + cable)
+    def start_mic(self):
+        with self.lock:
+            if self.in_stream or self.cable:
+                return
+            self._close_local()
+            self._rescan()
+            ws = sd.WasapiSettings(auto_convert=True)
+            outs = self.devices()["outputs"]
+            want = self.s["output"] or self._auto_out(outs)
+            if not want:
+                raise RuntimeError("No cable picked: choose one under Devices > Cable in the mixer "
+                                   "(or install VB-CABLE first)")
+            oi, od = self._find(want, "out")
+            if oi is None:
+                raise RuntimeError("Output '%s' isn't connected" % want)
+            ii, idev = self._find(self.s["input"], "in")
+            if ii is None:
+                raise RuntimeError("No microphone found" if not self.s["input"] else
+                                   "Microphone '%s' isn't connected" % self.s["input"])
+            if self._driver(idev["name"]) == self._driver(od["name"]) and "vb-audio" in od["name"].lower():
+                raise RuntimeError("The microphone is the TapDeck cable itself; pick your real mic")
+            self.chain.reset()
+            self.ring_cable.clear()
+            self.ring_mon.clear()
+            ich = 1 if idev["max_input_channels"] == 1 else 2
+            try:
+                self.cable = sd.OutputStream(device=oi, samplerate=RATE, channels=2, dtype="float32",
+                                             blocksize=BLOCK, latency="low", extra_settings=ws,
+                                             callback=self._cable_cb)
+                self.in_stream = sd.InputStream(device=ii, samplerate=RATE, channels=ich, dtype="float32",
+                                                blocksize=BLOCK, latency="low", extra_settings=ws,
+                                                callback=self._in_cb)
+                self.cable.start()
+                self.in_stream.start()
+            except Exception:
+                self.stop_mic()
+                raise
+            self.in_name, self.out_name = idev["name"], od["name"]
+            self.err = ""
+            log.info("TapDeck Mic on: %s -> %s", self.in_name, self.out_name)
+        self._open_local_if_needed()
+
+    def stop_mic(self):
+        with self.lock:
+            for st in (self.in_stream, self.cable):
+                if st is not None:
+                    try:
+                        st.abort()
+                        st.close()
+                    except Exception:
+                        pass
+            if self.in_stream or self.cable:
+                log.info("TapDeck Mic stopped")
+            self.in_stream = self.cable = None
+            self.in_name = self.out_name = ""
+            if HAVE:
+                self.mix_cable.stop()
+
+    def find_whine(self, seconds=2.5):
+        """Record the mic for a moment (the user stays quiet), find steady tones and set notches for them."""
+        if not HAVE_FILTERS:
+            raise RuntimeError("The whine filter needs scipy (pip install scipy)")
+        n = int(seconds * RATE)
+        if self.in_stream is not None:  # TapDeck Mic is running: take the raw mic from its callback
+            self.probe = []
+            end = time.monotonic() + seconds + 3
+            while sum(len(p) for p in self.probe) < n and time.monotonic() < end:
+                time.sleep(0.05)
+            parts, self.probe = self.probe, None
+            x = np.concatenate(parts) if parts else np.zeros(0, np.float32)
+        else:
+            def rec():
+                self._rescan()
+                ii, idev = self._find(self.s["input"], "in")
+                if ii is None:
+                    raise RuntimeError("No microphone found")
+                r = sd.rec(n, samplerate=RATE, channels=1, dtype="float32", device=ii, blocking=True,
+                           extra_settings=sd.WasapiSettings(auto_convert=True))
+                return r[:, 0]
+            x = self._call(rec, timeout=seconds + 8)
+        x = x[int(0.2 * RATE):]  # skip the start
+        tones = find_tones(x)
+        notches, base = plan_notches(tones)
+        if notches:
+            self.update({"clean": {"notch": True, "notches": notches}})
+        return {"tones": [[round(f, 1), round(e, 1)] for f, e in tones], "notches": notches, "base": base}
+
+    def _in_cb(self, indata, frames, t, status):
+        try:
+            x = indata.mean(axis=1) if indata.shape[1] > 1 else indata[:, 0].copy()
+            if self.probe is not None:
+                self.probe.append(x.copy())
+            y = self.chain.process(x.astype(np.float32), self.s)
+            self.ring_cable.write(y)
+            if self.s["monitor"]["on"]:
+                self.ring_mon.write(y)
+        except Exception as e:  # never let an exception stop the stream
+            self.err = "Mic effects: %s" % e
+
+    def _cable_cb(self, outdata, frames, t, status):
+        try:
+            mic = self.ring_cable.read(frames)
+            y = np.repeat(mic[:, None], 2, axis=1)
+            self.mix_cable.mix(y)
+            lim = self.s["limiter"]
+            outdata[:] = self.lim.process(y, lim["ceiling"], lim["on"])
+            self.out_pk = peak_db(outdata)
+        except Exception as e:
+            outdata.fill(0)
+            self.err = "Mic output: %s" % e
+
+    # ---- your speakers (sounds + hear-myself), opened only while needed
+    def _need_local(self):
+        return self.mix_local.busy() or (self.s["monitor"]["on"] and self.in_stream is not None)
+
+    def _open_local_if_needed(self):
+        if not HAVE or self.local or not self._need_local():
+            return
+        with self.lock:
+            if self.local:
+                return
+            try:
+                self._rescan()
+                oi, od = self._find("", "out")
+                if oi is None:
+                    raise RuntimeError("No speakers found")
+                if self.out_name and od["name"] == self.out_name:
+                    raise RuntimeError("Windows' default speakers are the TapDeck cable; pick your real speakers "
+                                       "in Windows sound settings")
+                self.local = sd.OutputStream(device=oi, samplerate=RATE, channels=2, dtype="float32",
+                                             latency="low", extra_settings=sd.WasapiSettings(auto_convert=True),
+                                             callback=self._local_cb)
+                self.local.start()
+                self.local_name, self.local_err = od["name"], ""
+                self.local_idle = time.monotonic()
+            except Exception as e:
+                self.local, self.local_err = None, str(e)
+                self.mix_local.stop()
+                log.warning("speakers for sounds: %s", e)
+
+    def _close_local(self):
+        if self.local is not None:
+            try:
+                self.local.abort()
+                self.local.close()
+            except Exception:
+                pass
+            self.local = None
+            self.local_name = ""
+
+    def _local_cb(self, outdata, frames, t, status):
+        try:
+            outdata.fill(0)
+            if self.s["monitor"]["on"]:
+                mon = self.ring_mon.read(frames) * (self.s["monitor"]["vol"] / 100.0)
+                outdata += mon[:, None]
+            self.mix_local.mix(outdata)
+            np.clip(outdata, -1.0, 1.0, out=outdata)
+        except Exception as e:
+            outdata.fill(0)
+            self.local_err = str(e)
+
+    # ---- the audio thread: owns every stream (PortAudio's WASAPI streams failed to open from the HTTP
+    # threads), starts the mic when enabled, restarts it after device trouble, closes idle speakers
+    def run(self):
+        if not HAVE or self.thread:
+            return
+        self.thread = threading.Thread(target=self._loop, name="micfx", daemon=True)
+        self.thread.start()
+
+    def _call(self, fn, timeout=6.0):
+        """Run fn on the audio thread and wait for it (inline if there's no audio thread)."""
+        if self.thread is None or threading.current_thread() is self.thread:
+            return fn()
+        box, done = {}, threading.Event()
+
+        def job():
+            try:
+                box["r"] = fn()
+            except Exception as e:
+                box["e"] = e
+            done.set()
+        with self.lock:
+            self.jobs.append(job)
+        self.wake.set()
+        if not done.wait(timeout):
+            raise RuntimeError("The audio engine is busy; try again")
+        if "e" in box:
+            raise box["e"]
+        return box.get("r")
+
+    def _loop(self):
+        fails = 0
+        while True:
+            self.wake.wait(1.0)
+            self.wake.clear()
+            with self.lock:
+                jobs, self.jobs = self.jobs, []
+            for j in jobs:
+                j()
+            try:
+                now = time.monotonic()
+                running = self.in_stream is not None
+                if running and not (self.in_stream.active and self.cable.active):
+                    self.err = "The microphone or cable went away; retrying"
+                    log.warning("TapDeck Mic stream stopped; restarting")
+                    self.stop_mic()
+                    running = False
+                if self.s["enabled"] and not running and now >= self.next_try:
+                    try:
+                        self.start_mic()
+                        fails = 0
+                    except Exception as e:
+                        fails += 1
+                        self.err = str(e)
+                        self.next_try = now + min(30, 3 * fails)
+                        if fails <= 2:
+                            log.warning("TapDeck Mic: %s", e)
+                elif not self.s["enabled"]:
+                    if running:
+                        self.stop_mic()
+                    self.err, fails = "", 0
+                if self.local is not None:
+                    if self._need_local():
+                        self.local_idle = now
+                    elif now - self.local_idle > 15:
+                        with self.lock:
+                            self._close_local()
+                    elif not self.local.active:
+                        with self.lock:
+                            self._close_local()
+                else:
+                    self._open_local_if_needed()  # e.g. "hear myself" switched on
+            except Exception as e:
+                log.warning("micfx watchdog: %s", e)
+
+    # ---- sounds
+    def _vol(self, f):
+        return float((self.s["sounds"].get(f) or {}).get("vol", 100)) / 100.0
+
+    def sounds(self):
+        out = []
+        try:
+            names = sorted(os.listdir(self.dir), key=str.lower)
+        except FileNotFoundError:
+            names = []
+        meta = self.s["sounds"]
+        for f in names:
+            p = os.path.join(self.dir, f)
+            if not os.path.isfile(p) or os.path.splitext(f)[1].lower() not in SOUND_EXT:
+                continue
+            m = meta.get(f) or {}
+            out.append({"file": f, "name": m.get("name") or os.path.splitext(f)[0],
+                        "vol": m.get("vol", 100), "size": os.path.getsize(p)})
+        return out
+
+    def _decode(self, path):
+        try:
+            data, sr = sf.read(path, dtype="float32", always_2d=True, frames=MAX_SOUND_S * 192000)
+        except Exception as e:
+            ff = shutil.which("ffmpeg")
+            if not ff:
+                raise RuntimeError("Can't read %s (%s). Use wav, mp3, ogg or flac, or put ffmpeg on the PATH"
+                                   % (os.path.basename(path), e))
+            r = subprocess.run([ff, "-v", "error", "-i", path, "-t", str(MAX_SOUND_S), "-f", "f32le", "-ac", "2",
+                                "-ar", str(RATE), "-"], capture_output=True, timeout=60, creationflags=CREATE_NO_WINDOW)
+            if r.returncode or not r.stdout:
+                raise RuntimeError("ffmpeg couldn't read %s" % os.path.basename(path))
+            return np.frombuffer(r.stdout, np.float32).reshape(-1, 2).copy()
+        if data.shape[1] == 1:
+            data = np.repeat(data, 2, axis=1)
+        elif data.shape[1] > 2:
+            data = data[:, :2]
+        if sr != RATE and len(data):
+            n = int(round(len(data) * RATE / sr))
+            src = np.arange(len(data))
+            t = np.linspace(0, len(data) - 1, n)
+            data = np.stack([np.interp(t, src, data[:, c]) for c in range(2)], axis=1).astype(np.float32)
+        return np.ascontiguousarray(data[:MAX_SOUND_S * RATE])
+
+    def _get(self, f):
+        p = os.path.join(self.dir, f)
+        if os.path.basename(f) != f or not os.path.isfile(p):
+            raise RuntimeError("No sound called %s" % f)
+        mt = os.path.getmtime(p)
+        c = self.cache.get(f)
+        if c and c[0] == mt:
+            return c[1]
+        data = self._decode(p)
+        self.cache[f] = (mt, data)
+        if f in self.cache_order:
+            self.cache_order.remove(f)
+        self.cache_order.append(f)
+        while sum(len(v[1]) for v in self.cache.values()) > CACHE_FRAMES and len(self.cache_order) > 1:
+            self.cache.pop(self.cache_order.pop(0), None)
+        return data
+
+    def play(self, f):
+        if not HAVE:
+            raise RuntimeError(WHY)
+        data = self._get(f)
+        mode = self.s["retrigger"]
+        playing = f in self.mix_local.playing() or f in self.mix_cable.playing()
+        if playing and mode != "overlap":
+            self.mix_local.stop(f)
+            self.mix_cable.stop(f)
+            if mode == "stop":
+                return "Stopped"
+        if self.cable is not None:
+            self.mix_cable.add(Voice(f, data))
+        self.mix_local.add(Voice(f, data))
+        if self.local is None:
+            self._call(self._open_local_if_needed)
+        if self.local is None and self.cable is None:
+            raise RuntimeError(self.local_err or self.err or "Nothing to play on")
+        return None
+
+    def stop_sounds(self):
+        if HAVE:
+            self.mix_local.stop()
+            self.mix_cable.stop()
+
+    def playing(self):
+        if not HAVE:
+            return []
+        return sorted(set(self.mix_local.playing()) | set(self.mix_cable.playing()))
+
+    def add_sound(self, name, b64):
+        if "," in b64[:100]:
+            b64 = b64.split(",", 1)[1]
+        raw = base64.b64decode(b64)
+        base, ext = os.path.splitext(os.path.basename(name or "sound"))
+        ext = ext.lower()
+        if ext not in SOUND_EXT:
+            raise ValueError("Use wav, mp3, ogg, flac, opus or m4a")
+        base = re.sub(r"[^\w\- ().']+", "_", base).strip(" ._") or "sound"
+        f = base[:60] + ext
+        i = 2
+        while os.path.exists(os.path.join(self.dir, f)):
+            f = "%s (%d)%s" % (base[:56], i, ext)
+            i += 1
+        p = os.path.join(self.dir, f)
+        with open(p, "wb") as fh:
+            fh.write(raw)
+        try:
+            self._get(f)
+        except Exception:
+            os.remove(p)
+            raise
+        return f
+
+    def import_discord(self):
+        """Copy soundboard sounds from the Discord app's cache on this PC (see discordcache.py)."""
+        import discordcache
+        found = discordcache.find_sounds()
+        added = []
+        with self.lock:
+            done = set(self.s.get("discordIds") or [])
+            for snd in found:
+                if snd["id"] in done:
+                    continue
+                if snd["name"]:  # one of Discord's built-in sounds
+                    nice = snd["name"][:1].upper() + snd["name"][1:]
+                    base = re.sub(r"[^\w\- ().']+", "_", nice).strip(" ._") or snd["id"]
+                else:
+                    nice, base = "Discord sound " + snd["id"][-4:], "Discord " + snd["id"]
+                f = base + snd["ext"]
+                i = 2
+                while os.path.exists(os.path.join(self.dir, f)):
+                    f = "%s (%d)%s" % (base, i, snd["ext"])
+                    i += 1
+                with open(os.path.join(self.dir, f), "wb") as fh:
+                    fh.write(snd["data"])
+                self.s["sounds"][f] = {"name": nice, "vol": 100}
+                done.add(snd["id"])
+                added.append(f)
+            self.s["discordIds"] = sorted(done)
+            self._save()
+        log.info("Discord import: %d in the cache, %d new", len(found), len(added))
+        return {"found": len(found), "added": added}
+
+    def set_sound(self, f, name=None, vol=None):
+        with self.lock:
+            if f not in [s["file"] for s in self.sounds()]:
+                raise ValueError("No sound called %s" % f)
+            m = self.s["sounds"].setdefault(f, {})
+            if name is not None:
+                m["name"] = str(name).strip()[:60]
+            if vol is not None:
+                m["vol"] = max(0, min(300, int(vol)))
+            self._save()
+
+    def delete_sound(self, f):
+        """Moves the file to sounds\\deleted (not gone for good)."""
+        with self.lock:
+            p = os.path.join(self.dir, f)
+            if os.path.basename(f) != f or not os.path.isfile(p):
+                raise ValueError("No sound called %s" % f)
+            self.mix_local.stop(f)
+            self.mix_cable.stop(f)
+            trash = os.path.join(self.dir, "deleted")
+            os.makedirs(trash, exist_ok=True)
+            os.replace(p, os.path.join(trash, "%d-%s" % (int(time.time()), f)))
+            self.cache.pop(f, None)
+            self.s["sounds"].pop(f, None)
+            self._save()
+
+    # ---- what the pages show
+    def status(self):
+        on = self.in_stream is not None
+        return {"available": HAVE, "on": on, "enabled": bool(self.s["enabled"]), "error": self.err,
+                "input": self.in_name, "output": self.out_name, "speakers": self.local_name,
+                "speakersError": self.local_err}
+
+    def levels(self):
+        if not HAVE:
+            return {"on": False}
+        m = self.chain.m if self.in_stream is not None else {"in": -90, "gate": False, "gr": 0, "agc": 0, "out": -90}
+        return {"on": self.in_stream is not None, "in": round(m["in"], 1), "gate": m["gate"], "gr": round(m["gr"], 1),
+                "agc": round(m["agc"], 1), "post": round(m["out"], 1),
+                "out": round(self.out_pk if self.cable is not None else -90, 1),
+                "lim": round(self.lim.gr if self.cable is not None else 0, 1), "playing": self.playing()}
+
+    def voices(self):
+        """Every voice preset: Discord-style built-ins, then your own. [{"id", "name", "emoji", "settings", "custom"}]"""
+        out = [{"id": k, "name": label, "emoji": e, "settings": voice_preset(k), "custom": False} for k, label, e, x in VOICES]
+        for c in self.s.get("customVoices") or []:
+            d = voice_preset("deep")
+            d.update(dict((k, c["settings"][k]) for k in VOICE_KEYS if k in c.get("settings", {})))
+            out.append({"id": c["id"], "name": c["name"], "emoji": c.get("emoji") or "\U0001F399\uFE0F", "settings": d,
+                        "custom": True})
+        return out
+
+    def save_voice(self, name, emoji="", settings=None, select=True):
+        """Save the current voice settings (or the ones given) as your own preset; the same name overwrites it."""
+        name = str(name or "").strip()[:30]
+        if not name:
+            raise ValueError("Give the preset a name")
+        src = settings if isinstance(settings, dict) else self.s["voice"]
+        vals = {}
+        for k in VOICE_KEYS:
+            if k in src:
+                vals[k] = self._clean(("voice", k), DEFAULTS["voice"][k], src[k])
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "voice"
+        vid = "my-" + slug
+        with self.lock:
+            lst = [c for c in self.s.get("customVoices") or [] if c["id"] != vid]
+            lst.append({"id": vid, "name": name, "emoji": str(emoji or "").strip()[:8], "settings": vals})
+            self.s["customVoices"] = lst
+            if select:  # the current voice is now this preset (so the deck key lights up)
+                self.s["voice"]["preset"] = vid
+            self._save()
+        return vid
+
+    def delete_voice(self, vid):
+        with self.lock:
+            lst = self.s.get("customVoices") or []
+            if not any(c["id"] == vid for c in lst):
+                raise ValueError("No preset called %s" % vid)
+            self.s["customVoices"] = [c for c in lst if c["id"] != vid]
+            if self.s["voice"]["preset"] == vid:
+                self.s["voice"]["on"] = False
+            self._save()
+
+    def set_voice(self, name):
+        """Deck key: switch to a voice preset; the same one again (or "off") switches back to your own voice."""
+        v = self.s["voice"]
+        if name == "off" or (v["on"] and v["preset"] == name):
+            self.update({"voice": {"on": False}})
+            return "Normal voice"
+        p = next((x for x in self.voices() if x["id"] == name), None)
+        if p is None:
+            raise ValueError("No voice called %s" % name)
+        vals = dict(p["settings"])
+        vals.update({"on": True, "preset": name})
+        self.update({"voice": vals})
+        return "Voice: " + p["name"]
+
+    def brief(self):
+        v = self.s["voice"]
+        return {"on": self.in_stream is not None, "enabled": bool(self.s["enabled"]), "fx": not self.s["bypass"],
+                "voice": v["preset"] if v["on"] else "",
+                "playing": self.playing(), "error": self.err}

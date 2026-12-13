@@ -10,10 +10,12 @@
     ['topmost', 'Keep front app on top (toggle)', 'pin'], ['unpin_all', 'Unpin all windows', 'unpin'],
     ['vram_auto', 'VRAM Cleaner: free VRAM (auto mode)', 'sparkle'], ['vram_restore', 'VRAM Cleaner: restore apps', 'restore'],
     ['vram_open', 'VRAM Cleaner: open window', 'chip'], ['lock', 'Lock PC', 'lock'], ['monitors_off', 'Monitors off', 'moon'],
-    ['show_desktop', 'Show desktop', 'desktop'], ['task_manager', 'Task Manager', 'pulse']
+    ['show_desktop', 'Show desktop', 'desktop'], ['task_manager', 'Task Manager', 'pulse'],
+    ['stop_sounds', 'Stop all sounds', 'stop'], ['mic_on', 'TapDeck Mic on/off (toggle)', 'wave'],
+    ['mic_fx', 'Mic effects on/off (toggle)', 'sparkle']
   ];
   var ACTION_TYPES = [
-    ['builtin', 'PC action'], ['ha', 'Home Assistant'], ['launch', 'Open an app or file'], ['hotkey', 'Keyboard shortcut'],
+    ['builtin', 'PC action'], ['sound', 'Play a sound (soundboard)'], ['voice', 'Voice changer'], ['ha', 'Home Assistant'], ['launch', 'Open an app or file'], ['hotkey', 'Keyboard shortcut'],
     ['url', 'Open a website on the PC'], ['command', 'PowerShell command'], ['page', 'Go to a page'], ['none', 'Nothing (label only)']
   ];
   var LIVE = [
@@ -240,7 +242,7 @@
   }
   function isToggle(b) {
     var a = b.action || {};
-    if (a.type === 'builtin') return ['mute', 'mic', 'topmost'].indexOf(a.name) >= 0;
+    if (a.type === 'builtin') return ['mute', 'mic', 'topmost', 'mic_on', 'mic_fx'].indexOf(a.name) >= 0;
     if (a.type === 'ha') { var d = (a.entity || '').split('.')[0]; return ['button', 'input_button', 'scene', 'script'].indexOf(d) < 0 && (a.service || 'toggle') === 'toggle'; }
     return false;
   }
@@ -315,6 +317,7 @@
       case 'vol': return au.spk ? (au.spk.muted ? 'Muted' : au.spk.vol + '%') : '';
       case 'mic': return au.mic ? (au.mic.muted ? 'Muted' : 'Live') : '';
       case 'fg': return fg.app ? (fg.topmost ? 'On top: ' : '') + fg.app : '—';
+      case 'tdmic': var tm = live.mic || {}; return tm.on ? 'On' : tm.enabled ? 'Not running' : 'Off';
       case 'ha':
         var st = (live.ha || {})[a.entity];
         if (!st) return haReady ? '' : 'Set up HA';
@@ -392,6 +395,7 @@
       if (a.name === 'mic') return 'mic';
       if (a.name === 'topmost') return 'fg';
       if (a.name === 'vram_auto') return 'vram';
+      if (a.name === 'mic_on') return 'tdmic';
     }
     if (a.type === 'ha' && (isToggle(b) || isInfo(b))) return 'ha';
     return 'none';
@@ -403,7 +407,12 @@
       if (a.name === 'mute') return au.spk && au.spk.muted ? 'alert' : '';
       if (a.name === 'mic') return au.mic && au.mic.muted ? 'alert' : '';
       if (a.name === 'topmost') return live.fg && live.fg.topmost ? 'on' : '';
+      var tm = live.mic || {};
+      if (a.name === 'mic_on') return tm.on ? 'on' : tm.enabled ? 'alert' : '';
+      if (a.name === 'mic_fx') return tm.fx ? 'on' : '';
     }
+    if (a.type === 'sound') return ((live.mic || {}).playing || []).indexOf(a.file) >= 0 ? 'on' : '';
+    if (a.type === 'voice') { var vc = (live.mic || {}).voice || ''; return vc === a.preset || (a.preset === 'off' && live.mic && !vc) ? 'on' : ''; }
     if (a.type === 'ha') {
       var st = (live.ha || {})[a.entity];
       if (!st) return '';
@@ -803,6 +812,8 @@
         if (v === 'builtin') b.action.name = 'play_pause';
         if (v === 'ha') b.action.service = 'toggle';
         if (v === 'page') b.action.page = cfg.pages[0].id;
+        if (v === 'voice') { b.action.preset = 'deep'; }
+        if (v === 'sound') { b.action.file = ''; if (!b.icon || b.icon.type === 'svg') b.icon = { type: 'svg', value: 'wave' }; }
         buildAction(); refreshPreview();
       });
       add(actionBox, row('Does', typeSel));
@@ -815,6 +826,10 @@
           if (def && (!labelIn.value || isNew)) { labelIn.value = def[1].replace(/ \(toggle\)|VRAM Cleaner: /g, ''); b.label = labelIn.value; }
           refreshPreview(); buildIcon();
         })));
+      } else if (a.type === 'sound') {
+        buildSound(a);
+      } else if (a.type === 'voice') {
+        buildVoice(a);
       } else if (a.type === 'ha') {
         buildHa(a);
       } else if (a.type === 'launch') {
@@ -871,6 +886,42 @@
         h('div', { class: 'chips', style: 'margin-top:8px' }, h('button', { class: 'btn small', text: 'Use this app\'s icon', onclick: function () { grabAppIcon(a.target); } }))]);
       if (appsCache) fill();
       else api('GET', 'apps', null, 40000).then(function (r) { appsCache = r.apps; fill(); }, function (e) { list.innerHTML = ''; list.appendChild(h('div', { class: 'empty', text: e.message })); });
+    }
+    function buildSound(a) {
+      var list = h('div', { class: 'list' }, h('div', { class: 'empty', text: 'Loading sounds from the PC…' }));
+      function fill(snds) {
+        list.innerHTML = '';
+        snds.forEach(function (sd) {
+          list.appendChild(h('div', { class: 'it' + (a.file === sd.file ? ' on' : ''), onclick: function () {
+            a.file = sd.file;
+            if (!labelIn.value || isNew) { labelIn.value = sd.name; b.label = sd.name; }
+            fill(snds); refreshPreview();
+            api('POST', 'sounds/play', { file: sd.file }).then(null, function (e) { toast(e.message, true); });
+          } }, h('span', { text: sd.name }), h('span', { class: 'meta', text: sd.file })));
+        });
+        if (!snds.length) list.appendChild(h('div', { class: 'empty', text: 'No sounds yet: add some in the mixer.' }));
+      }
+      add(actionBox, [list, h('div', { class: 'chips', style: 'margin-top:8px' },
+        h('button', { class: 'btn small', html: tdSvg('sliders') + 'Mixer & sounds', onclick: openMixer })),
+        h('div', { class: 'note', text: 'Tapping a sound here plays it. Sounds go to your speakers and, while TapDeck Mic is on, to Discord too.' })]);
+      api('GET', 'mic').then(function (r) { fill(r.sounds || []); }, function (e) { list.innerHTML = ''; list.appendChild(h('div', { class: 'empty', text: e.message })); });
+    }
+    function buildVoice(a) {
+      var holder = h('div', null, h('div', { class: 'empty', text: 'Loading voices…' }));
+      add(actionBox, [holder, h('div', { class: 'note', text: 'Tapping the key switches to that voice; tapping it again goes back to your own voice. Tweak the voices in the mixer.' })]);
+      api('GET', 'mic').then(function (r) {
+        var vs = r.voices || [];
+        function pick(id) {
+          a.preset = id;
+          var v = vs.filter(function (x) { return x.id === id; })[0];
+          if (v && (!labelIn.value || isNew)) { labelIn.value = v.name; b.label = v.name; }
+          if (v && (!b.icon || b.icon.type !== 'img')) b.icon = { type: 'emoji', value: v.emoji };
+          refreshPreview(); buildIcon();
+        }
+        holder.innerHTML = '';
+        add(holder, row('Voice', select(vs.map(function (v) { return [v.id, v.emoji + '  ' + v.name]; }), a.preset || 'deep', pick)));
+        if (isNew) pick(a.preset || 'deep');
+      }, function (e) { holder.innerHTML = ''; add(holder, h('div', { class: 'empty', text: e.message })); });
     }
     function grabAppIcon(target) {
       if (!target) return;
@@ -1163,6 +1214,17 @@
         row('Stats bar', seg([['1', 'Show'], ['0', 'Hide']], t.showStats === false ? '0' : '1', function (v) { t.showStats = v === '1'; changed(); renderStats(); })),
         row('Labels', seg([['1', 'Show'], ['0', 'Icons only']], t.showLabels === false ? '0' : '1', function (v) { t.showLabels = v === '1'; changed(); })),
         h('div', { class: 'note', text: 'This grid is used by every page without its own (pencil > Grid). In portrait the grid turns on its side. Making the grid smaller hides keys past the end; they come back if you make it bigger again.' })),
+      sec('Mic & soundboard',
+        h('div', { class: 'note', text: 'TapDeck Mic sends your microphone (with boost, noise gate and compressor) plus soundboard sounds to Discord. Pick "TapDeck Mic" as the input device there.' }),
+        h('div', { class: 'chips' },
+          h('button', { class: 'btn primary', style: 'margin-left:0', html: tdSvg('sliders') + 'Open the mixer', onclick: openMixer }),
+          h('button', { class: 'btn', text: 'Put new sounds on the Soundboard page', onclick: function () {
+            api('POST', 'sounds/todeck').then(function (r) {
+              toast(r.msg);
+              closeSheet();
+              reloadConfig();
+            }, function (e) { toast(e.message, true); });
+          } }))),
       sec('Home Assistant', row('Address', haUrl), row('Token', haTok), haNote,
         h('button', { class: 'btn primary', style: 'margin-left:0', text: 'Save & test', onclick: saveHa })),
       sec('Home Assistant when the PC is off', fbNote, fbButtons),
@@ -1175,6 +1237,8 @@
     ];
     openSheet('Settings', body, null);
   }
+
+  function openMixer() { window.open('/mixer.html', '_blank'); }
 
   // ------------------------------------------------------------------ boot
   $('#btn-edit').innerHTML = tdSvg('pencil');

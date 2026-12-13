@@ -1,0 +1,538 @@
+/* TapDeck Mic & Soundboard mixer. Plain ES2017 (also opens on the iPad's Safari). */
+(function () {
+  'use strict';
+  function $(s) { return document.querySelector(s); }
+  function h(tag, props) {
+    var el = document.createElement(tag);
+    if (props) for (var k in props) {
+      var v = props[k];
+      if (v === null || v === undefined || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'text') el.textContent = v;
+      else if (k === 'html') el.innerHTML = v;
+      else if (k === 'style') el.style.cssText = v;
+      else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v);
+      else if (k === 'value') el.value = v;
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    for (var i = 2; i < arguments.length; i++) add(el, arguments[i]);
+    return el;
+  }
+  function add(el, c) {
+    if (c === null || c === undefined || c === false) return;
+    if (Array.isArray(c)) { c.forEach(function (x) { add(el, x); }); return; }
+    el.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+  }
+  function api(method, path, body, timeout) {
+    return new Promise(function (resolve, reject) {
+      var x = new XMLHttpRequest();
+      x.open(method, '/api/' + path);
+      x.timeout = timeout || 15000;
+      x.setRequestHeader('Content-Type', 'application/json');
+      x.onload = function () {
+        var d;
+        try { d = JSON.parse(x.responseText); } catch (e) { return reject(new Error('Bad reply from the PC')); }
+        if (x.status >= 400 || d.ok === false) return reject(new Error(d.error || ('HTTP ' + x.status)));
+        resolve(d);
+      };
+      x.onerror = function () { reject(new Error("Can't reach TapDeck")); };
+      x.ontimeout = function () { reject(new Error('TapDeck took too long to answer')); };
+      x.send(body ? JSON.stringify(body) : null);
+    });
+  }
+  var toastT;
+  function toast(msg, bad) {
+    var t = $('#toast');
+    t.textContent = msg;
+    t.className = 'show' + (bad ? ' bad' : '');
+    clearTimeout(toastT);
+    toastT = setTimeout(function () { t.className = ''; }, bad ? 4000 : 2200);
+  }
+  var LOCAL = /^(127\.|localhost$|\[::1\]$)/.test(location.hostname);
+
+  var info = null, S = null, pending = {}, patchT = null, soundsKey = '';
+
+  // ------------------------------------------------------------------ saving
+  var patchSeq = 0; // bumped on every change, so a refresh that started before it doesn't undo it on screen
+  function patch(p) {
+    patchSeq++;
+    for (var k in p) {
+      if (p[k] && typeof p[k] === 'object') {
+        pending[k] = pending[k] || {};
+        for (var kk in p[k]) pending[k][kk] = p[k][kk];
+      } else pending[k] = p[k];
+    }
+    clearTimeout(patchT);
+    patchT = setTimeout(flush, 120);
+  }
+  function flush() {
+    patchT = null;
+    var body = pending;
+    pending = {};
+    api('PUT', 'mic', body).then(function (r) { info = r; S = r.settings; drawStatus(); },
+      function (e) { toast(e.message, true); });
+  }
+
+  // ------------------------------------------------------------------ controls
+  function sw(on, onchange, mini) {
+    var b = h('button', { class: 'sw' + (mini ? ' mini' : '') + (on ? ' on' : ''), onclick: function () {
+      on = !on; b.className = 'sw' + (mini ? ' mini' : '') + (on ? ' on' : ''); onchange(on);
+    } });
+    return b;
+  }
+  function slider(label, value, min, max, step, fmt, onchange) {
+    var val = h('div', { class: 'val', text: fmt(value) });
+    var r = h('input', { type: 'range', min: min, max: max, step: step, value: value });
+    r.addEventListener('input', function () { val.textContent = fmt(+r.value); onchange(+r.value); });
+    return h('div', { class: 'row' }, h('label', { text: label }), h('div', { class: 'grow' }, r), val);
+  }
+  function seg(options, value, onchange) {
+    var wrap = h('div', { class: 'seg' });
+    options.forEach(function (o) {
+      var bt = h('button', { class: o[0] === value ? 'on' : '', text: o[1], onclick: function () {
+        Array.prototype.forEach.call(wrap.children, function (c) { c.className = ''; });
+        bt.className = 'on'; onchange(o[0]);
+      } });
+      wrap.appendChild(bt);
+    });
+    return wrap;
+  }
+  function db(v) { return (v > 0 ? '+' : '') + (Math.round(v * 10) / 10) + ' dB'; }
+  function ms(v) { return Math.round(v) + ' ms'; }
+  function pct(v) { return Math.round(v) + '%'; }
+
+  // ------------------------------------------------------------------ effects
+  var PRESETS = [
+    ['Natural', { gain: 0, gate: { on: true, threshold: -55 }, comp: { on: true, threshold: -20, ratio: 2, attack: 10, release: 200, makeup: 2 },
+      norm: { on: false }, limiter: { on: true, ceiling: -1 } }],
+    ['Boosted', { gain: 10, gate: { on: true, threshold: -50 }, comp: { on: true, threshold: -26, ratio: 3, attack: 5, release: 150, makeup: 5 },
+      norm: { on: true, target: -20, maxBoost: 12 }, limiter: { on: true, ceiling: -1 } }],
+    ['Broadcast', { gain: 8, gate: { on: true, threshold: -48 }, comp: { on: true, threshold: -30, ratio: 4, attack: 3, release: 120, makeup: 8 },
+      norm: { on: true, target: -18, maxBoost: 12 }, limiter: { on: true, ceiling: -1 } }],
+    ['Loud & proud', { gain: 14, gate: { on: true, threshold: -45 }, comp: { on: true, threshold: -32, ratio: 6, attack: 2, release: 100, makeup: 10 },
+      norm: { on: true, target: -15, maxBoost: 18 }, limiter: { on: true, ceiling: -1 } }]
+  ];
+  function drawPresets() {
+    var box = $('#presets');
+    box.innerHTML = '';
+    add(box, h('span', { class: 'note', style: 'margin:0 8px 6px 0', text: 'Presets:' }));
+    PRESETS.forEach(function (p) {
+      add(box, h('button', { class: 'small', text: p[0], onclick: function () {
+        var x = p[1];
+        for (var k in x) {
+          if (typeof x[k] === 'object') { for (var kk in x[k]) S[k][kk] = x[k][kk]; } else S[k] = x[k];
+        }
+        x.bypass = false; S.bypass = false;
+        patch(x); drawFx(); drawStatus(); toast(p[0] + ' preset');
+      } }));
+    });
+  }
+  function fxBlock(title, hint, key, body) {
+    var wrap = h('div', { class: 'fx-body' + (key && !S[key].on ? ' off' : '') }, body);
+    var head = h('div', { class: 'fx-head' },
+      key ? sw(S[key].on, function (v) { S[key].on = v; var o = {}; o[key] = { on: v }; patch(o); wrap.className = 'fx-body' + (v ? '' : ' off'); }, true) : null,
+      h('b', { text: title }), h('span', { class: 'hint', text: hint }));
+    return [head, wrap];
+  }
+  function set(key, sub) {
+    return function (v) {
+      var o = {};
+      if (sub) { S[key][sub] = v; o[key] = {}; o[key][sub] = v; } else { S[key] = v; o[key] = v; }
+      patch(o);
+    };
+  }
+  // ------------------------------------------------------------------ clean-up filters
+  function hz(v) { return v >= 1000 ? (Math.round(v / 10) / 100) + ' kHz' : Math.round(v) + ' Hz'; }
+  function setClean(sub) { return set('clean', sub); }
+  function drawClean() {
+    var box = $('#clean'), c = S.clean;
+    box.innerHTML = '';
+    function head(key, title, hint, onflip) {
+      return h('div', { class: 'fx-head' }, sw(c[key], function (v) {
+        c[key] = v; var o = { clean: {} }; o.clean[key] = v; patch(o); if (onflip) onflip(v);
+      }, true), h('b', { text: title }), h('span', { class: 'hint', text: hint }));
+    }
+    var notchBody = h('div', { class: 'fx-body' + (c.notch ? '' : ' off') });
+    var findBtn = h('button', { class: 'small primary', text: 'Find whine', onclick: function () {
+      findBtn.disabled = true;
+      findBtn.textContent = 'Listening… stay quiet';
+      api('POST', 'mic/findwhine', null, 20000).then(function (r) {
+        info = r; S = r.settings;
+        var w = r.whine || {};
+        if (!w.notches || !w.notches.length) toast('No whine found: the mic sounds clean');
+        else if (w.base) toast('Found a whine every ' + hz(w.base) + ': ' + w.notches.length + ' notches set');
+        else toast('Found ' + w.notches.length + ' tone' + (w.notches.length > 1 ? 's' : '') + ': notches set');
+        drawClean();
+      }, function (e) { toast(e.message, true); findBtn.disabled = false; findBtn.textContent = 'Find whine'; });
+    } });
+    var addIn = h('input', { type: 'text', class: 'hz', placeholder: 'Hz', inputmode: 'decimal' });
+    function setNotches(list) {
+      c.notches = list.slice().sort(function (a, b) { return a - b; });
+      patch({ clean: { notches: c.notches } });
+      drawClean();
+    }
+    var chips = h('div', { style: 'margin:6px 0' });
+    c.notches.forEach(function (f, i) {
+      add(chips, h('span', { class: 'notch' }, hz(f), h('button', { text: '×', title: 'Remove', onclick: function () {
+        var l = c.notches.slice(); l.splice(i, 1); setNotches(l);
+      } })));
+    });
+    if (!c.notches.length) add(chips, h('span', { class: 'note', text: 'No notches yet. Press Find whine while you\'re quiet, or add a frequency.' }));
+    add(notchBody, [
+      h('div', { class: 'chips' }, findBtn, addIn,
+        h('button', { class: 'small', text: 'Add', onclick: function () {
+          var v = parseFloat(String(addIn.value).replace(/k/i, '000'));
+          if (!(v >= 30 && v <= 23850)) { toast('Give a frequency between 30 and 23850 Hz', true); return; }
+          setNotches(c.notches.concat([v]));
+        } }),
+        c.notches.length ? h('button', { class: 'small', text: 'Clear', onclick: function () { setNotches([]); } }) : null),
+      chips,
+      slider('Notch width', c.notchWidth, 5, 200, 1, function (v) { return Math.round(v) + ' Hz'; }, setClean('notchWidth'))
+    ]);
+    var lowBody = h('div', { class: 'fx-body' + (c.lowCut ? '' : ' off') }, slider('Below', c.lowCutHz, 20, 300, 5, hz, setClean('lowCutHz')));
+    var highBody = h('div', { class: 'fx-body' + (c.highCut ? '' : ' off') }, slider('Above', c.highCutHz, 3000, 20000, 100, hz, setClean('highCutHz')));
+    var dnBody = h('div', { class: 'fx-body' + (c.denoise ? '' : ' off') }, slider('Reduce by', c.denoiseDb, 3, 40, 1, function (v) { return Math.round(v) + ' dB'; }, setClean('denoiseDb')),
+      h('div', { class: 'note', text: 'Learns the background by itself in a second or two. Too much makes your voice sound watery: 10-20 dB is usually right.' }));
+    add(box, [
+      head('denoise', 'Noise reduction', 'removes steady hiss, static and fan noise, even under your voice', function (v) { dnBody.className = 'fx-body' + (v ? '' : ' off'); }),
+      dnBody,
+      head('notch', 'Whine filter', 'removes steady tones (USB whine, electrical hum)', function (v) { notchBody.className = 'fx-body' + (v ? '' : ' off'); }),
+      notchBody,
+      head('lowCut', 'Low cut', 'removes rumble, desk knocks and mains hum', function (v) { lowBody.className = 'fx-body' + (v ? '' : ' off'); }),
+      lowBody,
+      head('highCut', 'High cut', 'removes hiss and very high whine', function (v) { highBody.className = 'fx-body' + (v ? '' : ' off'); }),
+      highBody,
+      h('div', { class: 'note', text: 'Clean-up comes first and stays on when Effects are off. Use "Hear myself" (with headphones) to check the result.' })
+    ]);
+  }
+  function drawFx() {
+    var box = $('#fx');
+    box.innerHTML = '';
+    add(box, [
+      fxBlock('Boost', 'turns your mic up before everything else', null,
+        slider('Gain', S.gain, -12, 36, 0.5, db, set('gain'))),
+      fxBlock('Noise gate', 'silences the mic between words', 'gate',
+        slider('Threshold', S.gate.threshold, -80, -10, 1, db, set('gate', 'threshold'))),
+      fxBlock('Compressor', 'evens out quiet and loud speech', 'comp', [
+        slider('Threshold', S.comp.threshold, -60, 0, 1, db, set('comp', 'threshold')),
+        slider('Ratio', S.comp.ratio, 1, 20, 0.5, function (v) { return v + ' : 1'; }, set('comp', 'ratio')),
+        slider('Attack', S.comp.attack, 0.5, 100, 0.5, ms, set('comp', 'attack')),
+        slider('Release', S.comp.release, 10, 1000, 10, ms, set('comp', 'release')),
+        slider('Make-up gain', S.comp.makeup, 0, 24, 0.5, db, set('comp', 'makeup'))]),
+      fxBlock('Normaliser', 'slowly keeps your voice at the same loudness', 'norm', [
+        slider('Target', S.norm.target, -40, -6, 1, db, set('norm', 'target')),
+        slider('Max boost', S.norm.maxBoost, 0, 24, 1, db, set('norm', 'maxBoost'))]),
+      fxBlock('Limiter', 'stops anything (voice or sounds) clipping', 'limiter',
+        slider('Ceiling', S.limiter.ceiling, -12, 0, 0.5, db, set('limiter', 'ceiling')))
+    ]);
+  }
+
+  // ------------------------------------------------------------------ voice changer
+  var voiceKey = '';
+  function drawVoice() {
+    var box = $('#voice'), v = S.voice, vs = info.voices || [];
+    voiceKey = JSON.stringify(v);
+    box.innerHTML = '';
+    var chips = h('div', { class: 'chips' });
+    vs.forEach(function (x) {
+      var on = x.id === 'off' ? !v.on : v.on && v.preset === x.id;
+      if (x.custom) {
+        add(chips, h('span', { class: 'notch', style: 'padding:0;margin:0 6px 6px 0;border-radius:8px' },
+          h('button', { class: 'small vbtn' + (on ? ' on' : ''), style: 'margin:0;border:0', text: x.emoji + ' ' + x.name, onclick: function () { pickVoice(x); } }),
+          h('button', { text: '×', title: 'Delete this preset', onclick: function () {
+            if (!confirm('Delete your preset "' + x.name + '"? (Its deck keys go too.)')) return;
+            api('POST', 'mic/voicedelete', { id: x.id }).then(function (r) { info = r; S = r.settings; drawVoice(); toast('Deleted'); }, function (e) { toast(e.message, true); });
+          } })));
+        return;
+      }
+      add(chips, h('button', { class: 'small vbtn' + (on ? ' on' : ''), text: x.emoji + ' ' + x.name, onclick: function () { pickVoice(x); } }));
+    });
+    function pickVoice(x) {
+      (function () {
+        if (x.id === 'off') { v.on = false; patch({ voice: { on: false } }); }
+        else {
+          for (var k in x.settings) v[k] = x.settings[k];
+          v.on = true; v.preset = x.id;
+          var o = { on: true, preset: x.id };
+          for (var k2 in x.settings) o[k2] = x.settings[k2];
+          patch({ voice: o });
+        }
+        drawVoice();
+      })();
+    }
+    function vs_(key) { return function (val) { v[key] = val; var o = { voice: {} }; o.voice[key] = val; patch(o); }; }
+    function p100(x) { return Math.round(x * 100) + '%'; }
+    var body = h('div', { class: 'fx-body' + (v.on ? '' : ' off'), style: 'margin-top:8px' },
+      slider('Pitch', v.pitch, -12, 12, 0.1, function (x) { return (x > 0 ? '+' : '') + (Math.round(x * 10) / 10) + ' semitones'; }, vs_('pitch')),
+      slider('Ring mod', v.ring, 0, 600, 5, function (x) { return x ? Math.round(x) + ' Hz' : 'off'; }, vs_('ring')),
+      slider('Ring amount', v.ringMix, 0, 1, 0.05, p100, vs_('ringMix')),
+      slider('Echo delay', v.echoMs, 0, 800, 5, function (x) { return x ? Math.round(x) + ' ms' : 'off'; }, vs_('echoMs')),
+      slider('Echo repeats', v.echoFb, 0, 0.9, 0.05, p100, vs_('echoFb')),
+      slider('Echo amount', v.echoMix, 0, 1, 0.05, p100, vs_('echoMix')),
+      slider('Grit', v.drive, 0, 1, 0.05, p100, vs_('drive')),
+      h('div', { class: 'row' }, h('label', { text: 'Radio' }), h('div', { class: 'grow' }, sw(v.radio, vs_('radio'), true))));
+    var cur = vs.filter(function (x) { return x.id === v.preset && x.custom; })[0];
+    add(box, [chips, body,
+      h('div', { class: 'note', text: 'Pick a voice, then fine-tune it with the sliders, and Save as preset to keep it (saving with the same name updates it). Turn on "Hear myself" with headphones to try them.' }),
+      h('div', { class: 'chips' },
+        h('button', { class: 'small primary', text: 'Save as preset…', onclick: function () {
+          var name = prompt('Name for this voice preset', cur ? cur.name : 'My voice');
+          if (name === null || !name.trim()) return;
+          var emoji = prompt('Emoji for its key (optional)', cur ? cur.emoji : '\uD83C\uDF99\uFE0F');
+          api('POST', 'mic/voicesave', { name: name.trim(), emoji: emoji || '', settings: v }).then(function (r) {
+            info = r; S = r.settings; drawVoice(); toast(r.msg);
+          }, function (e) { toast(e.message, true); });
+        } }),
+        h('button', { class: 'small', text: 'Add a Voice changer page to the deck', onclick: function () {
+          api('POST', 'mic/voicepage').then(function (r) { toast(r.msg); }, function (e) { toast(e.message, true); });
+        } }))]);
+  }
+
+  // ------------------------------------------------------------------ status, devices, monitor
+  function drawStatus() {
+    var st = info.status, el = $('#status');
+    $('#sw-on').className = 'sw' + (S.enabled ? ' on' : '');
+    $('#btn-fx').textContent = 'Effects: ' + (S.bypass ? 'off' : 'on');
+    $('#btn-fx').className = 'small' + (S.bypass ? ' danger' : '');
+    if (!info.available) { el.className = 'status bad'; el.innerHTML = '<b>Not available.</b> '; add(el, info.why); }
+    else if (st.on) { el.className = 'status ok'; el.innerHTML = '<b>On</b> · '; add(el, short(st.input) + ' → ' + short(st.output)); }
+    else if (S.enabled) { el.className = 'status bad'; el.innerHTML = '<b>Not running.</b> '; add(el, st.error || 'Starting…'); }
+    else { el.className = 'status'; el.innerHTML = '<b>Off.</b> Sounds still play on your speakers; turn this on to send your mic and sounds to Discord.'; }
+    if (st.speakersError) add(el, h('div', { style: 'color:#fbbf24', text: 'Speakers: ' + st.speakersError }));
+    drawHelp();
+  }
+  // "Microphone (3- USB Audio Device   )" -> "Microphone (USB Audio Device)": the bracket part is what tells mics apart
+  function short(n) { return String(n || '').replace(/\(\d+- /, '(').replace(/\s+\)/g, ')').replace(/\s+/g, ' ').trim(); }
+  function cableNow() { var d = info.devices || {}; return S.output || d.autoOut || ''; }
+  function listenName(out) { var d = info.devices || {}; return (d.listen || {})[out] || ''; }
+  function drawHelp() {
+    var box = $('#help'), d = info.devices || {};
+    box.innerHTML = '';
+    var needCable = info.available && !cableNow();
+    var seen = false;
+    try { seen = localStorage.getItem('td-mic-discord') === '1'; } catch (e) { /* private mode */ }
+    if (needCable) {
+      box.innerHTML = '<b>One-time setup: a cable for TapDeck Mic.</b> Windows only lets a driver create a microphone, so TapDeck ' +
+        'plays your voice and sounds into a virtual cable, and Discord listens to the other end of it.' +
+        '<ul style="margin:6px 0 0 18px;padding:0">' +
+        '<li><b>Free VB-CABLE you don\'t use for anything else?</b> Just pick it below under <b>Devices &gt; Cable</b> ("CABLE Input").</li>' +
+        '<li><b>Otherwise</b>, get <b>VB-CABLE A+B</b> (vb-audio.com/Cable, donationware), run setup as administrator and reboot. ' +
+        'TapDeck finds "CABLE-A Input" by itself. Optional: in Control Panel &gt; Sound, rename it to <b>TapDeck Feed</b> ' +
+        '(Playback) and "CABLE-A Output" to <b>TapDeck Mic</b> (Recording) so it\'s easy to spot in Discord.</li>' +
+        '<li>Then switch TapDeck Mic on (top left) and pick the cable\'s recording side as the input device in Discord.</li></ul>' +
+        '<div class="note">Until then the soundboard plays on your speakers only.</div>';
+    } else if (info.status.on && !seen) {
+      box.innerHTML = '<b>In Discord:</b> User Settings &gt; Voice &amp; Video &gt; Input Device: ';
+      add(box, [h('b', { text: short(listenName(info.status.output)) || 'the cable\'s recording side' }),
+        '. Discord\'s own noise suppression and input sensitivity still work on top. ']);
+      add(box, h('button', { class: 'small', text: 'Got it', onclick: function () {
+        try { localStorage.setItem('td-mic-discord', '1'); } catch (e) { /* private mode */ }
+        drawHelp();
+      } }));
+    }
+    box.className = box.innerHTML ? 'help' : 'help hidden';
+  }
+  function drawDevices() {
+    var d = info.devices || {}, box = $('#devs');
+    box.innerHTML = '';
+    var cables = d.cables || [], cableIns = d.cableInputs || [];
+    function opts(list) { return list.map(function (n) { return [n, short(n)]; }); }
+    function notIn(list, other) { return list.filter(function (n) { return other.indexOf(n) < 0; }); }
+    // groups: [label or null, [[value, text]...]]
+    function sel(groups, v, onchange) {
+      var s = h('select', { onchange: function () { onchange(s.value); } }), found = false;
+      groups.forEach(function (g) {
+        if (!g[1].length) return;
+        var parent = s;
+        if (g[0]) { parent = h('optgroup', { label: g[0] }); s.appendChild(parent); }
+        g[1].forEach(function (o) { if (o[0] === v) found = true; parent.appendChild(h('option', { value: o[0], text: o[1] })); });
+      });
+      if (v && !found) s.appendChild(h('option', { value: v, text: short(v) + ' (not connected)' }));
+      s.value = v;
+      return s;
+    }
+    var inGroups = [
+      [null, [['', 'Windows default: ' + (short(d.defaultIn) || 'none')]]],
+      ['Microphones', opts(notIn(d.inputs || [], cableIns))],
+      ['Virtual cables (not a real mic)', opts(cableIns)]];
+    var outGroups = [
+      [null, [['', d.autoOut ? 'Automatic: ' + short(d.autoOut) : 'Automatic: none found (pick a cable)']]],
+      ['Virtual cables', opts(cables)],
+      ['Speakers (Discord can\'t hear these)', opts(notIn(d.outputs || [], cables))]];
+    var cur = cableNow(), hint;
+    if (!cur) hint = h('div', { class: 'note', html: 'Pick a <b>virtual cable</b> here: the free VB-CABLE ("CABLE Input") works, or Cable A from the A+B pack.' });
+    else if (cables.indexOf(cur) < 0) hint = h('div', { class: 'note', style: 'color:#fbbf24', text: short(cur) + ' isn\'t a virtual cable, so Discord can\'t use it as a microphone.' });
+    else {
+      hint = h('div', { class: 'note' }, 'In Discord, set the input device to ', h('b', { text: short(listenName(cur)) || 'this cable\'s recording side' }),
+        '. Anything else listening to that cable hears TapDeck too.');
+    }
+    add(box, [
+      h('div', { class: 'row' }, h('label', { text: 'Your mic' }), h('div', { class: 'grow' },
+        sel(inGroups, S.input, function (v) { S.input = v; patch({ input: v }); drawDevices(); }))),
+      h('div', { class: 'row' }, h('label', { text: 'Cable' }), h('div', { class: 'grow' },
+        sel(outGroups, S.output, function (v) { S.output = v; patch({ output: v }); drawDevices(); drawHelp(); }))),
+      hint
+    ]);
+    if (S.input && cableIns.indexOf(S.input) >= 0) {
+      add(box, h('div', { class: 'note', style: 'color:#fbbf24', text: 'Your mic is set to a virtual cable, not a real microphone.' }));
+    }
+    if (info.winMic && !info.winMic.error && !S.input) {
+      add(box, slider('Windows level', info.winMic.vol, 0, 100, 1, pct, function (v) {
+        clearTimeout(drawDevices.t);
+        drawDevices.t = setTimeout(function () { api('POST', 'mic/winlevel', { value: v }).then(null, function (e) { toast(e.message, true); }); }, 150);
+      }));
+      add(box, h('div', { class: 'note', text: 'Your default mic\'s own level in Windows. Turn this up first (cleaner than Gain), then use Gain for the rest.' }));
+    }
+    add(box, h('button', { class: 'small', style: 'margin-top:6px', text: 'Look for new devices', onclick: function () {
+      api('POST', 'mic/rescan').then(function () { load(true); toast('Devices refreshed'); }, function (e) { toast(e.message, true); });
+    } }));
+  }
+  function drawMonitor() {
+    var box = $('#mon');
+    box.innerHTML = '';
+    add(box, [
+      h('div', { class: 'row' }, h('label', { text: 'Hear myself' }), h('div', { class: 'grow' },
+        sw(S.monitor.on, function (v) { S.monitor.on = v; patch({ monitor: { on: v } }); }, true))),
+      slider('Volume', S.monitor.vol, 0, 150, 1, pct, set('monitor', 'vol')),
+      h('div', { class: 'note', text: 'Plays your processed mic on your speakers so you can hear the effects (only while TapDeck Mic is on). Use headphones, or it will feed back.' })
+    ]);
+  }
+
+  // ------------------------------------------------------------------ soundboard
+  function drawSoundCtl() {
+    var box = $('#snd-ctl');
+    box.innerHTML = '';
+    add(box, [
+      slider('To Discord', S.soundsMic, 0, 200, 1, pct, set('soundsMic')),
+      slider('To me', S.soundsLocal, 0, 200, 1, pct, set('soundsLocal')),
+      h('div', { class: 'row' }, h('label', { text: 'Tap a playing one' }), h('div', { class: 'grow' },
+        seg([['restart', 'Restart it'], ['stop', 'Stop it'], ['overlap', 'Play again on top']], S.retrigger, function (v) { S.retrigger = v; patch({ retrigger: v }); }))),
+      h('div', { class: 'chips', style: 'margin-top:8px' },
+        h('button', { class: 'small', text: '■ Stop all', onclick: function () { api('POST', 'sounds/stop'); } }),
+        h('button', { class: 'small', text: 'Put new sounds on the deck', onclick: function () {
+          api('POST', 'sounds/todeck').then(function (r) { toast(r.msg); }, function (e) { toast(e.message, true); });
+        } }),
+        LOCAL ? h('button', { class: 'small', text: 'Open sounds folder', onclick: function () { api('POST', 'sounds/folder'); } }) : null,
+        h('button', { class: 'small', text: 'Import from Discord', title: 'Copies soundboard sounds from the Discord app on this PC', onclick: function () {
+          api('POST', 'sounds/discord', null, 30000).then(function (r) { toast(r.msg); if (r.added && r.added.length) load(); }, function (e) { toast(e.message, true); });
+        } })),
+      h('div', { class: 'note', text: 'Import from Discord: Discord keeps your favourites online, but every sound it plays is cached on this PC. Play or preview your favourites in Discord once, then press Import. Built-in sounds keep their names; server sounds come in as "Discord sound 1234": rename them below.' })
+    ]);
+  }
+  function drawSounds() {
+    var box = $('#sounds'), list = info.sounds || [];
+    soundsKey = JSON.stringify(list);
+    box.innerHTML = '';
+    if (!list.length) { add(box, h('div', { class: 'note', text: 'No sounds yet. Add wav, mp3, ogg, flac, opus or m4a files.' })); return; }
+    list.forEach(function (s) {
+      var name = h('input', { type: 'text', value: s.name, onchange: function () {
+        api('PUT', 'sounds/meta', { file: s.file, name: name.value }).then(function (r) { info.sounds = r.sounds; soundsKey = JSON.stringify(r.sounds); },
+          function (e) { toast(e.message, true); });
+      } });
+      var v = h('div', { class: 'v', text: s.vol + '%' });
+      var r = h('input', { type: 'range', min: 0, max: 200, step: 5, value: s.vol, title: 'Volume of this sound' });
+      r.addEventListener('input', function () { v.textContent = r.value + '%'; });
+      r.addEventListener('change', function () {
+        api('PUT', 'sounds/meta', { file: s.file, vol: +r.value }).then(function (x) { info.sounds = x.sounds; soundsKey = JSON.stringify(x.sounds); },
+          function (e) { toast(e.message, true); });
+      });
+      add(box, h('div', { class: 'snd', 'data-file': s.file },
+        h('button', { class: 'play', text: '▶', title: 'Play', onclick: function () {
+          api('POST', 'sounds/play', { file: s.file }).then(null, function (e) { toast(e.message, true); });
+        } }),
+        name, r, v,
+        h('button', { class: 'small danger', text: '✕', title: 'Delete (moved to sounds\\deleted)', onclick: function () {
+          if (!confirm('Delete "' + s.name + '"? (The file is moved to the sounds\\deleted folder.)')) return;
+          api('POST', 'sounds/delete', { file: s.file }).then(function (x) { info.sounds = x.sounds; drawSounds(); }, function (e) { toast(e.message, true); });
+        } })));
+    });
+  }
+  function upload(files) {
+    files = Array.prototype.slice.call(files || []);
+    if (!files.length) return;
+    var done = 0, added = [];
+    function next() {
+      if (!files.length) {
+        if (added.length) {
+          toast('Added ' + added.length + ' sound' + (added.length > 1 ? 's' : '') + '. "Put new sounds on the deck" adds keys for them.');
+          load();
+        }
+        return;
+      }
+      var f = files.shift();
+      if (f.size > 30 * 1024 * 1024) { toast(f.name + ' is too big (30 MB max)', true); next(); return; }
+      toast('Adding ' + f.name + '…');
+      var rd = new FileReader();
+      rd.onload = function () {
+        api('POST', 'sounds/upload', { name: f.name, data: rd.result }, 120000).then(function (r) { added.push(r.file); done++; next(); },
+          function (e) { toast(f.name + ': ' + e.message, true); setTimeout(next, 1500); });
+      };
+      rd.onerror = function () { toast("Couldn't read " + f.name, true); next(); };
+      rd.readAsDataURL(f);
+    }
+    next();
+  }
+  $('#file').addEventListener('change', function () { upload(this.files); this.value = ''; });
+  var drop = $('#drop');
+  document.addEventListener('dragover', function (e) { e.preventDefault(); drop.className = 'drop over'; });
+  document.addEventListener('dragleave', function (e) { if (!e.relatedTarget) drop.className = 'drop'; });
+  document.addEventListener('drop', function (e) { e.preventDefault(); drop.className = 'drop'; upload(e.dataTransfer.files); });
+
+  // ------------------------------------------------------------------ meters
+  function bar(id, frac) { $('#' + id + ' span').style.width = Math.max(0, Math.min(100, frac * 100)) + '%'; }
+  var levelsBusy = false;
+  function levels() {
+    if (document.hidden || levelsBusy || !S) return;
+    levelsBusy = true;
+    api('GET', 'mic/levels', null, 3000).then(function (L) {
+      levelsBusy = false;
+      var on = L.on;
+      bar('m-in', on ? (L['in'] + 60) / 60 : 0);
+      $('#v-in').textContent = on ? Math.round(L['in']) + ' dB' : '';
+      $('#m-thr').style.left = ((S.gate.threshold + 60) / 60 * 100) + '%';
+      $('#m-thr').style.display = S.gate.on && !S.bypass ? '' : 'none';
+      $('#m-gate').className = 'dot' + (on && L.gate ? ' on' : '');
+      $('#v-gate').textContent = !on ? '' : !S.gate.on || S.bypass ? 'off' : L.gate ? 'open (you\'re heard)' : 'closed';
+      bar('m-gr', on ? L.gr / 24 : 0);
+      $('#v-gr').textContent = on && S.comp.on && !S.bypass ? (L.gr >= 0.5 ? '−' + Math.round(L.gr) : '0') + ' dB' : '';
+      bar('m-agc', on && S.norm.on ? (L.agc + 12) / 36 : 0);
+      $('#v-agc').textContent = on && S.norm.on && !S.bypass ? db(L.agc) : '';
+      bar('m-out', on ? (L.out + 60) / 60 : 0);
+      $('#v-out').textContent = on ? Math.round(L.out) + ' dB' + (L.lim > 0.5 ? ' (lim −' + Math.round(L.lim) + ')' : '') : '';
+      var playing = L.playing || [];
+      Array.prototype.forEach.call(document.querySelectorAll('.snd'), function (el) {
+        el.className = 'snd' + (playing.indexOf(el.getAttribute('data-file')) >= 0 ? ' playing' : '');
+      });
+    }, function () { levelsBusy = false; });
+  }
+  setInterval(levels, 100);
+
+  // ------------------------------------------------------------------ load
+  function load(full) {
+    var seq = patchSeq;
+    return api('GET', 'mic').then(function (r) {
+      var first = !info;
+      if (!first && !full && seq !== patchSeq) return; // a change was made meanwhile: wait for the next refresh
+      info = r; S = r.settings;
+      drawStatus();
+      if (!first && !full && JSON.stringify(S.voice) !== voiceKey) drawVoice(); // changed from the deck
+      if (first || full) { drawPresets(); drawClean(); drawFx(); drawVoice(); drawDevices(); drawMonitor(); drawSoundCtl(); }
+      var editingName = document.activeElement && document.activeElement.closest && document.activeElement.closest('.snd');
+      if (JSON.stringify(r.sounds) !== soundsKey && !editingName) drawSounds();
+    }, function (e) { $('#status').className = 'status bad'; $('#status').textContent = e.message; });
+  }
+  $('#sw-on').addEventListener('click', function () {
+    if (!S) return;
+    S.enabled = !S.enabled; patch({ enabled: S.enabled }); drawStatus();
+    if (!S.enabled) return;
+    setTimeout(function () {
+      load().then(function () {
+        if (info.status.on) toast('TapDeck Mic is on');
+        else toast('TapDeck Mic isn\'t working: ' + (info.status.error || 'still starting'), true);
+      });
+    }, 1500);
+  });
+  $('#btn-fx').addEventListener('click', function () { if (!S) return; S.bypass = !S.bypass; patch({ bypass: S.bypass }); drawStatus(); });
+  load();
+  setInterval(function () { if (!document.hidden && !patchT && !Object.keys(pending).length) load(); }, 3000);
+})();

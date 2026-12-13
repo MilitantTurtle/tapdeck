@@ -18,6 +18,12 @@ tablet. Home Assistant support is there if you want it, and stays out of the way
   the day), energy prices and costs, power use, weather, dates and anything else with a state
 - Live stats bar: CPU, RAM, VRAM, GPU load and temperatures (from AIDA64 if it's running,
   otherwise read directly, and only while the deck is open); reorder, hide items or move it left/right
+- **Voice changer** (with TapDeck Mic): Deep, Monster, High, Chipmunk, Alien, Robot, Radio, Cave, or your own
+  mix of pitch, ring modulation, echo, grit and radio saved as your own presets; a Voice changer page switches
+  them from the tablet
+- **Soundboard and TapDeck Mic** (optional): sound keys that play on your speakers and, through a virtual
+  cable, into Discord or any voice chat, mixed with your own mic after a boost, noise gate, compressor,
+  normaliser and limiter. A mixer window (tray > Mic & Soundboard) has meters, sliders and presets
 - Multiple pages, swipe left/right between them
 - Everything is edited on the tablet: long-press a key, pick an action, an icon (built-in symbols,
   emoji, a photo, or the app's icon) and colours
@@ -73,6 +79,35 @@ Preferences > Hardware Monitoring > External Applications > tick *Enable shared 
 CPU Utilization, Memory Utilization, Used Memory, Free Memory, GPU Utilization and the GPU
 dedicated/used memory items. Settings > PC stats shows which source is in use. Without AIDA64,
 TapDeck uses psutil and NVIDIA's NVML.
+
+### Soundboard and TapDeck Mic (optional)
+Sound keys play on your speakers straight away. To make them (and your voice, with effects) reach
+Discord or other voice chat, TapDeck needs a virtual cable to act as a microphone: Windows only lets a
+driver create one, and TapDeck doesn't install drivers.
+
+1. Get a virtual cable from [vb-audio.com/Cable](https://vb-audio.com/Cable/) and run its setup as
+   administrator, then reboot. The free **VB-CABLE** works if you don't use it for anything else: pick
+   "CABLE Input" under Devices > Cable in the mixer. If you do, get **VB-CABLE A+B** (donationware), which
+   adds separate cables; TapDeck finds "CABLE-A Input" by itself.
+2. Optional: in Control Panel > Sound, rename the cable's playback side to **TapDeck Feed** and its
+   recording side to **TapDeck Mic**, so it's easy to spot. Check your real speakers and microphone are
+   still the defaults (installers sometimes take over).
+3. Tray > **Mic & Soundboard...** opens the mixer: switch TapDeck Mic on, pick a preset, and add sounds
+   (drop files in, or put them in `data/sounds`: wav, mp3, ogg, flac, opus; m4a/aac too if
+   [ffmpeg](https://ffmpeg.org) is on the PATH). **Import from Discord** copies soundboard sounds from the
+   Discord app's cache on this PC (play or preview them in Discord first; built-in sounds keep their names).
+   **Put new sounds on the deck** fills the Soundboard page.
+4. In Discord: User Settings > Voice & Video > Input Device: the cable's recording side (the mixer
+   names it, e.g. "CABLE Output" or "TapDeck Mic").
+
+Your mic first goes through clean-up filters (**noise reduction** for steady hiss and fans, low cut for
+rumble, a **whine filter** and an optional high cut), then gain, noise gate, compressor and normaliser; then sounds are mixed in and a limiter stops
+clipping (about 20 ms of extra delay). For a mic that whines (USB mics often pick up a tone every 1 kHz),
+press **Find whine** in the mixer while you're quiet: it listens for 2.5 s and puts narrow notch filters
+on every tone it hears, filling in the rest of a harmonic series. Your voice only reaches TapDeck Mic while TapDeck is
+running; the *TapDeck Mic* and *Mic effects* keys switch it and the effects on and off. Settings live in
+`data/mic.json`. It needs `numpy`, `sounddevice`, `soundfile` and `scipy` (in `requirements.txt`); without
+them the rest of TapDeck works as before.
 
 ### PC-off mode (optional)
 Normally the tablet loads TapDeck from the PC, so when the PC is off there's nothing to show. PC-off
@@ -135,6 +170,7 @@ keep `allow` narrow.
 
 ## Files
 `tray.py` (tray icon; runs the server), `server.py` (HTTP server and API), `winactions.py` (audio, keys, windows, app list),
+`micfx.py` (TapDeck Mic: mic effects, voice changer, soundboard mixing), `discordcache.py` (sounds from Discord's cache), `web/mixer.html` + `web/mixer.js` (the mixer),
 `stats.py` (AIDA64 shared memory/registry, fallback psutil + NVML), `appicons.py` (shell icons to
 PNG), `defaults.py` (first-run pages and settings), `web/index.html` + `web/shell.js` (the shell),
 `web/app.html` + `web/app.js` (the deck), `make-ha-bundle.ps1` (PC-off mode files), `web/` (front-end, plain ES2017 for iOS 12

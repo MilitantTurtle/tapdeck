@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import micfx
 import winactions as wa
 from defaults import DEFAULT_CONFIG, DEFAULT_SETTINGS
 from stats import Stats
@@ -73,6 +74,8 @@ stats.source_pref = settings.get("statsSource", "auto")
 ALLOW = [ipaddress.ip_network(n, strict=False) for n in settings["allow"]]
 # Entities that can never be shown or controlled, whatever the config says.
 HA_BLOCKLIST = set(settings.get("haBlocklist") or [])
+# TapDeck Mic + soundboard (micfx.py); settings in data/mic.json, sounds in data/sounds
+mic = micfx.MicEngine(DATA)
 
 
 # ---------------------------------------------------------------- Home Assistant
@@ -153,7 +156,67 @@ BUILTINS = {
     "monitors_off": wa.monitors_off,
     "show_desktop": lambda: (wa.send_combo("win+d"), "Desktop")[1],
     "task_manager": lambda: (wa.send_combo("ctrl+shift+esc"), "Task Manager")[1],
+    "stop_sounds": lambda: (mic.stop_sounds(), "Sounds stopped")[1],
+    "mic_on": lambda: mic_toggle("enabled"),
+    "mic_fx": lambda: mic_toggle("bypass"),
 }
+
+
+def mic_toggle(key):
+    if not micfx.HAVE:
+        raise RuntimeError(micfx.WHY)
+    mic.update({key: not mic.s[key]})
+    if key == "enabled":
+        if not mic.s["enabled"]:
+            return "TapDeck Mic off"
+        if not mic.wait_started():
+            raise RuntimeError("TapDeck Mic isn't working: %s" % (mic.err or "still starting"))
+        return "TapDeck Mic on: pick it as the input in Discord"
+    return "Mic effects off" if mic.s["bypass"] else "Mic effects on"
+
+
+SOUND_COLORS = [("#ffcf5c", "#d98b12"), ("#5b9cf6", "#2456b8"), ("#ff8fb8", "#d63a74"), ("#6ee7c8", "#14967a"),
+                ("#ff9f5a", "#d9531e"), ("#c3ef5b", "#6a9b14"), ("#8fd3ff", "#3a8fd6"), ("#ff6b6b", "#c0262d")]
+
+
+def sounds_to_deck():
+    """Puts every sound that isn't on a key yet on the Soundboard page (made if missing). Returns (added, left)."""
+    global config_rev
+    have = set()
+    for p in config["pages"]:
+        for b in p["buttons"]:
+            if b and (b.get("action") or {}).get("type") == "sound":
+                have.add(b["action"].get("file"))
+    page = next((p for p in config["pages"] if p.get("id") == "sounds"), None)
+    if page is None:
+        t = config["theme"]
+        n = int(t.get("cols", 5)) * int(t.get("rows", 3))
+        page = {"id": "sounds", "name": "Soundboard", "buttons": [None] * n}
+        page["buttons"][n - 1] = {"id": "snd-stop", "label": "Stop sounds", "icon": {"type": "svg", "value": "stop"},
+                                  "action": {"type": "builtin", "name": "stop_sounds"}}
+        if n >= 3:
+            page["buttons"][n - 2] = {"id": "snd-fx", "label": "Mic effects", "icon": {"type": "svg", "value": "sparkle"},
+                                      "action": {"type": "builtin", "name": "mic_fx"}}
+            page["buttons"][n - 3] = {"id": "snd-mic", "label": "TapDeck Mic", "icon": {"type": "svg", "value": "wave"},
+                                      "action": {"type": "builtin", "name": "mic_on"}}
+        config["pages"].append(page)
+    added, left = 0, 0
+    for s in mic.sounds():
+        if s["file"] in have:
+            continue
+        try:
+            i = page["buttons"].index(None)
+        except ValueError:
+            left += 1
+            continue
+        a, b = SOUND_COLORS[(added + len(have)) % len(SOUND_COLORS)]
+        page["buttons"][i] = {"id": "snd" + hashlib.sha1(s["file"].encode()).hexdigest()[:10], "label": s["name"],
+                              "icon": {"type": "svg", "value": "wave"}, "color": {"a": a, "b": b},
+                              "action": {"type": "sound", "file": s["file"]}}
+        added += 1
+    config_rev += 1
+    save_json(CONFIG_PATH, config, backup=True)
+    return added, left
 
 
 def run_action(a):
@@ -179,6 +242,12 @@ def run_action(a):
         return None
     if t == "command":
         return wa.run_powershell(a.get("cmd", ""), wait=bool(a.get("wait")))
+    if t == "sound":
+        return mic.play(a.get("file", ""))
+    if t == "voice":
+        if not micfx.HAVE:
+            raise RuntimeError(micfx.WHY)
+        return mic.set_voice(a.get("preset") or "off")
     if t == "page":
         return None
     raise ValueError("Unknown action type '%s'" % t)
@@ -229,9 +298,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def body(self):
+    def body(self, limit=8 * 1024 * 1024):
         n = int(self.headers.get("Content-Length") or 0)
-        if n > 8 * 1024 * 1024:
+        if n > limit:
             raise ValueError("Too big")
         raw = self.rfile.read(n) if n else b""
         return json.loads(raw or b"{}")
@@ -395,11 +464,181 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     ok, msg = False, str(e)
             return self.send(200, {"ok": ok, "msg": msg})
+        if ep.startswith("mic") or ep.startswith("sounds"):
+            return self.api_mic(method, ep)
         if ep == "aida" and method == "GET":
             r = stats.raw_aida()
             return self.send(200, {"source": r["source"], "items": [
                 {"id": k, "label": v["label"], "value": v["value"]} for k, v in r["items"].items()]})
         return self.err(404, "Unknown API")
+
+
+def sound_keys(f, fn):
+    """Apply fn to every deck key that plays sound file f (fn=None removes those keys); saves if anything changed."""
+    global config_rev
+    changed = False
+    for p in config["pages"]:
+        for i, b in enumerate(p["buttons"]):
+            if b and (b.get("action") or {}).get("type") == "sound" and b["action"].get("file") == f:
+                before = json.dumps(b, sort_keys=True)
+                if fn is None:
+                    p["buttons"][i] = None
+                else:
+                    fn(b)
+                changed = changed or fn is None or json.dumps(b, sort_keys=True) != before
+    if changed:
+        config_rev += 1
+        save_json(CONFIG_PATH, config, backup=True)
+
+
+def mic_info():
+    return {"available": micfx.HAVE, "why": micfx.WHY, "settings": mic.settings(), "status": mic.status(),
+            "devices": mic.devices(), "sounds": mic.sounds(), "winMic": _win_mic(), "voices": voice_list()}
+
+
+def voice_list():
+    return [{"id": "off", "name": "Normal voice", "emoji": "\U0001F642", "settings": None, "custom": False}] + \
+        (mic.voices() if micfx.HAVE else [])
+
+
+def voice_key(v):
+    return {"id": "vc-" + v["id"], "label": v["name"], "icon": {"type": "emoji", "value": v["emoji"]},
+            "action": {"type": "voice", "preset": v["id"]}}
+
+
+def bump_config():
+    global config_rev
+    config_rev += 1
+    save_json(CONFIG_PATH, config, backup=True)
+
+
+def voice_keys_remove(vid):
+    global config_rev
+    changed = False
+    for p in config["pages"]:
+        for i, b in enumerate(p["buttons"]):
+            if b and (b.get("action") or {}).get("type") == "voice" and b["action"].get("preset") == vid:
+                p["buttons"][i] = None
+                changed = True
+    if changed:
+        config_rev += 1
+        save_json(CONFIG_PATH, config, backup=True)
+
+
+def voices_to_deck():
+    """Adds a "Voice changer" page with a key per voice (only once)."""
+    global config_rev
+    if any(p.get("id") == "voice" for p in config["pages"]):
+        return False
+    t = config["theme"]
+    n = max(int(t.get("cols", 5)) * int(t.get("rows", 3)), len(micfx.VOICES) + 1)
+    keys = [voice_key(v) for v in voice_list()]
+    page = {"id": "voice", "name": "Voice changer", "buttons": keys + [None] * (n - len(keys))}
+    idx = next((i + 1 for i, p in enumerate(config["pages"]) if p.get("id") == "sounds"), len(config["pages"]))
+    config["pages"].insert(idx, page)
+    config_rev += 1
+    save_json(CONFIG_PATH, config, backup=True)
+    return True
+
+
+def _win_mic():
+    try:
+        return wa.audio_state().get("mic")
+    except Exception:
+        return None
+
+
+def _api_mic(self, method, ep):
+    if ep == "mic" and method == "GET":
+        return self.send(200, mic_info())
+    if ep == "mic/levels" and method == "GET":
+        return self.send(200, mic.levels())
+    if not micfx.HAVE:
+        return self.send(200, {"ok": False, "error": micfx.WHY})
+    if ep == "mic" and method == "PUT":
+        mic.update(self.body())
+        return self.send(200, dict(mic_info(), ok=True))
+    if ep == "mic/findwhine" and method == "POST":
+        r = mic.find_whine()
+        log.info("find whine: base %s, %d notches", r["base"], len(r["notches"]))
+        return self.send(200, dict(mic_info(), ok=True, whine=r))
+    if ep == "mic/rescan" and method == "POST":
+        mic.rescan()
+        return self.send(200, dict(mic_info(), ok=True))
+    if ep == "mic/winlevel" and method == "POST":
+        return self.send(200, {"ok": True, "mic": wa.audio("set", mic=True, value=float(self.body().get("value", 0)))})
+    if ep == "sounds/play" and method == "POST":
+        return self.send(200, {"ok": True, "msg": mic.play(self.body().get("file", ""))})
+    if ep == "sounds/stop" and method == "POST":
+        mic.stop_sounds()
+        return self.send(200, {"ok": True})
+    if ep == "sounds/upload" and method == "POST":
+        b = self.body(limit=48 * 1024 * 1024)
+        f = mic.add_sound(b.get("name", ""), b.get("data", ""))
+        log.info("sound added: %s (from %s)", f, self.client_address[0])
+        return self.send(200, {"ok": True, "file": f, "sounds": mic.sounds()})
+    if ep == "sounds/meta" and method == "PUT":
+        b = self.body()
+        f = b.get("file", "")
+        old = next((x["name"] for x in mic.sounds() if x["file"] == f), None)
+        mic.set_sound(f, b.get("name"), b.get("vol"))
+        if b.get("name") is not None and old is not None:
+            new = next((x["name"] for x in mic.sounds() if x["file"] == f), old)
+            sound_keys(f, lambda k: k.__setitem__("label", new) if k.get("label") == old else None)
+        return self.send(200, {"ok": True, "sounds": mic.sounds()})
+    if ep == "sounds/delete" and method == "POST":
+        f = self.body().get("file", "")
+        mic.delete_sound(f)
+        sound_keys(f, None)  # its keys go too
+        return self.send(200, {"ok": True, "sounds": mic.sounds()})
+    if ep == "sounds/todeck" and method == "POST":
+        added, left = sounds_to_deck()
+        msg = "Added %d sound%s to the Soundboard page" % (added, "" if added == 1 else "s") if added else \
+            "Every sound is already on a key" if mic.sounds() else "No sounds yet: add some in the mixer first"
+        if left:
+            msg += "; %d didn't fit (make the page's grid bigger or add them by hand)" % left
+        return self.send(200, {"ok": True, "msg": msg, "rev": config_rev})
+    if ep == "mic/voicesave" and method == "POST":
+        b = self.body()
+        vid = mic.save_voice(b.get("name"), b.get("emoji"), b.get("settings"), b.get("select", True))
+        v = next(x for x in mic.voices() if x["id"] == vid)
+        msg = "Saved \"%s\"" % v["name"]
+        # put it on the Voice changer page too, if there's one with room and no key for it yet
+        page = next((p for p in config["pages"] if p.get("id") == "voice"), None)
+        if page is not None:
+            have = any(k and (k.get("action") or {}).get("preset") == vid for k in page["buttons"])
+            if have:
+                for k in page["buttons"]:
+                    if k and (k.get("action") or {}).get("preset") == vid:
+                        k["label"], k["icon"] = v["name"], {"type": "emoji", "value": v["emoji"]}
+            elif None in page["buttons"]:
+                page["buttons"][page["buttons"].index(None)] = voice_key(v)
+                msg += " and added it to the Voice changer page"
+            bump_config()
+        return self.send(200, dict(mic_info(), ok=True, msg=msg, id=vid))
+    if ep == "mic/voicedelete" and method == "POST":
+        vid = self.body().get("id", "")
+        mic.delete_voice(vid)
+        voice_keys_remove(vid)
+        return self.send(200, dict(mic_info(), ok=True))
+    if ep == "mic/voicepage" and method == "POST":
+        added = voices_to_deck()
+        return self.send(200, {"ok": True, "msg": "Added a Voice changer page to the deck" if added else
+                               "The deck already has a Voice changer page"})
+    if ep == "sounds/discord" and method == "POST":
+        r = mic.import_discord()
+        n = len(r["added"])
+        msg = ("Imported %d sound%s from Discord" % (n, "" if n == 1 else "s")) if n else \
+            ("Nothing new in Discord's cache (%d already imported). Play or preview sounds in Discord first." % r["found"]
+             if r["found"] else "No soundboard sounds in Discord's cache yet: play or preview them in Discord first")
+        return self.send(200, {"ok": True, "msg": msg, "added": r["added"], "sounds": mic.sounds()})
+    if ep == "sounds/folder" and method == "POST":
+        os.startfile(mic.dir)
+        return self.send(200, {"ok": True})
+    return self.err(404, "Unknown API")
+
+
+Handler.api_mic = _api_mic  # the mic & soundboard part of Handler.api
 
 
 def save_icon(png):
@@ -455,6 +694,7 @@ def get_state(q):
         out["fg"] = wa.foreground()
     except Exception as e:
         out["fg"] = {"error": str(e)}
+    out["mic"] = mic.brief()
     want = [e for e in (q.get("ha", [""])[0]).split(",") if e]
     if want:
         try:
@@ -470,6 +710,7 @@ def make_server():
     srv = ThreadingHTTPServer((settings["bind"], int(settings["port"])), Handler)
     srv.daemon_threads = True
     log.info("TapDeck listening on %s:%s", settings["bind"], settings["port"])
+    mic.run()
     return srv
 
 

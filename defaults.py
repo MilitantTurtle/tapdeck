@@ -61,6 +61,12 @@ DEFAULT_CONFIG = {
         # Home Assistant keys are added from the iPad once a token is set (long-press an empty slot).
         {"id": "home", "name": "Home", "buttons": pad([])},
         {"id": "apps", "name": "Apps", "buttons": pad([])},
+        # Sounds are added in the mixer (tray > Mic & Soundboard), then "Put new sounds on the deck" fills this page.
+        {"id": "sounds", "name": "Soundboard", "buttons": pad([None] * 12 + [
+            b("snd-mic", "TapDeck Mic", svg("wave"), bi("mic_on")),
+            b("snd-fx", "Mic effects", svg("sparkle"), bi("mic_fx")),
+            b("snd-stop", "Stop sounds", svg("stop"), bi("stop_sounds")),
+        ])},
     ],
 }
 
