@@ -63,6 +63,11 @@
   // 'ha' = the Home Assistant-only deck the shell shows while the PC is off (talks to HA directly)
   var MODE = Q.mode === 'ha' ? 'ha' : 'pc';
   var STANDALONE = !!(window.navigator.standalone || Q.sa === '1');
+  // Lighter look: plain shadows, no glows, for tablets too slow to draw soft ones. Saved per device;
+  // 'auto' turns it on for iOS 12 and older (iPadOS 13+ says it is a Mac, so newer iPads stay off).
+  var OLD_IOS = (function () { var m = / OS (\d+)_/.exec(navigator.userAgent); return /iP(ad|hone|od)/.test(navigator.userAgent) && !!m && +m[1] < 13; })();
+  function litePref() { try { return localStorage.getItem('td-lite') || 'auto'; } catch (e) { return 'auto'; } }
+  function liteOn() { var p = litePref(); return p === 'on' || (p === 'auto' && OLD_IOS); }
   if (STANDALONE) document.documentElement.className += ' standalone';
   function toShell(m) { if (IN_FRAME) { try { window.parent.postMessage(JSON.stringify(m), SHELL_ORIGIN); } catch (e) { /* no shell */ } } }
   var shellReplies = {};
@@ -199,8 +204,9 @@
     root.setProperty('--ht', dark ? '#f1f5f9' : '#1f2a34');
     root.setProperty('--hs', dark ? 'rgba(241,245,249,.62)' : 'rgba(31,42,52,.6)');
     root.setProperty('--accent', t.accent || p.accent || '#22a6c9');
-    var cls = document.body.className.replace(/\b(metal|glass|solid|dark|nolabels|editing)\b/g, '').trim();
-    document.body.className = cls + ' ' + (t.buttonStyle || 'metal') + (dark ? ' dark' : '') + (t.showLabels === false ? ' nolabels' : '') + (editing ? ' editing' : '');
+    var cls = document.body.className.replace(/\b(metal|glass|solid|dark|nolabels|editing|lite)\b/g, '').trim();
+    document.body.className = cls + ' ' + (t.buttonStyle || 'metal') + (dark ? ' dark' : '') + (t.showLabels === false ? ' nolabels' : '') +
+      (editing ? ' editing' : '') + (liteOn() ? ' lite' : '');
     $('#statsbar').style.display = t.showStats === false ? 'none' : '';
     $('#statsbar').style.justifyContent = { left: 'flex-start', right: 'flex-end' }[t.statsAlign] || 'center';
   }
@@ -1271,6 +1277,13 @@
       sec('Background', themes, customBox),
       sec('Accent colour', accents),
       sec('Key style', seg([['metal', 'Metal'], ['glass', 'Glass'], ['solid', 'Solid']], t.buttonStyle || 'metal', function (v) { t.buttonStyle = v; changed(); })),
+      sec('Lighter look',
+        seg([['auto', 'Auto'], ['on', 'On'], ['off', 'Off']], litePref(), function (v) {
+          try { localStorage.setItem('td-lite', v); } catch (e) { /* private mode */ }
+          applyTheme();
+        }),
+        h('div', { class: 'note', text: 'Plainer shadows and no soft glows, so swiping and pressing keys are smoother on older tablets. ' +
+          'Saved on this device only. Auto turns it on for iPads on iOS 12 or older' + (OLD_IOS ? ' (like this one).' : '.') })),
       sec('Layout', row('Columns', num([3, 4, 5, 6, 7, 8], 'cols')), row('Rows', num([2, 3, 4, 5], 'rows')),
         row('Stats bar', seg([['1', 'Show'], ['0', 'Hide']], t.showStats === false ? '0' : '1', function (v) { t.showStats = v === '1'; changed(); renderStats(); })),
         row('Labels', seg([['1', 'Show'], ['0', 'Icons only']], t.showLabels === false ? '0' : '1', function (v) { t.showLabels = v === '1'; changed(); })),

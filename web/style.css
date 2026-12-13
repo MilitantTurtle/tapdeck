@@ -118,6 +118,16 @@ body {
 .editing .key:nth-child(2n) .face { -webkit-animation-delay: -.16s; animation-delay: -.16s; }
 @-webkit-keyframes wiggle { from { -webkit-transform: rotate(-.9deg); } to { -webkit-transform: rotate(.9deg); } }
 @keyframes wiggle { from { transform: rotate(-.9deg); } to { transform: rotate(.9deg); } }
+/* Lighter look (Settings > Lighter look; on by itself for iOS 12): blur-free shadows and rings instead of
+   soft glows, no gloss layer and no clipping, which old iPads draw much faster. */
+.lite .face { overflow: visible; }
+.lite.metal .face { box-shadow: inset 0 1px 0 rgba(255,255,255,.75), 0 2px 0 rgba(20,30,40,.3); }
+.lite.metal .face:before { display: none; }
+.lite.glass .face { box-shadow: 0 2px 0 rgba(0,0,0,.14); }
+.lite.solid .face { box-shadow: 0 2px 0 rgba(0,0,0,.24); }
+.lite .key.on .face { box-shadow: 0 0 0 3px var(--glow, var(--accent)); }
+.lite .key.on .led { box-shadow: none; }
+.lite .key.empty .face { box-shadow: none !important; }
 .key.moving .face { box-shadow: 0 0 0 3px var(--accent), 0 0 24px var(--accent) !important; }
 
 /* ---------- toast ---------- */
