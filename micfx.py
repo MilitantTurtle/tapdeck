@@ -1292,6 +1292,130 @@ class MicEngine:
         log.info("Discord import: %d in the cache, %d new", len(found), len(added))
         return {"found": len(found), "added": added}
 
+    @staticmethod
+    def _parse_time(val):
+        if val is None:
+            return None
+        s = str(val).strip()
+        if not s:
+            return None
+        parts = s.split(":")
+        if len(parts) > 3:
+            raise ValueError("Use seconds (e.g. 12) or mm:ss (e.g. 1:23) for start/end")
+        try:
+            sec = 0.0
+            for p in parts:
+                v = float(p)
+                if not math.isfinite(v) or v < 0:
+                    raise ValueError()
+                sec = sec * 60.0 + v
+            return sec
+        except ValueError:
+            raise ValueError("Use seconds (e.g. 12) or mm:ss (e.g. 1:23) for start/end")
+
+    def import_youtube(self, url, name="", start=None, end=None):
+        """Download audio from a YouTube link (optional start/end clip) into data/sounds/ as MP3."""
+        import tempfile
+        import urllib.parse
+        url = str(url or "").strip()
+        if not url:
+            raise ValueError("Paste a YouTube link first")
+        if not re.match(r"^https?://", url, re.I):
+            url = "https://" + url
+        pu = urllib.parse.urlparse(url)
+        host = (pu.hostname or "").lower()
+        if pu.scheme not in ("http", "https") or host not in (
+            "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"
+        ):
+            raise ValueError("Paste a YouTube link (youtube.com or youtu.be)")
+        start_s = self._parse_time(start)
+        end_s = self._parse_time(end)
+        if end_s is not None and start_s is not None and end_s <= start_s:
+            raise ValueError("End time must be after Start time")
+        ff = self._ffmpeg()
+        if not ff:
+            raise RuntimeError("FFmpeg isn't available to convert YouTube audio")
+        try:
+            import yt_dlp
+        except ImportError:
+            raise RuntimeError("YouTube import needs yt-dlp (pip install yt-dlp)")
+
+        base_opts = {
+            "format": "bestaudio/best",
+            "noplaylist": True,
+            "quiet": True,
+            "no_warnings": True,
+            "noprogress": True,
+            "socket_timeout": 20,
+            "ffmpeg_location": ff,
+        }
+        with yt_dlp.YoutubeDL(base_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+        if not info:
+            raise RuntimeError("Couldn't read that YouTube link")
+        if info.get("is_live"):
+            raise ValueError("Live streams can't be added as soundboard clips")
+        dur = float(info.get("duration") or 0)
+        if dur > 600 and start_s is None and end_s is None:
+            raise ValueError("That video is %d minutes long — enter Start and End times (e.g. 0:10 to 0:15) to grab just the clip you want" % int(dur // 60))
+        clip_start = start_s or 0.0
+        clip_dur = min(float(MAX_SOUND_S), (end_s - clip_start) if end_s is not None else float(MAX_SOUND_S))
+        if clip_dur <= 0.05:
+            raise ValueError("Clip length is too short")
+
+        title = str(name or "").strip() or str(info.get("title") or "").strip() or "YouTube sound"
+        nice = title[:60].strip() or "YouTube sound"
+
+        with tempfile.TemporaryDirectory() as td:
+            dl_opts = dict(base_opts, outtmpl=os.path.join(td, "src.%(ext)s"))
+            ranged = False
+            if dur > 180 and (start_s is not None or end_s is not None):
+                dl_opts["download_ranges"] = yt_dlp.utils.download_range_func(None, [(clip_start, clip_start + clip_dur)])
+                ranged = True
+            with yt_dlp.YoutubeDL(dl_opts) as ydl:
+                ydl.extract_info(url, download=True)
+            files = [os.path.join(td, fn) for fn in os.listdir(td) if os.path.isfile(os.path.join(td, fn))]
+            if not files:
+                raise RuntimeError("Couldn't download audio from YouTube")
+            src = max(files, key=os.path.getsize)
+            out_tmp = os.path.join(td, "out.mp3")
+            cmd = [ff, "-y", "-v", "error"]
+            if not ranged and start_s is not None:
+                cmd += ["-ss", "%.3f" % clip_start]
+            cmd += ["-i", src, "-t", "%.3f" % clip_dur, "-vn", "-ac", "2", "-ar", str(RATE), "-b:a", "192k", out_tmp]
+            r = subprocess.run(cmd, capture_output=True, timeout=120, creationflags=CREATE_NO_WINDOW)
+            if r.returncode or not os.path.isfile(out_tmp) or os.path.getsize(out_tmp) == 0:
+                err = (r.stderr or b"").decode("utf-8", "replace").strip()
+                raise RuntimeError("Couldn't convert YouTube audio%s" % (": " + err[:120] if err else ""))
+            with open(out_tmp, "rb") as fh:
+                mp3_bytes = fh.read()
+
+        with self.lock:
+            base = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", nice).strip(" ._")[:60].strip(" ._") or "youtube"
+            if base.upper() in WIN_RESERVED:
+                base += "_"
+            existing = {e.lower() for e in os.listdir(self.dir)} if os.path.isdir(self.dir) else set()
+            f = base + ".mp3"
+            i = 2
+            while f.lower() in existing:
+                f = "%s (%d).mp3" % (base[:56].strip(" ._"), i)
+                i += 1
+            dest = os.path.join(self.dir, f)
+            with open(dest, "wb") as fh:
+                fh.write(mp3_bytes)
+            try:
+                self._get(f)
+            except Exception:
+                try:
+                    os.remove(dest)
+                except OSError:
+                    pass
+                raise
+            self.s["sounds"][f] = {"name": nice, "vol": 100}
+            self._save()
+        log.info("YouTube sound added: %s (%s)", f, url)
+        return {"file": f, "name": nice}
+
     def set_sound(self, f, name=None, vol=None):
         with self.lock:
             if f not in [s["file"] for s in self.sounds()]:

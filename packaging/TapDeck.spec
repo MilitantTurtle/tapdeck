@@ -13,7 +13,9 @@ a = Analysis(
     datas=[(os.path.join(ROOT, "web"), "web"), (FFMPEG, "bin")],
     hiddenimports=["server", "micfx", "discordcache", "vbcable", "updater", "netinfo", "startup", "appicons", "stats",
                    "winactions", "defaults", "paths", "version", "qrcode.image.svg", "scipy.signal",
-                   "pycaw.pycaw", "comtypes.stream"],
+                   "pycaw.pycaw", "comtypes.stream", "yt_dlp", "yt_dlp.extractor.youtube",
+                   "yt_dlp.downloader.http", "yt_dlp.downloader.fragment", "yt_dlp.downloader.hls",
+                   "yt_dlp.downloader.dash"],
     excludes=["tkinter", "matplotlib", "PIL", "IPython", "pytest", "PyInstaller"],
     noarchive=False,
 )

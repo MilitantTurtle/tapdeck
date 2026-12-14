@@ -436,7 +436,7 @@
 
   // ------------------------------------------------------------------ soundboard
   function drawSoundCtl() {
-    var box = $('#snd-ctl');
+    var box = $('#snd-ctl'), ytBox, ytUrl;
     box.innerHTML = '';
     add(box, [
       slider('To Discord', S.soundsMic, 0, 200, 1, pct, set('soundsMic')),
@@ -462,7 +462,38 @@
         } }),
         h('button', { class: 'small', text: 'Import from Discord', title: 'Copies soundboard sounds from the Discord app on this PC', onclick: function () {
           api('POST', 'sounds/discord', null, 30000).then(function (r) { toast(r.msg); if (r.added && r.added.length) load(); }, function (e) { toast(e.message, true); });
+        } }),
+        h('button', { class: 'small', text: 'Add from YouTube', title: 'Pull audio (or a short clip) from a YouTube link', onclick: function () {
+          ytBox.className = ytBox.className.indexOf('hidden') >= 0 ? 'yt-box' : 'yt-box hidden';
+          if (ytBox.className.indexOf('hidden') < 0) ytUrl.focus();
         } })),
+      (function () {
+        ytUrl = h('input', { type: 'text', placeholder: 'Paste a YouTube link (youtube.com/watch?v=... or youtu.be/...)' });
+        var ytName = h('input', { type: 'text', class: 'yt-name', placeholder: 'Name (optional — defaults to video title)' });
+        var ytStart = h('input', { type: 'text', class: 'yt-t', placeholder: 'Start 0:00', title: 'Optional start time (e.g. 0:05 or 5)' });
+        var ytEnd = h('input', { type: 'text', class: 'yt-t', placeholder: 'End', title: 'Optional end time (e.g. 0:12 or 12)' });
+        var ytGo = h('button', { class: 'small primary', style: 'margin:0', text: 'Pull audio', onclick: function () {
+          var u = ytUrl.value.trim();
+          if (!u) { toast('Paste a YouTube link first', true); ytUrl.focus(); return; }
+          ytGo.disabled = true; ytGo.textContent = 'Pulling audio…';
+          toast('Downloading audio from YouTube…');
+          api('POST', 'sounds/youtube', { url: u, name: ytName.value.trim(), start: ytStart.value.trim(), end: ytEnd.value.trim() }, 180000).then(function (r) {
+            ytGo.disabled = false; ytGo.textContent = 'Pull audio';
+            ytUrl.value = ''; ytName.value = ''; ytStart.value = ''; ytEnd.value = '';
+            toast(r.msg + '. Click "Put new sounds on the deck" to add a key.');
+            if (r.sounds) { info.sounds = r.sounds; drawSounds(); }
+          }, function (e) {
+            ytGo.disabled = false; ytGo.textContent = 'Pull audio';
+            toast(e.message, true);
+          });
+        } });
+        ytUrl.addEventListener('keydown', function (e) { if (e.key === 'Enter') ytGo.click(); });
+        ytBox = h('div', { class: 'yt-box hidden' },
+          ytUrl,
+          h('div', { class: 'yt-row' }, ytName, ytStart, ytEnd, ytGo),
+          h('div', { class: 'note', style: 'margin:6px 0 0', text: 'Tip: for long videos, set Start and End (e.g. 1:23 and 1:28) to grab just the soundbite.' }));
+        return ytBox;
+      })(),
       h('div', { class: 'note', text: 'Import from Discord: Discord keeps your favourites online, but every sound it plays is cached on this PC. Play or preview your favourites in Discord once, then press Import. Built-in sounds keep their names; server sounds come in as "Discord sound 1234": rename them below.' })
     ]);
   }

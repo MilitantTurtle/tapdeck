@@ -783,6 +783,11 @@ def _api_mic(self, method, ep):
             ("Nothing new in Discord's cache (%d already imported). Play or preview sounds in Discord first." % r["found"]
              if r["found"] else "No soundboard sounds in Discord's cache yet: play or preview them in Discord first")
         return self.send(200, {"ok": True, "msg": msg, "added": r["added"], "sounds": mic.sounds()})
+    if ep == "sounds/youtube" and method == "POST":
+        b = self.body()
+        r = mic.import_youtube(b.get("url", ""), b.get("name", ""), b.get("start"), b.get("end"))
+        return self.send(200, {"ok": True, "file": r["file"], "name": r["name"],
+                               "msg": "Added \"%s\" from YouTube" % r["name"], "sounds": mic.sounds()})
     if ep == "sounds/folder" and method == "POST":
         os.startfile(mic.dir)
         return self.send(200, {"ok": True})
