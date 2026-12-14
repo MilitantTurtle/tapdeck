@@ -851,8 +851,15 @@
   }
   function pollUpd() {
     if (updPoll) clearInterval(updPoll);
+    var startVer = updInfo && updInfo.current;
     updPoll = setInterval(function () {
       api('GET', 'update', null, 5000).then(function (u) {
+        if (startVer && u.current && u.current !== startVer) {
+          clearInterval(updPoll); updPoll = null;
+          toast('Updated to TapDeck v' + u.current + '!');
+          setTimeout(function () { location.reload(); }, 1000);
+          return;
+        }
         renderUpd(u);
         if (u.msg) toast(u.msg, u.state === 'error');
         if (u.state === 'error' || u.state === 'uptodate') { clearInterval(updPoll); updPoll = null; }

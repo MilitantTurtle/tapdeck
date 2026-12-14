@@ -30,6 +30,7 @@ WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 WM_DESTROY, WM_COMMAND, WM_NULL, WM_APP = 0x0002, 0x0111, 0x0000, 0x8000
 WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_CONTEXTMENU = 0x0203, 0x0205, 0x007B
 WM_TRAY = WM_APP + 1
+WM_APP_QUIT = WM_APP + 2
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 0x1, 0x2, 0x4, 0x10
 MF_STRING, MF_SEPARATOR, MF_GRAYED, MF_CHECKED, MF_POPUP = 0x0, 0x800, 0x1, 0x8, 0x10
@@ -330,10 +331,14 @@ class Tray:
         if ans != IDYES:
             return
         try:
-            upd.start_install(on_quit=self.quit)
+            upd.start_install(on_quit=self.request_quit)
             self.notify("Updating TapDeck", "Downloading v%s… TapDeck will restart automatically." % st["latest"])
         except Exception as e:
             self.notify("Update failed", str(e))
+
+    def request_quit(self):
+        """Thread-safe quit: posts WM_APP_QUIT so DestroyWindow runs on the window's owning thread."""
+        user32.PostMessageW(self.hwnd, WM_APP_QUIT, 0, 0)
 
     def quit(self):
         shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self._nid(0)))
@@ -349,6 +354,9 @@ class Tray:
             return 0
         if msg == self.msg_taskbar:  # Explorer restarted: put the icon back
             self._add()
+            return 0
+        if msg == WM_APP_QUIT:
+            self.quit()
             return 0
         if msg == WM_DESTROY:
             user32.PostQuitMessage(0)
@@ -389,7 +397,7 @@ def main():
         return
     threading.Thread(target=srv.serve_forever, name="http", daemon=True).start()
     tray = Tray(srv, srv.server_address[1])
-    server.ON_QUIT = tray.quit
+    server.ON_QUIT = tray.request_quit
     def _on_update(st):
         if paths.FROZEN:
             tray.notify("TapDeck v%s is available" % st["latest"],

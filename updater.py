@@ -76,13 +76,13 @@ class Updater:
         with self.lock:
             self.state.update(kw)
 
-    def check(self, force=False, silent=False):
+    def check(self, force=False, silent=False, _internal=False):
         with self.lock:
-            busy = self.state["state"] in ("downloading", "verifying", "installing")
+            busy = (not _internal) and self.state["state"] in ("downloading", "verifying", "installing")
             recent = self.state["checkedAt"] and (time.time() - self.state["checkedAt"] < 300)
             if busy or (not force and recent and self.state["state"] in ("available", "uptodate")):
                 return dict(self.state)
-            if not silent:
+            if not silent and not _internal:
                 self.state["state"] = "checking"
                 self.state["msg"] = "Checking GitHub for updates…"
         try:
@@ -160,8 +160,9 @@ class Updater:
         try:
             st = self.info()
             if not st["assetUrl"] or not is_newer(st["latest"], version.VERSION):
-                st = self.check(force=True)
-            if st["state"] != "available":
+                st = self.check(force=True, _internal=True)
+            if not is_newer(st["latest"], version.VERSION):
+                self._set(state="uptodate", progress=0, msg="TapDeck is already up to date (v%s)" % version.VERSION)
                 return
             url = st["assetUrl"]
             name = os.path.basename(st["assetName"] or ("TapDeck-Setup-%s.exe" % st["latest"]))
