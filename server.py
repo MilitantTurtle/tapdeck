@@ -587,6 +587,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"ok": ok, "msg": msg})
         if ep.startswith("setup") or ep == "qr":
             return self.api_setup(method, ep, q)
+        if ep == "update" or ep.startswith("update/"):
+            return self.api_update(method, ep)
         if ep.startswith("mic") or ep.startswith("sounds"):
             return self.api_mic(method, ep)
         if ep == "aida" and method == "GET":
@@ -905,6 +907,37 @@ def _api_setup(self, method, ep, q):
 
 
 Handler.api_setup = _api_setup
+
+
+# ---------------------------------------------------------------- self-updater (updater.py)
+UPDATER = None
+ON_QUIT = None  # set by tray.py so silent update exits cleanly
+
+
+def _updater():
+    global UPDATER
+    if UPDATER is None:
+        import updater
+        UPDATER = updater.Updater(DATA)
+    return UPDATER
+
+
+def _api_update(self, method, ep):
+    u = _updater()
+    if ep == "update" and method == "GET":
+        return self.send(200, u.info())
+    if ep == "update/check" and method == "POST":
+        return self.send(200, u.check(force=True))
+    if ep == "update/install" and method == "POST":
+        try:
+            st = u.start_install(on_quit=ON_QUIT)
+            return self.send(200, dict(st, ok=True))
+        except Exception as e:
+            return self.send(400, {"ok": False, "error": str(e)})
+    return self.err(404, "Unknown API")
+
+
+Handler.api_update = _api_update
 
 
 def save_icon(png):

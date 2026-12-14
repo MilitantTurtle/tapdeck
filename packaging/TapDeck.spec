@@ -11,7 +11,7 @@ a = Analysis(
     [os.path.join(ROOT, "tray.py")],
     pathex=[ROOT],
     datas=[(os.path.join(ROOT, "web"), "web"), (FFMPEG, "bin")],
-    hiddenimports=["server", "micfx", "discordcache", "vbcable", "netinfo", "startup", "appicons", "stats",
+    hiddenimports=["server", "micfx", "discordcache", "vbcable", "updater", "netinfo", "startup", "appicons", "stats",
                    "winactions", "defaults", "paths", "version", "qrcode.image.svg", "scipy.signal",
                    "pycaw.pycaw", "comtypes.stream"],
     excludes=["tkinter", "matplotlib", "PIL", "IPython", "pytest", "PyInstaller"],

@@ -35,7 +35,7 @@ NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 0x1, 0x2, 0x4, 0x10
 MF_STRING, MF_SEPARATOR, MF_GRAYED, MF_CHECKED, MF_POPUP = 0x0, 0x800, 0x1, 0x8, 0x10
 TPM_RIGHTBUTTON, TPM_RETURNCMD, TPM_BOTTOMALIGN = 0x2, 0x100, 0x20
 IMAGE_ICON, LR_LOADFROMFILE = 1, 0x10
-MB_ICONERROR, MB_OK = 0x10, 0x0
+MB_ICONERROR, MB_OK, MB_YESNO, MB_ICONINFO, IDYES = 0x10, 0x0, 0x4, 0x40, 6
 ERROR_ALREADY_EXISTS = 183
 WAIT_TIMEOUT = 0x102
 
@@ -116,7 +116,7 @@ def configured_port():
 
 
 def message_box(text, title="TapDeck", flags=MB_OK):
-    user32.MessageBoxW(None, text, title, flags)
+    return user32.MessageBoxW(None, text, title, flags)
 
 
 from netinfo import addresses  # noqa: E402  (after sys.path is set)
@@ -140,18 +140,18 @@ def copy_text(text):
 
 
 class Tray:
-    ID_OPEN, ID_COPY, ID_STARTUP, ID_DATA, ID_LOG, ID_RESTART, ID_QUIT, ID_MIXER, ID_MICON, ID_SETUP = range(1, 11)
+    ID_OPEN, ID_COPY, ID_STARTUP, ID_DATA, ID_LOG, ID_RESTART, ID_QUIT, ID_MIXER, ID_MICON, ID_SETUP, ID_UPDATE = range(1, 12)
     ID_OTHER = 100
 
     def __init__(self, srv, port):
         self.srv, self.port = srv, port
         self.hinst = kernel32.GetModuleHandleW(None)
+        self.msg_taskbar = user32.RegisterWindowMessageW("TaskbarCreated")
         self._proc = WNDPROC(self._wndproc)  # keep a reference: the window calls back into it
         wc = WNDCLASSW(lpfnWndProc=self._proc, hInstance=self.hinst, lpszClassName="TapDeckTray")
         user32.RegisterClassW(ctypes.byref(wc))
         # a normal (never shown) window, so it also hears "TaskbarCreated" when Explorer restarts
         self.hwnd = user32.CreateWindowExW(0, "TapDeckTray", "TapDeck", 0, 0, 0, 0, 0, None, None, self.hinst, None)
-        self.msg_taskbar = user32.RegisterWindowMessageW("TaskbarCreated")
         ico = os.path.join(paths.WEB, "icon.ico")
         cx = user32.GetSystemMetrics(49)  # SM_CXSMICON
         self.hicon = user32.LoadImageW(None, ico, IMAGE_ICON, cx, cx, LR_LOADFROMFILE)
@@ -198,6 +198,15 @@ class Tray:
                                "TapDeck Mic on")
         user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(m, MF_STRING, self.ID_SETUP, "Setup wizard...")
+        upd = self.updater()
+        ust = upd.info() if upd else {}
+        if ust.get("state") == "available" and ust.get("latest"):
+            upd_label = "Update to v%s..." % ust["latest"]
+        elif ust.get("state") in ("downloading", "verifying", "installing"):
+            upd_label = ust.get("msg") or "Updating..."
+        else:
+            upd_label = "Check for updates..."
+        user32.AppendMenuW(m, MF_STRING, self.ID_UPDATE, upd_label)
         user32.AppendMenuW(m, MF_STRING | (MF_CHECKED if startup.is_on() else 0), self.ID_STARTUP,
                            "Start with Windows")
         user32.AppendMenuW(m, MF_STRING, self.ID_DATA, "Open data folder")
@@ -222,6 +231,12 @@ class Tray:
         server = sys.modules.get("server")
         return getattr(server, "mic", None) if server else None
 
+    @staticmethod
+    def updater():
+        server = sys.modules.get("server")
+        fn = getattr(server, "_updater", None) if server else None
+        return fn() if fn else None
+
     def open_window(self, page, size="1060,900"):
         """A TapDeck page in its own app window (Edge --app), else the default browser."""
         url = self.url_local() + page
@@ -245,6 +260,8 @@ class Tray:
             self.open_mixer()
         elif cmd == self.ID_SETUP:
             self.open_setup()
+        elif cmd == self.ID_UPDATE:
+            threading.Thread(target=self._check_and_update, daemon=True).start()
         elif cmd == self.ID_MICON:
             mic = self.mic()
             mic.update({"enabled": not mic.s["enabled"]})
@@ -277,6 +294,46 @@ class Tray:
             self.quit()
         elif cmd == self.ID_QUIT:
             self.quit()
+
+    def _check_and_update(self):
+        upd = self.updater()
+        if not upd:
+            return
+        st = upd.info()
+        if st["state"] in ("downloading", "verifying", "installing"):
+            self.notify("Updating TapDeck", st.get("msg") or "Update in progress…")
+            return
+        if st["state"] != "available":
+            self.notify("TapDeck", "Checking for updates…")
+            st = upd.check(force=True)
+        if st["state"] == "error":
+            self.notify("Update check failed", st.get("msg") or "Couldn't reach GitHub.")
+            return
+        if st["state"] != "available":
+            self.notify("TapDeck", st.get("msg") or "TapDeck is up to date.")
+            return
+        if not paths.FROZEN:
+            ans = message_box(
+                "TapDeck v%s is available (you have v%s).\n\nOpen the GitHub release page?"
+                % (st["latest"], st["current"]),
+                "TapDeck update", MB_YESNO | MB_ICONINFO,
+            )
+            if ans == IDYES:
+                webbrowser.open(st["url"])
+            return
+        ans = message_box(
+            "TapDeck v%s is available (you have v%s).\n\nDownload and install it now? "
+            "TapDeck will restart automatically and keep all your settings and sounds."
+            % (st["latest"], st["current"]),
+            "TapDeck update", MB_YESNO | MB_ICONINFO,
+        )
+        if ans != IDYES:
+            return
+        try:
+            upd.start_install(on_quit=self.quit)
+            self.notify("Updating TapDeck", "Downloading v%s… TapDeck will restart automatically." % st["latest"])
+        except Exception as e:
+            self.notify("Update failed", str(e))
 
     def quit(self):
         shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self._nid(0)))
@@ -332,6 +389,12 @@ def main():
         return
     threading.Thread(target=srv.serve_forever, name="http", daemon=True).start()
     tray = Tray(srv, srv.server_address[1])
+    server.ON_QUIT = tray.quit
+    def _on_update(st):
+        if paths.FROZEN:
+            tray.notify("TapDeck v%s is available" % st["latest"],
+                        "Right-click the TapDeck tray icon and choose Update to v%s." % st["latest"])
+    server._updater().start_background(on_available=_on_update)
     if not server.settings.get("setupDone") or server.settings.get("setupResume"):  # first run or resuming after restart
         tray.open_setup()
     tray.run()

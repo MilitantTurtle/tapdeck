@@ -1329,8 +1329,53 @@
         h('div', { class: 'note', text: 'Use the arrows to change the order. Turn the whole bar off under Layout.' })),
       sec('PC stats', statsSel, aidaNote),
       sec('This deck', srvInfo, h('div', { class: 'note', text: 'Add to the iPad home screen from Safari\'s share button for a full-screen app. Long-press any key to edit it; tap the pencil to edit pages.' }),
-        h('button', { class: 'btn', style: 'margin-left:0', text: 'Reload', onclick: function () { location.reload(); } }),
-        h('button', { class: 'btn', text: 'Quick guide', onclick: function () { closeSheet(); startTour(0); } }))
+        h('div', { class: 'chips' },
+          h('button', { class: 'btn', style: 'margin-left:0', text: 'Reload', onclick: function () { location.reload(); } }),
+          h('button', { class: 'btn', text: 'Quick guide', onclick: function () { closeSheet(); startTour(0); } }),
+          MODE === 'ha' ? null : (function () {
+            var ub = h('button', { class: 'btn', text: 'Check for updates' }), uState = null;
+            function applyU(u) {
+              uState = u;
+              if (u && u.state === 'available' && u.latest) {
+                ub.className = 'btn primary';
+                ub.textContent = 'Update to v' + u.latest;
+              } else if (u && (u.state === 'downloading' || u.state === 'verifying' || u.state === 'installing')) {
+                ub.className = 'btn primary';
+                ub.disabled = true;
+                ub.textContent = u.msg || 'Updating…';
+              } else {
+                ub.className = 'btn';
+                ub.disabled = false;
+                ub.textContent = 'Check for updates' + (u && u.current ? ' (v' + u.current + ')' : '');
+              }
+            }
+            api('GET', 'update').then(applyU, function () {});
+            ub.addEventListener('click', function () {
+              if (uState && uState.state === 'available') {
+                if (!uState.frozen) { window.open(uState.url, '_blank'); return; }
+                if (!confirm('Update TapDeck to v' + uState.latest + ' now? TapDeck will restart automatically and keep all your settings and sounds.')) return;
+                ub.disabled = true;
+                api('POST', 'update/install').then(function (u) {
+                  applyU(u);
+                  toast('Downloading TapDeck v' + uState.latest + '…');
+                  var iv = setInterval(function () {
+                    api('GET', 'update').then(function (x) {
+                      applyU(x);
+                      if (x.msg) toast(x.msg, x.state === 'error');
+                      if (x.state === 'error' || x.state === 'uptodate') clearInterval(iv);
+                    }, function () { toast('TapDeck is restarting with the update…'); clearInterval(iv); });
+                  }, 800);
+                }, function (e) { ub.disabled = false; toast(e.message, true); });
+                return;
+              }
+              ub.disabled = true; ub.textContent = 'Checking…';
+              api('POST', 'update/check').then(function (u) {
+                applyU(u);
+                toast(u.msg || 'Checked', u.state === 'error');
+              }, function (e) { ub.disabled = false; ub.textContent = 'Check for updates'; toast(e.message, true); });
+            });
+            return ub;
+          })()))
     ];
     openSheet('Settings', body, null);
   }

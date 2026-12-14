@@ -656,6 +656,48 @@
   var guideBtn = $('#btn-guide');
   if (guideBtn) guideBtn.addEventListener('click', function () { showTour(0); });
 
+  // ------------------------------------------------------------------ update banner button
+  var updBtn = $('#btn-upd'), updInfo = null, updPoll = null;
+  function renderUpd(u) {
+    updInfo = u;
+    if (!updBtn || !u) return;
+    if (u.state === 'available' && u.latest) {
+      updBtn.className = 'small primary';
+      updBtn.disabled = false;
+      updBtn.textContent = 'Update to v' + u.latest;
+    } else if (u.state === 'downloading' || u.state === 'verifying' || u.state === 'installing') {
+      updBtn.className = 'small primary';
+      updBtn.disabled = true;
+      updBtn.textContent = u.state === 'downloading' && u.progress ? 'Downloading ' + u.progress + '%…' : (u.state === 'installing' ? 'Restarting…' : 'Updating…');
+    } else {
+      updBtn.className = 'small primary hidden';
+    }
+  }
+  function pollUpd() {
+    if (updPoll) clearInterval(updPoll);
+    updPoll = setInterval(function () {
+      api('GET', 'update', null, 5000).then(function (u) {
+        renderUpd(u);
+        if (u.msg) toast(u.msg, u.state === 'error');
+        if (u.state === 'error' || u.state === 'uptodate') { clearInterval(updPoll); updPoll = null; }
+      }, function () {
+        toast('TapDeck is restarting with the new version…');
+      });
+    }, 700);
+  }
+  if (updBtn) updBtn.addEventListener('click', function () {
+    if (!updInfo || updInfo.state !== 'available') return;
+    if (!updInfo.frozen) { window.open(updInfo.url, '_blank'); return; }
+    if (!confirm('Update TapDeck to v' + updInfo.latest + ' now?\n\nTapDeck will restart automatically and keep all your settings and sounds.')) return;
+    updBtn.disabled = true;
+    api('POST', 'update/install', null, 15000).then(function (u) {
+      renderUpd(u);
+      toast('Downloading TapDeck v' + updInfo.latest + '…');
+      pollUpd();
+    }, function (e) { updBtn.disabled = false; toast(e.message, true); });
+  });
+  api('GET', 'update', null, 5000).then(renderUpd, function () {});
+
   load().then(function () {
     if (/[?&]tour=1\b/.test(location.search)) showTour(0);
   });
