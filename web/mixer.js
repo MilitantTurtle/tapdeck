@@ -520,9 +520,150 @@
     try { localStorage.setItem('td-sounds-collapsed', soundsCollapsed ? '1' : '0'); } catch (e) { /* private mode */ }
     updateSoundsToggle((info && info.sounds ? info.sounds : []).length);
   });
+  var openTrimFile = '', trimCleanup = null;
+  function closeTrimmer() {
+    openTrimFile = '';
+    if (trimCleanup) { trimCleanup(); trimCleanup = null; }
+    var ex = $('.trim-box');
+    if (ex && ex.parentNode) ex.parentNode.removeChild(ex);
+  }
+  function openTrimmer(s, rowEl) {
+    if (openTrimFile === s.file) { closeTrimmer(); return; }
+    closeTrimmer();
+    openTrimFile = s.file;
+    var box = h('div', { class: 'trim-box' }, h('div', { class: 'note', text: 'Loading waveform…' }));
+    if (rowEl.nextSibling) rowEl.parentNode.insertBefore(box, rowEl.nextSibling);
+    else rowEl.parentNode.appendChild(box);
+    api('GET', 'sounds/peaks?file=' + encodeURIComponent(s.file), null, 30000).then(function (d) {
+      if (openTrimFile !== s.file) return;
+      var dur = Math.max(0.05, d.duration || 0.05), peaks = d.peaks || [];
+      var tS = d.start !== null && d.start !== undefined ? Math.max(0, Math.min(dur - 0.05, +d.start)) : 0;
+      var tE = d.end !== null && d.end !== undefined ? Math.max(tS + 0.05, Math.min(dur, +d.end)) : dur;
+      var cvs = h('canvas');
+      var inS = h('input', { type: 'number', min: '0', max: String(dur), step: '0.05', value: tS.toFixed(2) });
+      var inE = h('input', { type: 'number', min: '0', max: String(dur), step: '0.05', value: tE.toFixed(2) });
+      var tinfo = h('span', { class: 'tinfo' });
+      function fmt(x) { return (Math.round(x * 100) / 100).toFixed(2) + 's'; }
+      function syncText() {
+        inS.value = (Math.round(tS * 100) / 100).toFixed(2);
+        inE.value = (Math.round(tE * 100) / 100).toFixed(2);
+        tinfo.textContent = 'Kept: ' + fmt(Math.max(0, tE - tS)) + ' of ' + fmt(dur);
+      }
+      function drawWave() {
+        var dpr = window.devicePixelRatio || 1;
+        var w = cvs.clientWidth || 400, ch = cvs.clientHeight || 68;
+        if (cvs.width !== Math.round(w * dpr) || cvs.height !== Math.round(ch * dpr)) {
+          cvs.width = Math.round(w * dpr); cvs.height = Math.round(ch * dpr);
+        }
+        var ctx = cvs.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, ch);
+        var x1 = (tS / dur) * w, x2 = (tE / dur) * w;
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+        ctx.fillRect(x1, 0, Math.max(1, x2 - x1), ch);
+        var n = peaks.length || 1, bw = w / n;
+        for (var i = 0; i < n; i++) {
+          var bx = i * bw, frac = (i + 0.5) / n, inside = (frac * dur) >= tS && (frac * dur) <= tE;
+          var bh = Math.max(2, (peaks[i] / 100) * (ch - 14));
+          ctx.fillStyle = inside ? '#38bdf8' : '#39414a';
+          ctx.fillRect(bx, (ch - bh) / 2, Math.max(1, bw - 0.6), bh);
+        }
+        // Start handle (green) and End handle (amber)
+        ctx.fillStyle = '#22c55e';
+        ctx.fillRect(Math.max(0, x1 - 1.5), 0, 3, ch);
+        ctx.fillRect(Math.max(0, x1 - 5), 0, 10, 9);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(Math.min(w - 3, x2 - 1.5), 0, 3, ch);
+        ctx.fillRect(Math.min(w - 10, x2 - 5), 0, 10, 9);
+      }
+      var drag = null;
+      function clientX(ev) { return ev.touches && ev.touches.length ? ev.touches[0].clientX : ev.clientX; }
+      function posToTime(ev) {
+        var r = cvs.getBoundingClientRect();
+        var f = Math.max(0, Math.min(1, (clientX(ev) - r.left) / Math.max(1, r.width)));
+        return f * dur;
+      }
+      function startDrag(ev) {
+        ev.preventDefault();
+        var t = posToTime(ev);
+        drag = Math.abs(t - tS) <= Math.abs(t - tE) ? 's' : 'e';
+        moveDrag(ev);
+      }
+      function moveDrag(ev) {
+        if (!drag) return;
+        if (ev.cancelable) ev.preventDefault();
+        var t = posToTime(ev);
+        if (drag === 's') tS = Math.max(0, Math.min(tE - 0.05, t));
+        else tE = Math.min(dur, Math.max(tS + 0.05, t));
+        syncText(); drawWave();
+      }
+      function endDrag() { drag = null; }
+      cvs.addEventListener('mousedown', startDrag);
+      window.addEventListener('mousemove', moveDrag);
+      window.addEventListener('mouseup', endDrag);
+      cvs.addEventListener('touchstart', startDrag);
+      window.addEventListener('touchmove', moveDrag);
+      window.addEventListener('touchend', endDrag);
+      trimCleanup = function () {
+        window.removeEventListener('mousemove', moveDrag);
+        window.removeEventListener('mouseup', endDrag);
+        window.removeEventListener('touchmove', moveDrag);
+        window.removeEventListener('touchend', endDrag);
+      };
+      inS.addEventListener('change', function () {
+        var v = parseFloat(inS.value);
+        if (!isNaN(v)) tS = Math.max(0, Math.min(tE - 0.05, v));
+        syncText(); drawWave();
+      });
+      inE.addEventListener('change', function () {
+        var v = parseFloat(inE.value);
+        if (!isNaN(v)) tE = Math.min(dur, Math.max(tS + 0.05, v));
+        syncText(); drawWave();
+      });
+      box.innerHTML = '';
+      add(box, [
+        cvs,
+        h('div', { class: 'trim-ctl' },
+          h('label', { text: 'Start' }), inS,
+          h('label', { text: 'End' }), inE,
+          tinfo),
+        h('div', { class: 'trim-btns' },
+          h('button', { class: 'small', text: '▶ Preview (me only)', title: 'Plays only the selected part on your speakers (not sent to Discord)', onclick: function () {
+            api('POST', 'sounds/preview', { file: s.file, start: tS, end: tE }).then(null, function (e) { toast(e.message, true); });
+          } }),
+          h('button', { class: 'small', text: '■ Stop', onclick: function () { api('POST', 'sounds/stop'); } }),
+          h('button', { class: 'small primary', text: 'Save trim', onclick: function () {
+            var full = tS <= 0.01 && tE >= dur - 0.01;
+            var body = full ? { file: s.file, clearTrim: true } : { file: s.file, start: +tS.toFixed(3), end: +tE.toFixed(3) };
+            api('PUT', 'sounds/meta', body).then(function (r) {
+              info.sounds = r.sounds;
+              closeTrimmer();
+              drawSounds();
+              toast(full ? 'Trim reset to full sound' : 'Saved trim (' + fmt(tS) + ' – ' + fmt(tE) + ')');
+            }, function (e) { toast(e.message, true); });
+          } }),
+          s.trimmed ? h('button', { class: 'small', text: 'Reset', onclick: function () {
+            api('PUT', 'sounds/meta', { file: s.file, clearTrim: true }).then(function (r) {
+              info.sounds = r.sounds;
+              closeTrimmer();
+              drawSounds();
+              toast('Trim reset to full sound');
+            }, function (e) { toast(e.message, true); });
+          } }) : null,
+          h('button', { class: 'small', text: 'Close', onclick: closeTrimmer })),
+        h('div', { class: 'note', style: 'margin:6px 0 0', text: 'Drag the green (start) and amber (end) handles on the waveform. Trimming is non-destructive — click Reset anytime to restore the full sound.' })
+      ]);
+      syncText();
+      setTimeout(drawWave, 0);
+    }, function (e) {
+      box.innerHTML = '';
+      add(box, h('div', { class: 'note', style: 'color:#ffb4b4', text: e.message }));
+    });
+  }
   function drawSounds() {
     var box = $('#sounds'), list = info.sounds || [];
     soundsKey = JSON.stringify(list);
+    openTrimFile = '';
     box.innerHTML = '';
     updateSoundsToggle(list.length);
     if (!list.length) { add(box, h('div', { class: 'note', text: 'No sounds yet. Add wav, mp3, ogg, flac, opus or m4a files.' })); return; }
@@ -538,15 +679,19 @@
         api('PUT', 'sounds/meta', { file: s.file, vol: +r.value }).then(function (x) { info.sounds = x.sounds; soundsKey = JSON.stringify(x.sounds); },
           function (e) { toast(e.message, true); });
       });
-      add(box, h('div', { class: 'snd', 'data-file': s.file },
+      var rowEl = h('div', { class: 'snd', 'data-file': s.file },
         h('button', { class: 'play', text: '▶', title: 'Play', onclick: function () {
           api('POST', 'sounds/play', { file: s.file }).then(null, function (e) { toast(e.message, true); });
         } }),
         name, r, v,
+        h('button', { class: 'small trim-btn' + (s.trimmed ? ' on' : ''), text: '✂', title: s.trimmed ? 'Trimmed (click to adjust or reset)' : 'Trim start/end of this sound', onclick: function () {
+          openTrimmer(s, rowEl);
+        } }),
         h('button', { class: 'small danger', text: '✕', title: 'Delete (moved to sounds\\deleted)', onclick: function () {
           if (!confirm('Delete "' + s.name + '"? (The file is moved to the sounds\\deleted folder.)')) return;
           api('POST', 'sounds/delete', { file: s.file }).then(function (x) { info.sounds = x.sounds; drawSounds(); }, function (e) { toast(e.message, true); });
-        } })));
+        } }));
+      add(box, rowEl);
     });
   }
   function upload(files) {
@@ -624,7 +769,7 @@
       }
       if (first || full) { drawMicPresets(); drawPresets(); drawClean(); drawFx(); drawVoice(); drawDevices(); drawMonitor(); drawSoundCtl(); }
       var editingName = document.activeElement && document.activeElement.closest && document.activeElement.closest('.snd');
-      if (JSON.stringify(r.sounds) !== soundsKey && !editingName) drawSounds();
+      if (JSON.stringify(r.sounds) !== soundsKey && !editingName && !openTrimFile) drawSounds();
     }, function (e) { $('#status').className = 'status bad'; $('#status').textContent = e.message; });
   }
   $('#sw-on').addEventListener('click', function () {

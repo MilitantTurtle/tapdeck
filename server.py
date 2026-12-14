@@ -590,7 +590,7 @@ class Handler(BaseHTTPRequestHandler):
         if ep == "update" or ep.startswith("update/"):
             return self.api_update(method, ep)
         if ep.startswith("mic") or ep.startswith("sounds"):
-            return self.api_mic(method, ep)
+            return self.api_mic(method, ep, q)
         if ep == "aida" and method == "GET":
             r = stats.raw_aida()
             return self.send(200, {"source": r["source"], "items": [
@@ -674,7 +674,7 @@ def _win_mic():
         return None
 
 
-def _api_mic(self, method, ep):
+def _api_mic(self, method, ep, q=None):
     if ep == "mic" and method == "GET":
         return self.send(200, mic_info())
     if ep == "mic/levels" and method == "GET":
@@ -695,6 +695,13 @@ def _api_mic(self, method, ep):
         return self.send(200, {"ok": True, "mic": wa.audio("set", mic=True, value=float(self.body().get("value", 0)))})
     if ep == "sounds/play" and method == "POST":
         return self.send(200, {"ok": True, "msg": mic.play(self.body().get("file", ""))})
+    if ep == "sounds/peaks" and method == "GET":
+        f = ((q or {}).get("file") or [""])[0]
+        return self.send(200, mic.sound_peaks(f))
+    if ep == "sounds/preview" and method == "POST":
+        b = self.body()
+        mic.preview_sound(b.get("file", ""), b.get("start"), b.get("end"))
+        return self.send(200, {"ok": True})
     if ep == "sounds/stop" and method == "POST":
         mic.stop_sounds()
         return self.send(200, {"ok": True})
@@ -707,7 +714,7 @@ def _api_mic(self, method, ep):
         b = self.body()
         f = b.get("file", "")
         old = next((x["name"] for x in mic.sounds() if x["file"] == f), None)
-        mic.set_sound(f, b.get("name"), b.get("vol"))
+        mic.set_sound(f, b.get("name"), b.get("vol"), b.get("start"), b.get("end"), bool(b.get("clearTrim")))
         if b.get("name") is not None and old is not None:
             new = next((x["name"] for x in mic.sounds() if x["file"] == f), old)
             sound_keys(f, lambda k: k.__setitem__("label", new) if k.get("label") == old else None)

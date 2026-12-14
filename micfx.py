@@ -1116,7 +1116,9 @@ class MicEngine:
                 continue
             m = meta.get(f) or {}
             out.append({"file": f, "name": m.get("name") or os.path.splitext(f)[0],
-                        "vol": m.get("vol", 100), "size": os.path.getsize(p)})
+                        "vol": m.get("vol", 100), "size": os.path.getsize(p),
+                        "start": m.get("start"), "end": m.get("end"),
+                        "trimmed": m.get("start") is not None or m.get("end") is not None})
         return out
 
     @staticmethod
@@ -1162,7 +1164,29 @@ class MicEngine:
             out[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
         return out
 
-    def _decode(self, path):
+    @staticmethod
+    def _slice_audio(data, start_s=None, end_s=None):
+        """Slice float32 stereo audio to [start_s, end_s] seconds with 2 ms edge fades to prevent clicks."""
+        n = len(data)
+        if not n:
+            return data
+        s_idx = max(0, min(n, int(round(float(start_s) * RATE)))) if start_s is not None else 0
+        e_idx = max(0, min(n, int(round(float(end_s) * RATE)))) if end_s is not None else n
+        if e_idx <= s_idx:
+            return data[:0]
+        if s_idx == 0 and e_idx == n:
+            return data
+        out = np.ascontiguousarray(data[s_idx:e_idx].copy())
+        fade = min(len(out) // 2, int(0.002 * RATE))
+        if fade > 1:
+            if s_idx > 0:
+                out[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
+            if e_idx < n:
+                out[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)[:, None]
+        return out
+
+    def _decode_raw(self, path):
+        """Decode an audio file into a 48 kHz stereo float32 array without trimming."""
         try:
             data, sr = sf.read(path, dtype="float32", always_2d=True, frames=MAX_SOUND_S * 192000)
         except Exception as e:
@@ -1174,8 +1198,7 @@ class MicEngine:
                                 "-ar", str(RATE), "-"], capture_output=True, timeout=60, creationflags=CREATE_NO_WINDOW)
             if r.returncode or not r.stdout:
                 raise RuntimeError("ffmpeg couldn't read %s" % os.path.basename(path))
-            data = np.frombuffer(r.stdout, np.float32).reshape(-1, 2).copy()
-            return self._trim_start(data) if self.s.get("trimSilence") else data
+            return np.frombuffer(r.stdout, np.float32).reshape(-1, 2).copy()
         if data.shape[1] == 1:
             data = np.repeat(data, 2, axis=1)
         elif data.shape[1] > 2:
@@ -1185,7 +1208,13 @@ class MicEngine:
             src = np.arange(len(data))
             t = np.linspace(0, len(data) - 1, n)
             data = np.stack([np.interp(t, src, data[:, c]) for c in range(2)], axis=1).astype(np.float32)
-        data = np.ascontiguousarray(data[:MAX_SOUND_S * RATE])
+        return np.ascontiguousarray(data[:MAX_SOUND_S * RATE])
+
+    def _decode(self, path, name=None):
+        data = self._decode_raw(path)
+        m = (self.s["sounds"].get(name) or {}) if name else {}
+        if m.get("start") is not None or m.get("end") is not None:
+            return self._slice_audio(data, m.get("start"), m.get("end"))
         return self._trim_start(data) if self.s.get("trimSilence") else data
 
     def _get(self, f):
@@ -1196,7 +1225,7 @@ class MicEngine:
         c = self.cache.get(f)
         if c and c[0] == mt:
             return c[1]
-        data = self._decode(p)
+        data = self._decode(p, f)
         self.cache[f] = (mt, data)
         if f in self.cache_order:
             self.cache_order.remove(f)
@@ -1204,6 +1233,49 @@ class MicEngine:
         while sum(len(v[1]) for v in self.cache.values()) > CACHE_FRAMES and len(self.cache_order) > 1:
             self.cache.pop(self.cache_order.pop(0), None)
         return data
+
+    def sound_peaks(self, f, bins=220):
+        """Return waveform peaks (0..100), full duration (s), and current trim bounds for the trimmer UI."""
+        if not HAVE:
+            raise RuntimeError(WHY)
+        p = os.path.join(self.dir, f)
+        if os.path.basename(f) != f or not os.path.isfile(p):
+            raise RuntimeError("No sound called %s" % f)
+        data = self._decode_raw(p)
+        n = len(data)
+        dur = n / float(RATE)
+        if n == 0:
+            peaks = [0] * bins
+        else:
+            mono = np.max(np.abs(data), axis=1)
+            idx = np.linspace(0, n, bins + 1, dtype=int)
+            raw = [float(mono[idx[i]:max(idx[i] + 1, idx[i + 1])].max()) for i in range(bins)]
+            mx = max(raw) or 1.0
+            peaks = [int(round(v / mx * 100)) for v in raw]
+        m = self.s["sounds"].get(f) or {}
+        return {"file": f, "duration": round(dur, 3), "peaks": peaks,
+                "start": m.get("start"), "end": m.get("end")}
+
+    def preview_sound(self, f, start=None, end=None):
+        """Play a trimmed slice on local speakers ONLY (never sent to Discord) for auditioning edits."""
+        if not HAVE:
+            raise RuntimeError(WHY)
+        p = os.path.join(self.dir, f)
+        if os.path.basename(f) != f or not os.path.isfile(p):
+            raise RuntimeError("No sound called %s" % f)
+        data = self._decode_raw(p)
+        s_val = float(start) if start is not None and str(start).strip() != "" else None
+        e_val = float(end) if end is not None and str(end).strip() != "" else None
+        clipped = self._slice_audio(data, s_val, e_val)
+        if not len(clipped):
+            raise ValueError("Selected trim range is empty")
+        self.mix_local.stop("__preview__")
+        if self.local is None:
+            self._call(lambda: self._open_local_if_needed(force=True), timeout=10)
+        if self.local is None:
+            raise RuntimeError(self.local_err or "Your speakers won't open")
+        self.mix_local.add(Voice("__preview__", clipped))
+        return None
 
     def play(self, f):
         if not HAVE:
@@ -1416,7 +1488,7 @@ class MicEngine:
         log.info("YouTube sound added: %s (%s)", f, url)
         return {"file": f, "name": nice}
 
-    def set_sound(self, f, name=None, vol=None):
+    def set_sound(self, f, name=None, vol=None, start=None, end=None, clear_trim=False):
         with self.lock:
             if f not in [s["file"] for s in self.sounds()]:
                 raise ValueError("No sound called %s" % f)
@@ -1425,6 +1497,20 @@ class MicEngine:
                 m["name"] = str(name).strip()[:60]
             if vol is not None:
                 m["vol"] = max(0, min(300, int(vol)))
+            if clear_trim:
+                m.pop("start", None)
+                m.pop("end", None)
+                self.cache.pop(f, None)
+            elif start is not None or end is not None:
+                s_val = round(max(0.0, float(start)), 3) if start is not None else m.get("start")
+                e_val = round(max(0.0, float(end)), 3) if end is not None else m.get("end")
+                if s_val is not None and e_val is not None and e_val <= s_val + 0.02:
+                    raise ValueError("End time must be after Start time")
+                if s_val is not None:
+                    m["start"] = s_val
+                if e_val is not None:
+                    m["end"] = e_val
+                self.cache.pop(f, None)
             self._save()
 
     def rename_sound_files(self):
