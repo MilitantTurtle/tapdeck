@@ -711,7 +711,8 @@ def setup_info():
     addrs = [{"name": n, "ip": ip, "url": "http://%s:%d" % (ip, port)} for n, ip in netinfo.addresses()]
     dev = mic.devices() if micfx.HAVE else {}
     st = mic.status()
-    return {"setupDone": bool(settings.get("setupDone")), "firstRun": FIRST_RUN, "port": port, "addresses": addrs,
+    return {"setupDone": bool(settings.get("setupDone")), "setupStep": settings.get("setupStep") or "",
+            "setupResume": bool(settings.get("setupResume")), "firstRun": FIRST_RUN, "port": port, "addresses": addrs,
             "startup": startup.is_on(), "frozen": paths.FROZEN, "dataDir": DATA,
             "tablet": dict(LAST_TABLET, ago=round(time.time() - LAST_TABLET["t"])) if LAST_TABLET else None,
             "ha": ha.ready(), "haUrl": settings.get("haUrl", ""),
@@ -743,7 +744,31 @@ def _api_setup(self, method, ep, q):
     if ep == "setup/vbcable" and method == "POST":
         if not micfx.HAVE:
             return self.send(200, {"ok": False, "error": micfx.WHY})
+        settings["setupStep"] = "mic"
+        settings["setupResume"] = True
+        save_json(SETTINGS_PATH, settings)
+        startup.set_resume_once(True)
         _vb().start()
+        return self.send(200, {"ok": True})
+    if ep == "setup/step" and method == "POST":
+        b = self.body()
+        step = str(b.get("step") or "").strip()[:30]
+        if step:
+            settings["setupStep"] = step
+        if b.get("clearResume"):
+            settings["setupResume"] = False
+            startup.set_resume_once(False)
+        save_json(SETTINGS_PATH, settings)
+        return self.send(200, {"ok": True})
+    if ep == "setup/restartpc" and method == "POST":
+        settings["setupStep"] = "mic"
+        settings["setupResume"] = True
+        save_json(SETTINGS_PATH, settings)
+        startup.set_resume_once(True)
+        import subprocess
+        subprocess.Popen(["shutdown", "/r", "/t", "5", "/c",
+                          "Restarting to finish VB-CABLE setup. TapDeck will resume after sign-in."],
+                         creationflags=0x08000000)
         return self.send(200, {"ok": True})
     if ep == "setup/usecable" and method == "POST":
         if not micfx.HAVE:
@@ -755,7 +780,10 @@ def _api_setup(self, method, ep, q):
                                "setup": setup_info()})
     if ep == "setup/done" and method == "POST":
         settings["setupDone"] = True
+        settings["setupStep"] = ""
+        settings["setupResume"] = False
         save_json(SETTINGS_PATH, settings)
+        startup.set_resume_once(False)
         return self.send(200, {"ok": True})
     return self.err(404, "Unknown API")
 

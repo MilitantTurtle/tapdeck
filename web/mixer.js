@@ -603,6 +603,56 @@
     }, 1500);
   });
   $('#btn-fx').addEventListener('click', function () { if (!S) return; S.bypass = !S.bypass; patch({ bypass: S.bypass }); drawStatus(); });
-  load();
+
+  // ------------------------------------------------------------------ guided tour (?tour=1 or ? Guide button)
+  var TOUR = [
+    { el: '#card-levels', title: 'Levels & main switch', text: 'Use the big switch at top-left to turn TapDeck Mic on or off. Talk normally so the Microphone bar hits yellow; the white line shows where the noise gate opens.' },
+    { el: '#card-mpresets', title: 'My mic presets', text: 'Once you like how your mic sounds, save your Clean-up and Effects settings here under a name (e.g. "Desk" or "Headset") — you can even switch presets from a deck key.' },
+    { el: '#card-clean', title: 'Clean-up filters', text: 'These run first and stay on even if Effects are bypassed. Low cut removes desk rumble; Find whine removes steady USB hum after 3 seconds of silence; Noise reduction cuts fan hiss.' },
+    { el: '#card-fx', title: 'Effects & quick presets', text: 'Start with Natural, Boosted or Broadcast. Gain boosts quiet mics, Gate silences background noise between sentences, Compressor/Normaliser even out loudness, and Limiter prevents clipping.' },
+    { el: '#card-sounds', title: 'Soundboard', text: 'Drop audio files here or click Import from Discord. Set separate To Discord / To me volumes, rename sounds, click Rename files to match if you want clean filenames, and Put new sounds on the deck.' },
+    { el: '#card-voice', title: 'Voice changer', text: 'Try built-in voice presets or tweak Pitch, Echo, Grit and Radio. Save your own favourites and click Add a Voice changer page to the deck to switch voices from your tablet.' },
+    { el: '#card-devs', title: 'Devices', text: 'Pick your microphone and virtual cable here. The note underneath shows the exact Input Device name to choose in Discord > Voice & Video.' },
+    { el: '#card-mon', title: 'Hear myself', text: 'Switch this on while wearing headphones to hear your processed voice and voice changer live (avoid speakers or it will feed back).' }
+  ];
+  var tourIdx = -1;
+  function clearTourHi() {
+    Array.prototype.forEach.call(document.querySelectorAll('.tour-hi'), function (el) { el.classList.remove('tour-hi'); });
+  }
+  function closeTour() {
+    tourIdx = -1;
+    clearTourHi();
+    var box = $('#tour');
+    if (box) box.className = 'hidden';
+    if (location.search.indexOf('tour=') >= 0 && window.history && history.replaceState) {
+      history.replaceState(null, '', location.pathname);
+    }
+  }
+  function showTour(i) {
+    tourIdx = Math.max(0, Math.min(TOUR.length - 1, i));
+    clearTourHi();
+    var step = TOUR[tourIdx], target = $(step.el), box = $('#tour');
+    if (target) {
+      target.classList.add('tour-hi');
+      try { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { target.scrollIntoView(); }
+    }
+    box.className = '';
+    box.innerHTML = '';
+    var last = tourIdx === TOUR.length - 1;
+    add(box, [
+      h('div', { class: 'th' }, h('b', { text: step.title }), h('span', { text: (tourIdx + 1) + ' of ' + TOUR.length })),
+      h('p', { text: step.text }),
+      h('div', { class: 'ta' },
+        h('div', { class: 'left' }, h('button', { class: 'small', style: 'margin:0', text: 'Skip', onclick: closeTour })),
+        tourIdx > 0 ? h('button', { class: 'small', text: 'Back', onclick: function () { showTour(tourIdx - 1); } }) : null,
+        h('button', { class: 'small primary', text: last ? 'Done' : 'Next', onclick: function () { if (last) closeTour(); else showTour(tourIdx + 1); } }))
+    ]);
+  }
+  var guideBtn = $('#btn-guide');
+  if (guideBtn) guideBtn.addEventListener('click', function () { showTour(0); });
+
+  load().then(function () {
+    if (/[?&]tour=1\b/.test(location.search)) showTour(0);
+  });
   setInterval(function () { if (!document.hidden && !patchT && !Object.keys(pending).length) load(); }, 3000);
 })();

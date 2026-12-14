@@ -82,6 +82,15 @@
   .vbtn { min-width: 92px; }
   .vbtn.on { background: #0e6a8f; border-color: #1688b5; }
   input.hz { width: 90px; font-size: 16px; padding: 3px 6px; margin-right: 6px; }
+  .tour-hi { border-color: var(--acc) !important; box-shadow: 0 0 0 2px rgba(56, 189, 248, .35); }
+  #tour { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); width: 520px; max-width: calc(100% - 24px); background: #1a222b; border: 2px solid var(--acc); border-radius: 12px; padding: 14px 16px; box-shadow: 0 10px 30px rgba(0, 0, 0, .55); z-index: 50; }
+  #tour .th { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+  #tour .th b { font-size: 15px; }
+  #tour .th span { color: var(--mut); font-size: 12px; }
+  #tour p { margin: 0 0 10px; font-size: 13.5px; color: #cfd6dd; }
+  #tour .ta { display: flex; align-items: center; justify-content: flex-end; }
+  #tour .ta .left { flex: 1; }
+  #tour .ta button { margin: 0 0 0 6px; }
 </style>
 </head>
 <body>
@@ -90,11 +99,12 @@
     <button class="sw" id="sw-on" aria-label="TapDeck Mic on/off"></button>
     <div class="status" id="status">Loading…</div>
     <button id="btn-fx" class="small">Effects: on</button>
+    <button id="btn-guide" class="small" title="Step-by-step walkthrough of the mixer settings">? Guide</button>
   </div>
   <div id="help" class="help hidden"></div>
   <div class="cols">
     <div class="col">
-      <div class="card">
+      <div class="card" id="card-levels">
         <h2>Levels</h2>
         <div class="row"><label>Microphone</label><div class="grow"><div class="meter" id="m-in"><span></span><i id="m-thr"></i></div></div><div class="val" id="v-in"></div></div>
         <div class="row"><label>Gate</label><div class="grow"><span class="dot" id="m-gate"></span> <span class="note" id="v-gate"></span></div></div>
@@ -103,42 +113,43 @@
         <div class="row"><label>To Discord</label><div class="grow"><div class="meter" id="m-out"><span></span></div></div><div class="val" id="v-out"></div></div>
         <div class="note">Talk normally: the microphone bar should reach the yellow now and then. The white line is the noise gate's threshold.</div>
       </div>
-      <div class="card">
+      <div class="card" id="card-mpresets">
         <h2>My mic presets</h2>
         <div id="mpresets"></div>
       </div>
-      <div class="card">
+      <div class="card" id="card-clean">
         <h2>Clean-up</h2>
         <div id="clean"></div>
       </div>
-      <div class="card">
+      <div class="card" id="card-fx">
         <h2>Effects</h2>
         <div class="chips" id="presets" style="margin-bottom:6px"></div>
         <div id="fx"></div>
       </div>
     </div>
     <div class="col">
-      <div class="card">
+      <div class="card" id="card-sounds">
         <h2>Soundboard</h2>
         <div id="snd-ctl"></div>
         <div id="drop" class="drop">Drop sound files here, or <label class="upload"><button class="small" style="margin:0">choose files…</button><input type="file" id="file" multiple accept="audio/*,.wav,.mp3,.ogg,.opus,.flac,.m4a"></label></div>
         <button type="button" id="snd-toggle" class="snd-toggle hidden"></button>
         <div id="sounds"></div>
       </div>
-      <div class="card">
+      <div class="card" id="card-voice">
         <h2>Voice changer</h2>
         <div id="voice"></div>
       </div>
-      <div class="card">
+      <div class="card" id="card-devs">
         <h2>Devices</h2>
         <div id="devs"></div>
       </div>
-      <div class="card">
+      <div class="card" id="card-mon">
         <h2>Hear myself</h2>
         <div id="mon"></div>
       </div>
     </div>
   </div>
+  <div id="tour" class="hidden"></div>
   <div id="toast"></div>
   <script src="/mixer.js?v={{v}}"></script>
 </body>

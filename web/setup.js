@@ -1,4 +1,4 @@
-/* TapDeck setup wizard: tablet, microphone & Discord (VB-CABLE), Home Assistant, start with Windows. */
+/* TapDeck setup wizard: tablet, microphone & Discord (VB-CABLE), mixer guide, TapDeck guide, Home Assistant, start with Windows. */
 (function () {
   'use strict';
   function $(s) { return document.querySelector(s); }
@@ -43,12 +43,24 @@
   function short(n) { return String(n || '').replace(/\(\d+- /, '(').replace(/\s+\)/g, ')').replace(/\s+/g, ' ').trim(); }
   function status(kind, text) { return h('div', { class: 'status ' + (kind || '') }, h('span', { class: 'dot' }), h('div', null, text)); }
 
-  var info = null, step = 0, timers = [], opened = Date.now() / 1000;
-  var STEPS = [welcome, tablet, mic, homeAssistant, finish];
+  var info = null, step = 0, timers = [], opened = Date.now() / 1000, resumedSession = false;
+  var STEPS = [welcome, tablet, mic, mixerGuide, deckGuide, homeAssistant, finish];
+  var STEP_IDS = ['welcome', 'tablet', 'mic', 'mixer', 'deck', 'ha', 'finish'];
+
   function every(fn, ms) { fn(); timers.push(setInterval(fn, ms)); }
-  function go(i) {
+  function saveStep(idx, clearResume) {
+    if (!info || (info.setupDone && !info.setupResume)) return;
+    var body = { step: STEP_IDS[idx] };
+    if (clearResume) { body.clearResume = true; info.setupResume = false; }
+    api('POST', 'setup/step', body).then(null, function () {});
+  }
+  function go(i, initial) {
     timers.forEach(clearInterval); timers = [];
     step = Math.max(0, Math.min(STEPS.length - 1, i));
+    if (!initial) {
+      var leavingMic = info && info.setupResume && STEP_IDS[step] !== 'mic';
+      saveStep(step, leavingMic);
+    }
     var dots = $('#steps');
     dots.innerHTML = '';
     STEPS.forEach(function (s, k) { add(dots, h('span', { class: k === step ? 'on' : k < step ? 'done' : '' })); });
@@ -61,7 +73,7 @@
     opts = opts || {};
     add(page, h('div', { class: 'nav' },
       h('div', { class: 'left' }, step > 0 ? h('button', { text: 'Back', onclick: function () { go(step - 1); } }) : null),
-      opts.skip ? h('button', { text: opts.skip, onclick: function () { go(step + 1); } }) : null,
+      opts.skip ? h('button', { text: opts.skip, onclick: opts.onSkip || function () { go(step + 1); } }) : null,
       h('button', { class: 'primary', text: opts.next || 'Next', onclick: opts.onNext || function () { go(step + 1); } })));
   }
   function refresh() { return api('GET', 'setup').then(function (r) { info = r; return r; }); }
@@ -71,10 +83,12 @@
     add(page, [
       h('h2', { text: 'Welcome!' }),
       h('p', { class: 'lead', text: 'TapDeck turns a tablet or phone into a touch control panel for this PC: media keys, volume, apps, a soundboard, your smart home and more.' }),
-      h('p', { text: 'This takes about two minutes. You can skip anything optional and come back later from the TapDeck icon in the taskbar tray (Setup wizard).' }),
+      h('p', { text: 'This takes a couple of minutes. Everything optional has a Skip button, and you can open this wizard again anytime from the TapDeck icon in the taskbar tray (Setup wizard).' }),
       h('ul', null,
         h('li', { text: 'Connect your tablet' }),
         h('li', { text: 'Microphone and soundboard for Discord (optional)' }),
+        h('li', { text: 'Quick guide to the Mixer settings (optional)' }),
+        h('li', { text: 'Quick guide to navigating and editing TapDeck (optional)' }),
         h('li', { text: 'Home Assistant (optional)' }),
         h('li', { text: 'Start with Windows' }))
     ]);
@@ -137,27 +151,64 @@
     }
     var cableBox = h('div'), micBox = h('div', { class: 'sub' });
     add(page, [cableBox, micBox]);
+    function restartPc(btn) {
+      if (!confirm('Save any open work first.\n\nRestart Windows now? TapDeck will open back up right here after you sign in.')) return;
+      btn.disabled = true;
+      btn.textContent = 'Restarting Windows…';
+      api('POST', 'setup/restartpc').then(function () {
+        add(cableBox, status('busy', 'Windows is restarting in 5 seconds. TapDeck will resume here when you sign back in.'));
+      }, function (e) {
+        btn.disabled = false;
+        btn.textContent = 'Restart Windows now';
+        add(cableBox, status('bad', e.message));
+      });
+    }
+    function restartControls(extraNote) {
+      return h('div', { style: 'margin: 8px 0 4px' },
+        h('button', { class: 'primary', text: 'Restart Windows now', onclick: function (e) { restartPc(e.target); } }),
+        h('div', { class: 'note', html: extraNote || 'Prefer to restart yourself? Go ahead whenever you\'re ready — TapDeck is already set to open this wizard right back here after you sign in.' }));
+    }
     function drawCable() {
       cableBox.innerHTML = '';
       var vb = info.vb || {}, using = info.mic.on ? info.mic.using : '';
       var free = info.mic.freeCable;
+      if (resumedSession && vb.state === 'idle') {
+        if (using || free || info.mic.cables.length) {
+          add(cableBox, status('ok', 'Welcome back! VB-CABLE is ready after the restart — let\'s finish setting up your mic.'));
+        } else {
+          add(cableBox, status('warn', 'Welcome back! Windows still isn\'t showing VB-CABLE yet. If you didn\'t finish its installer before restarting, click Install VB-CABLE below.'));
+        }
+      }
       if (using) {
         add(cableBox, status('ok', 'TapDeck Mic is on, sending to ' + short(using) + '.'));
+        if (vb.needsRestart) {
+          add(cableBox, [
+            h('div', { class: 'callout', html: '<b>Restart recommended:</b> VB-CABLE needs a Windows restart before audio works reliably in Discord. Restart now and TapDeck will pick up right here.' }),
+            restartControls()
+          ]);
+        }
         drawMic();
         return;
       }
       if (['finding', 'downloading', 'verifying', 'installing', 'checking'].indexOf(vb.state) >= 0) {
         add(cableBox, status('busy', vb.msg));
-        if (vb.state === 'installing') add(cableBox, h('div', { class: 'note', html: 'Can\'t see it? Look for a flashing shield or <b>VB-Audio</b> icon on the taskbar.' }));
+        if (vb.state === 'installing') add(cableBox, h('div', { class: 'note', html: 'Can\'t see it? Look for a flashing shield or <b>VB-Audio</b> icon on the taskbar. When it finishes, you\'ll want to restart Windows (TapDeck will pick up right here).' }));
         return;
       }
       if (vb.state === 'error') add(cableBox, status('bad', vb.msg));
-      if (vb.state === 'restart') add(cableBox, status('warn', vb.msg));
+      if (vb.state === 'restart') {
+        add(cableBox, [
+          status('warn', vb.msg),
+          restartControls()
+        ]);
+        return;
+      }
       if (free) {
         add(cableBox, [
-          status(vb.state === 'done' ? 'ok' : '', (vb.state === 'done' ? 'VB-CABLE is installed. ' : 'Found VB-CABLE on this PC. ') + 'TapDeck plays your mic and sounds into it, and Discord listens to its other end.'),
+          status(vb.state === 'done' ? 'warn' : '', (vb.state === 'done' ? vb.msg : 'Found VB-CABLE on this PC. TapDeck plays your mic and sounds into it, and Discord listens to its other end.')),
+          vb.needsRestart ? restartControls('Or try using it right away below (if audio glitches in Discord, restart Windows).') : null,
           info.mic.cables.length > 1 || vb.state !== 'done' ? h('div', { class: 'note', text: 'If another program already uses this cable, it will hear TapDeck too. You can pick a different cable later in the mixer.' }) : null,
-          h('button', { class: 'primary', text: 'Use it for TapDeck Mic', onclick: function (e) { useCable(free, e.target); } })
+          h('button', { class: vb.needsRestart ? '' : 'primary', text: vb.needsRestart ? 'Try using it now without restarting' : 'Use it for TapDeck Mic', onclick: function (e) { useCable(free, e.target); } })
         ]);
       } else if (info.mic.cables.length) {
         add(cableBox, [
@@ -168,6 +219,7 @@
       } else {
         add(cableBox, [
           h('p', { html: 'Windows only lets a <b>driver</b> add a new microphone, so TapDeck uses <b>VB-CABLE</b>, a free virtual audio cable from VB-Audio. TapDeck downloads it from vb-audio.com, checks it\'s signed by VB-Audio, and starts its installer.' }),
+          h('div', { class: 'callout', html: '<b>Restart required:</b> Installing VB-CABLE requires restarting Windows so the new audio cable works properly. TapDeck will save your place and pick up this wizard right here after you sign back in.' }),
           h('button', { class: 'primary', text: 'Install VB-CABLE (free)', onclick: installVb }),
           h('div', { class: 'note', html: 'VB-CABLE is donationware by VB-Audio: <a href="https://vb-audio.com/Cable/" target="_blank">vb-audio.com/Cable</a>. You\'ll need to say Yes to a Windows prompt and click Install Driver.' })
         ]);
@@ -186,7 +238,7 @@
           var s = (info.vb || {}).state;
           if (['finding', 'downloading', 'verifying', 'installing', 'checking'].indexOf(s) < 0) {
             clearInterval(t); polling = false;
-            if (s === 'done' && info.vb.device) { useCable(info.vb.device); return; }
+            if (s === 'done' && info.vb.device && !info.vb.needsRestart) { useCable(info.vb.device); return; }
           }
           drawCable();
         });
@@ -246,7 +298,7 @@
             h('li', { html: 'Open <b>User Settings</b> (the cog next to your name) &gt; <b>Voice &amp; Video</b>.' }),
             h('li', { html: 'Set <b>Input Device</b> to <b>' + short(listen).replace(/</g, '&lt;') + '</b>.' }),
             h('li', { html: 'Leave Output Device as your headphones or speakers.' })),
-          h('div', { class: 'note', text: 'Your voice only reaches Discord while TapDeck is running. The mixer (tray icon > Mic & Soundboard) has every setting, the soundboard and the voice changer.' }))
+          h('div', { class: 'note', text: 'Your voice only reaches Discord while TapDeck is running. Next, you can take a quick tour of the mixer (or skip it).' }))
       ]);
       every(function () {
         api('GET', 'mic/levels', null, 3000).then(function (L) { bar.style.width = L.on ? Math.max(0, Math.min(100, (L['in'] + 60) / 60 * 100)) + '%' : '0'; });
@@ -258,7 +310,117 @@
     nav(page, { skip: info.mic.on ? null : 'Skip' });
   }
 
-  // ------------------------------------------------------------------ 4. Home Assistant
+  // ------------------------------------------------------------------ 4. Mixer guide (skippable)
+  var MIXER_TOPICS = [
+    {
+      tab: 'Levels & On/Off',
+      title: 'Top bar & live meters',
+      intro: 'The mixer (tray icon > Mic & Soundboard) is where you tune your mic, play sounds, and try voice effects.',
+      items: [
+        '<b>Main switch (top left):</b> turns TapDeck Mic on or off. When on, your cleaned-up voice and soundboard go into the virtual cable for Discord.',
+        '<b>Effects: on/off:</b> temporarily bypasses boost, gate, compressor, normaliser and voice changer while keeping your clean-up filters on.',
+        '<b>Microphone bar:</b> talk normally and aim for the yellow zone. The white tick shows where the noise gate opens.',
+        '<b>To Discord bar:</b> shows the final output level (voice + soundboard combined).'
+      ]
+    },
+    {
+      tab: 'Clean-up',
+      title: 'Removing rumble, whine and hiss',
+      intro: 'Clean-up runs first on your raw mic and stays on even when Effects are bypassed.',
+      items: [
+        '<b>Low cut:</b> trims deep rumble like desk bumps, breath pops and PC fans (80–120 Hz is a good start).',
+        '<b>Whine filter (Find whine):</b> stay quiet for 3 seconds and TapDeck finds and removes steady USB/electrical hum automatically.',
+        '<b>Noise reduction:</b> learns steady room hiss or fan noise and reduces it without making your voice sound robotic.'
+      ]
+    },
+    {
+      tab: 'Effects & Presets',
+      title: 'Making your voice clear and even',
+      intro: 'Start with a built-in preset (Natural, Boosted, Broadcast), then tweak only what you need.',
+      items: [
+        '<b>Boost / Gain:</b> makes a quiet mic louder (turn up Windows mic level under Devices first for cleaner sound).',
+        '<b>Noise gate:</b> mutes your mic between sentences so keyboard clicks and room noise stay quiet.',
+        '<b>Compressor &amp; Normaliser:</b> brings up quiet speech and tames loud moments so friends don\'t have to adjust your volume.',
+        '<b>Limiter:</b> safety ceiling so neither your voice nor a loud soundboard clip can ever distort.',
+        '<b>My mic presets:</b> save your favourite mic setup under a name and switch presets right from a TapDeck key.'
+      ]
+    },
+    {
+      tab: 'Soundboard & Voice',
+      title: 'Sounds and voice changer',
+      intro: 'Play clips into Discord and your speakers at the same time, or change your voice live.',
+      items: [
+        '<b>Adding sounds:</b> drag audio files into the drop box, or click <b>Import from Discord</b> (play/preview favourites in Discord once, then import).',
+        '<b>Volumes:</b> <b>To Discord</b> and <b>To me</b> let you hear sounds quieter than Discord does (or vice versa), plus a per-sound slider.',
+        '<b>Put new sounds on the deck:</b> creates keys on a Soundboard page for any new sounds automatically. Use <b>Rename files to match</b> if you want filenames on disk updated to your display names.',
+        '<b>Voice changer:</b> pick a preset or tweak Pitch, Echo, Grit and Radio, then <b>Save as preset</b> or <b>Add a Voice changer page to the deck</b>.'
+      ]
+    },
+    {
+      tab: 'Devices & Hear myself',
+      title: 'Choosing devices and testing how you sound',
+      intro: 'Switch mics or cables anytime, and listen back to your processed voice before joining a call.',
+      items: [
+        '<b>Your mic &amp; Cable:</b> pick which microphone TapDeck listens to and which virtual cable it sends into. The note below tells you the exact Input Device name to choose in Discord.',
+        '<b>Hear myself:</b> plays your processed mic back to your headphones so you can dial in settings or test voice effects. <b>Use headphones</b> — speakers will feed back.'
+      ]
+    }
+  ];
+  function mixerGuide(page) {
+    var active = 0;
+    var tabs = h('div', { class: 'gtabs' }), panel = h('div', { class: 'gpanel' });
+    function draw() {
+      tabs.innerHTML = '';
+      MIXER_TOPICS.forEach(function (t, idx) {
+        add(tabs, h('button', { class: idx === active ? 'on' : '', text: t.tab, onclick: function () { active = idx; draw(); } }));
+      });
+      var cur = MIXER_TOPICS[active];
+      panel.innerHTML = '';
+      add(panel, [
+        h('h3', { text: cur.title }),
+        h('p', { text: cur.intro }),
+        h('ul', null, cur.items.map(function (it) { return h('li', { html: it }); }))
+      ]);
+    }
+    draw();
+    add(page, [
+      h('h2', { text: 'Quick guide: The Mixer' }),
+      h('p', { class: 'lead', text: 'Optional. Here\'s what each section of Mic & Soundboard does — click through the tabs, launch the live interactive tour, or skip straight ahead.' }),
+      tabs,
+      panel,
+      h('div', null,
+        h('button', { text: 'Open Mixer with interactive tour', onclick: function () { window.open('/mixer.html?tour=1', '_blank'); } }),
+        h('span', { class: 'note', text: 'You can also click "? Guide" in the Mixer top bar anytime later.' }))
+    ]);
+    nav(page, { skip: 'Skip guide' });
+  }
+
+  // ------------------------------------------------------------------ 5. TapDeck guide (skippable)
+  function deckGuide(page) {
+    add(page, [
+      h('h2', { text: 'Quick guide: Navigating & editing TapDeck' }),
+      h('p', { class: 'lead', text: 'Optional. How to get around your deck, customize keys, and build your own pages — or skip straight ahead.' }),
+      h('div', { class: 'gcards' },
+        h('div', { class: 'gcard' }, h('div', null,
+          h('h3', { text: '1. Switching pages' }),
+          h('p', { html: '<b>Swipe left or right</b> anywhere on the tablet (or click the <b>page dots</b> in the top-left header) to flip between pages like PC, Apps, Soundboard and Home.' }))),
+        h('div', { class: 'gcard' }, h('div', null,
+          h('h3', { text: '2. Running & editing keys' }),
+          h('p', { html: '<b>Tap</b> a key to run it. <b>Long-press</b> any key (or an empty slot) to change its label, icon, colour, or action — apps, hotkeys, websites, sounds, voice presets or Home Assistant.' }))),
+        h('div', { class: 'gcard' }, h('div', null,
+          h('h3', { text: '3. Edit mode & adding keys (✎)' }),
+          h('p', { html: 'Tap the <b>pencil icon</b> at top-right to enter Edit mode. Tap any <b>+</b> slot to add a new key, tap a key to edit or <b>Move</b> it (even onto another page), or use the top bar to <b>Rename page</b>, change its <b>Grid</b>, add a <b>New page</b>, reorder or delete pages.' }))),
+        h('div', { class: 'gcard' }, h('div', null,
+          h('h3', { text: '4. Themes & settings (⚙)' }),
+          h('p', { html: 'Tap the <b>cog icon</b> at top-right to pick a colour theme, set the default grid size, choose which PC stats show in the top bar, or configure Home Assistant.' })))),
+      h('div', null,
+        h('button', { text: 'Open TapDeck with interactive tour', onclick: function () { window.open('/?tour=1', '_blank'); } }),
+        h('span', { class: 'note', text: 'You can also start this tour anytime from Settings > Quick guide inside TapDeck.' }))
+    ]);
+    nav(page, { skip: 'Skip guide' });
+  }
+
+  // ------------------------------------------------------------------ 6. Home Assistant
   function homeAssistant(page) {
     var url = h('input', { type: 'text', value: info.haUrl || '', placeholder: 'http://homeassistant.local:8123' });
     var tok = h('input', { type: 'password', placeholder: info.ha ? '(saved: leave empty to keep it)' : 'Paste a long-lived access token' });
@@ -286,7 +448,7 @@
     nav(page, { skip: 'Skip' });
   }
 
-  // ------------------------------------------------------------------ 5. finish
+  // ------------------------------------------------------------------ 7. finish
   function finish(page) {
     var cb = h('input', { type: 'checkbox' });
     cb.checked = info.startup || !info.setupDone;
@@ -312,5 +474,15 @@
     } });
   }
 
-  refresh().then(function () { go(0); }, function (e) { $('#page').textContent = e.message; });
+  refresh().then(function () {
+    var start = 0;
+    if ((!info.setupDone || info.setupResume) && info.setupStep) {
+      var idx = STEP_IDS.indexOf(info.setupStep);
+      if (idx >= 0) {
+        start = idx;
+        if (info.setupResume) resumedSession = true;
+      }
+    }
+    go(start, true);
+  }, function (e) { $('#page').textContent = e.message; });
 })();

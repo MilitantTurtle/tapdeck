@@ -1329,7 +1329,8 @@
         h('div', { class: 'note', text: 'Use the arrows to change the order. Turn the whole bar off under Layout.' })),
       sec('PC stats', statsSel, aidaNote),
       sec('This deck', srvInfo, h('div', { class: 'note', text: 'Add to the iPad home screen from Safari\'s share button for a full-screen app. Long-press any key to edit it; tap the pencil to edit pages.' }),
-        h('button', { class: 'btn', style: 'margin-left:0', text: 'Reload', onclick: function () { location.reload(); } }))
+        h('button', { class: 'btn', style: 'margin-left:0', text: 'Reload', onclick: function () { location.reload(); } }),
+        h('button', { class: 'btn', text: 'Quick guide', onclick: function () { closeSheet(); startTour(0); } }))
     ];
     openSheet('Settings', body, null);
   }
@@ -1438,6 +1439,7 @@
       toShell({ td: 'ready' });
       shareLayout();
       poll();
+      if (/[?&]tour=1\b/.test(location.search)) startTour(0);
     }, function (e) {
       setOnline(false);
       $('#pagename').textContent = 'Waiting for the PC…';
@@ -1445,5 +1447,40 @@
       setTimeout(boot, 4000);
     });
   }
+  // ------------------------------------------------------------------ guided tour (?tour=1 or Settings > Quick guide)
+  var DECK_TOUR = [
+    { el: '#hdr-left', title: '1. Switch pages', text: 'Swipe left or right anywhere on the deck (or tap these dots at top-left) to flip between pages like PC, Apps, Soundboard and Home.' },
+    { el: '#deck', title: '2. Tap & long-press keys', text: 'Tap any key to trigger it. Long-press any key (or an empty slot) to change its label, icon, colour, or action.' },
+    { el: '#btn-edit', title: '3. Edit mode & adding keys', text: 'Tap this pencil icon to enter Edit mode. Tap any + slot to add a new key, tap a key to edit or Move it onto another page, or use the top bar to Rename, resize Grid, add a New page, reorder or delete pages.' },
+    { el: '#btn-settings', title: '4. Themes, grid & settings', text: 'Tap this cog icon to pick a theme, set the default grid size, choose which PC stats show in the top bar, or configure Home Assistant.' }
+  ];
+  var tourIdx = -1;
+  function clearTourHi() {
+    Array.prototype.forEach.call(document.querySelectorAll('.tour-hi'), function (el) { el.classList.remove('tour-hi'); });
+  }
+  function closeTour() {
+    tourIdx = -1;
+    clearTourHi();
+    var box = $('#tour');
+    if (box) box.className = 'hidden';
+  }
+  function startTour(i) {
+    tourIdx = Math.max(0, Math.min(DECK_TOUR.length - 1, i));
+    clearTourHi();
+    var step = DECK_TOUR[tourIdx], target = $(step.el), box = $('#tour');
+    if (target) target.classList.add('tour-hi');
+    box.className = '';
+    box.innerHTML = '';
+    var last = tourIdx === DECK_TOUR.length - 1;
+    add(box, [
+      h('div', { class: 'th' }, h('b', { text: step.title }), h('span', { text: (tourIdx + 1) + ' of ' + DECK_TOUR.length })),
+      h('p', { text: step.text }),
+      h('div', { class: 'ta' },
+        h('div', { class: 'left' }, h('button', { style: 'margin:0', text: 'Skip', onclick: closeTour })),
+        tourIdx > 0 ? h('button', { text: 'Back', onclick: function () { startTour(tourIdx - 1); } }) : null,
+        h('button', { class: 'primary', text: last ? 'Done' : 'Next', onclick: function () { if (last) closeTour(); else startTour(tourIdx + 1); } }))
+    ]);
+  }
+
   boot();
 })();

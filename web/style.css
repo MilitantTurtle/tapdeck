@@ -206,3 +206,16 @@ input[type=range] { width: 100%; }
 .upload input { position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; font-size: 100px; }
 .kv { font-size: 13px; color: rgba(30,40,50,.7); line-height: 1.6; }
 .kv b { color: var(--pt); }
+.tour-hi { box-shadow: 0 0 0 3px var(--accent), 0 0 18px rgba(56,189,248,.5) !important; border-radius: 10px; position: relative; z-index: 25; }
+#tour { position: fixed; left: 50%; bottom: 18px; -webkit-transform: translateX(-50%); transform: translateX(-50%);
+  width: 460px; max-width: 92%; background: #1a222b; color: #e8edf2; border: 2px solid var(--accent); border-radius: 14px;
+  padding: 14px 16px; box-shadow: 0 12px 32px rgba(0,0,0,.55); z-index: 40; font-size: 14px; line-height: 1.45; }
+#tour .th { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+#tour .th b { font-size: 15px; }
+#tour .th span { color: #8b96a1; font-size: 12px; }
+#tour p { margin: 0 0 10px; color: #cfd6dd; }
+#tour .ta { display: flex; align-items: center; justify-content: flex-end; }
+#tour .ta .left { flex: 1; }
+#tour .ta button { font: inherit; font-size: 13px; color: #e8edf2; background: #2a3036; border: 1px solid #39414a;
+  border-radius: 8px; padding: 6px 12px; cursor: pointer; margin: 0 0 0 6px; }
+#tour .ta button.primary { background: #0e6a8f; border-color: #1688b5; }

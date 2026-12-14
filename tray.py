@@ -312,6 +312,8 @@ def main():
     tag = hashlib.md5(paths.DATA.lower().encode("utf-8")).hexdigest()[:8]
     mutex = kernel32.CreateMutexW(None, True, "Local\\TapDeckTray-" + tag)
     if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
+        if "--resume-setup" in sys.argv:  # already started by the Startup shortcut
+            return
         if "--restarted" not in sys.argv:  # already running: just open the deck
             webbrowser.open("http://127.0.0.1:%d/" % configured_port())
             return
@@ -330,7 +332,7 @@ def main():
         return
     threading.Thread(target=srv.serve_forever, name="http", daemon=True).start()
     tray = Tray(srv, srv.server_address[1])
-    if not server.settings.get("setupDone"):  # first run: walk through setting things up
+    if not server.settings.get("setupDone") or server.settings.get("setupResume"):  # first run or resuming after restart
         tray.open_setup()
     tray.run()
 

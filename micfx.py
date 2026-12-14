@@ -726,11 +726,13 @@ class MicEngine:
             listen = {}
             for o in outs:
                 if self.is_cable(o):
-                    m = [i for i in ins if self._driver(i) == self._driver(o)]
+                    want16 = "16ch" in o.lower()
+                    m = sorted([i for i in ins if self._driver(i) == self._driver(o)],
+                               key=lambda n: (("16ch" in n.lower()) != want16, n.lower()))
                     if m:
                         listen[o] = m[0]
             return {"inputs": ins, "outputs": outs,
-                    "cables": [o for o in outs if self.is_cable(o)],
+                    "cables": sorted([o for o in outs if self.is_cable(o)], key=lambda n: ("16ch" in n.lower(), n.lower())),
                     "cableInputs": [i for i in ins if self.is_cable(i)],
                     "listen": listen,
                     "defaultIn": sd.query_devices(dfi)["name"] if dfi >= 0 else "",

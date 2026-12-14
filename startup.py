@@ -5,11 +5,34 @@ import subprocess
 import paths
 
 LNK = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup\TapDeck.lnk")
+RUNONCE_KEY = r"Software\Microsoft\Windows\CurrentVersion\RunOnce"
+RUNONCE_NAME = "TapDeckSetupResume"
 CREATE_NO_WINDOW = 0x08000000
 
 
 def is_on():
     return os.path.exists(LNK)
+
+
+def set_resume_once(on):
+    """Schedule (or cancel) a one-time launch of TapDeck on next Windows sign-in to resume the setup wizard."""
+    try:
+        import winreg
+    except ImportError:
+        return False
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUNONCE_KEY) as k:
+            if on:
+                cmd = " ".join('"%s"' % a for a in paths.launch_command() + ["--resume-setup"])
+                winreg.SetValueEx(k, RUNONCE_NAME, 0, winreg.REG_SZ, cmd)
+                return True
+            try:
+                winreg.DeleteValue(k, RUNONCE_NAME)
+            except FileNotFoundError:
+                pass
+            return False
+    except OSError:
+        return False
 
 
 def set_on(on):

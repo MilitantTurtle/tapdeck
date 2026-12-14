@@ -27,11 +27,16 @@ CREATE_NO_WINDOW = 0x08000000
 
 def cable_devices(devices):
     """The free VB-CABLE's playback side ("CABLE Input") among sounddevice output names, or ""."""
+    matches = []
     for n in devices.get("outputs", []):
         m = re.search(r"\(([^()]*)\)\s*$", n)
         if m and m.group(1).strip().lower() == DRIVER:
+            matches.append(n)
+    # Newer VB-CABLE packs also add a "CABLE In 16ch" endpoint; prefer the standard stereo "CABLE Input".
+    for n in matches:
+        if "16ch" not in n.lower():
             return n
-    return ""
+    return matches[0] if matches else ""
 
 
 class _SHELLEXECUTEINFOW(ctypes.Structure):
@@ -137,17 +142,21 @@ class Installer:
                 raise RuntimeError("The VB-CABLE installer's signature didn't check out (%s), so TapDeck won't run it"
                                    % (sig.get("status") or "unknown"))
             self._set("installing", 'Windows will ask whether to let the installer make changes: choose Yes. '
-                                    'Then click "Install Driver" and wait for "Installation complete".')
+                                    'Then click "Install Driver". VB-CABLE needs a Windows restart afterwards — '
+                                    'TapDeck has saved your place and will pick up the wizard after you restart.')
             _run_elevated_and_wait(exe, folder)
             self._set("checking", "Looking for the new cable…")
             for _ in range(6):
                 self.rescan()
                 found = cable_devices(self.devices())
                 if found:
-                    self._set("done", "VB-CABLE is installed.", device=found)
+                    self._set("done", "VB-CABLE installed. VB-Audio recommends restarting Windows so the new audio "
+                                      "cable works cleanly (especially in Discord) — TapDeck will pick up right here "
+                                      "when you sign back in.", device=found, needsRestart=True)
                     return
                 time.sleep(2)
-            self._set("restart", "The installer finished, but Windows hasn't shown the cable yet. Restart the PC, "
-                                 "then open the setup wizard again (tray icon > Setup wizard).")
+            self._set("restart", "VB-CABLE finished installing, and Windows needs a restart before the new audio "
+                                 "cable appears. TapDeck has saved your place and will pick up the setup wizard "
+                                 "right here after you restart.")
         except Exception as e:
             self._set("error", str(e))

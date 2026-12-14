@@ -20,8 +20,10 @@
   function read(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function canFallback() { return !!PC && !!read('td-layout'); }
 
+  var wantTour = /[?&]tour=1\b/.test(location.search);
   function deckUrl(which) {
     var q = '?sa=' + SA + '&shell=' + encodeURIComponent(SELF) + '&t=' + Date.now();
+    if (wantTour && which !== 'ha') { q += '&tour=1'; wantTour = false; }
     if (which === 'ha') return 'app.html' + q + '&mode=ha';
     return (PC ? PC + '/' : '') + 'app.html' + q;
   }
