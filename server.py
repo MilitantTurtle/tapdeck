@@ -184,46 +184,153 @@ def mic_toggle(key):
 
 SOUND_COLORS = [("#ffcf5c", "#d98b12"), ("#5b9cf6", "#2456b8"), ("#ff8fb8", "#d63a74"), ("#6ee7c8", "#14967a"),
                 ("#ff9f5a", "#d9531e"), ("#c3ef5b", "#6a9b14"), ("#8fd3ff", "#3a8fd6"), ("#ff6b6b", "#c0262d")]
+SOUND_CTRL_IDS = ("snd-mic", "snd-fx", "snd-stop")
+
+
+def _page_grid(p):
+    t = config["theme"]
+    return int(p.get("cols") or t.get("cols", 5)), int(p.get("rows") or t.get("rows", 3))
+
+
+def _fit_grid(need, cur_c, cur_r, max_c=8, max_r=5):
+    """Pick a balanced (cols, rows) >= (cur_c, cur_r) up to (max_c, max_r) that holds at least `need` keys."""
+    cur_c, cur_r = max(1, int(cur_c)), max(1, int(cur_r))
+    max_c, max_r = max(cur_c, max_c), max(cur_r, max_r)
+    if cur_c * cur_r >= need:
+        return cur_c, cur_r
+    best = None
+    for c in range(cur_c, max_c + 1):
+        for r in range(cur_r, max_r + 1):
+            if c * r >= need:
+                score = (c * r - need, abs(c / r - 1.6), r)
+                if best is None or score < best[0]:
+                    best = (score, (c, r))
+    return best[1] if best else (max_c, max_r)
+
+
+def _grow_sound_page(page, new_c, new_r):
+    """Resize a Soundboard page to new_c x new_r, keeping trailing control keys pinned to the bottom-right."""
+    new_n = new_c * new_r
+    if new_n <= len(page["buttons"]):
+        return
+    tail = []
+    btns = list(page["buttons"])
+    while btns and btns[-1] and btns[-1].get("id") in SOUND_CTRL_IDS:
+        tail.append(btns.pop())
+    tail.reverse()
+    btns.extend([None] * (new_n - len(btns) - len(tail)))
+    btns.extend(tail)
+    page["cols"], page["rows"] = new_c, new_r
+    page["buttons"] = btns
+
+
+def _make_sound_page(index, cols, rows, first=False):
+    """Create a Soundboard page (index 1 -> 'sounds'/'Soundboard', index 2+ -> 'sounds-2'/'Soundboard 2')."""
+    used_ids = {p.get("id") for p in config["pages"]}
+    if first and "sounds" not in used_ids:
+        pid, name = "sounds", "Soundboard"
+    else:
+        n = max(2, index)
+        while ("sounds-%d" % n) in used_ids:
+            n += 1
+        pid, name = "sounds-%d" % n, "Soundboard %d" % n
+    total = cols * rows
+    page = {"id": pid, "name": name, "buttons": [None] * total}
+    t = config["theme"]
+    if cols != int(t.get("cols", 5)) or rows != int(t.get("rows", 3)):
+        page["cols"], page["rows"] = cols, rows
+    if total >= 1:
+        stop_id = "snd-stop" if first else "snd-stop-" + pid
+        page["buttons"][total - 1] = {"id": stop_id, "label": "Stop sounds", "icon": {"type": "svg", "value": "stop"},
+                                      "action": {"type": "builtin", "name": "stop_sounds"}}
+    if first and total >= 3:
+        page["buttons"][total - 2] = {"id": "snd-fx", "label": "Mic effects", "icon": {"type": "svg", "value": "sparkle"},
+                                      "action": {"type": "builtin", "name": "mic_fx"}}
+        page["buttons"][total - 3] = {"id": "snd-mic", "label": "TapDeck Mic", "icon": {"type": "svg", "value": "wave"},
+                                      "action": {"type": "builtin", "name": "mic_on"}}
+    return page
 
 
 def sounds_to_deck():
-    """Puts every sound that isn't on a key yet on the Soundboard page (made if missing). Returns (added, left)."""
+    """Put every sound not yet on a key onto Soundboard page(s), using mic.s['soundsOverflow'] ('fit'|'page'|'stop').
+    Returns (added, left, resized_grid, new_pages)."""
     global config_rev
     have = set()
     for p in config["pages"]:
         for b in p["buttons"]:
             if b and (b.get("action") or {}).get("type") == "sound":
                 have.add(b["action"].get("file"))
-    page = next((p for p in config["pages"] if p.get("id") == "sounds"), None)
-    if page is None:
-        t = config["theme"]
-        n = int(t.get("cols", 5)) * int(t.get("rows", 3))
-        page = {"id": "sounds", "name": "Soundboard", "buttons": [None] * n}
-        page["buttons"][n - 1] = {"id": "snd-stop", "label": "Stop sounds", "icon": {"type": "svg", "value": "stop"},
-                                  "action": {"type": "builtin", "name": "stop_sounds"}}
-        if n >= 3:
-            page["buttons"][n - 2] = {"id": "snd-fx", "label": "Mic effects", "icon": {"type": "svg", "value": "sparkle"},
-                                      "action": {"type": "builtin", "name": "mic_fx"}}
-            page["buttons"][n - 3] = {"id": "snd-mic", "label": "TapDeck Mic", "icon": {"type": "svg", "value": "wave"},
-                                      "action": {"type": "builtin", "name": "mic_on"}}
+    todo = [s for s in mic.sounds() if s["file"] not in have]
+    if not todo:
+        return 0, 0, None, 0
+
+    mode = mic.s.get("soundsOverflow", "fit") if micfx.HAVE else "fit"
+    if mode not in ("fit", "page", "stop"):
+        mode = "fit"
+
+    t = config["theme"]
+    def_c, def_r = int(t.get("cols", 5)), int(t.get("rows", 3))
+    sb_pages = [p for p in config["pages"] if p.get("id") == "sounds" or str(p.get("id") or "").startswith("sounds-")]
+    resized_grid, new_pages = None, 0
+
+    if not sb_pages:
+        first_c, first_r = _fit_grid(len(todo) + 3, def_c, def_r) if mode == "fit" else (def_c, def_r)
+        page = _make_sound_page(1, first_c, first_r, first=True)
         config["pages"].append(page)
+        sb_pages = [page]
+        if mode == "fit" and (first_c != def_c or first_r != def_r):
+            resized_grid = (first_c, first_r)
+
+    def _next_slot():
+        for p in sb_pages:
+            # Ensure buttons array matches declared page grid
+            c, r = _page_grid(p)
+            while len(p["buttons"]) < c * r:
+                p["buttons"].append(None)
+            try:
+                return p, p["buttons"].index(None)
+            except ValueError:
+                continue
+        return None, -1
+
     added, left = 0, 0
-    for s in mic.sounds():
-        if s["file"] in have:
-            continue
-        try:
-            i = page["buttons"].index(None)
-        except ValueError:
+    for idx, s in enumerate(todo):
+        rem = len(todo) - idx
+        target, slot = _next_slot()
+        if target is None and mode == "fit":
+            # Try growing the last Soundboard page up to 8x5 first
+            last = sb_pages[-1]
+            cur_c, cur_r = _page_grid(last)
+            if cur_c < 8 or cur_r < 5:
+                used = sum(1 for b in last["buttons"] if b is not None)
+                new_c, new_r = _fit_grid(used + rem, cur_c, cur_r)
+                if new_c * new_r > len(last["buttons"]):
+                    _grow_sound_page(last, new_c, new_r)
+                    resized_grid = (new_c, new_r)
+                    target, slot = _next_slot()
+        if target is None and mode in ("page", "fit") and len(config["pages"]) < 50:
+            # Overflow onto a new Soundboard page right after the last one
+            base_c, base_r = _page_grid(sb_pages[0]) if mode == "page" else (def_c, def_r)
+            if mode == "fit":
+                base_c, base_r = _fit_grid(rem + 1, def_c, def_r)
+            np_ = _make_sound_page(len(sb_pages) + 1, base_c, base_r, first=False)
+            insert_at = config["pages"].index(sb_pages[-1]) + 1
+            config["pages"].insert(insert_at, np_)
+            sb_pages.append(np_)
+            new_pages += 1
+            target, slot = _next_slot()
+        if target is None:
             left += 1
             continue
         a, b = SOUND_COLORS[(added + len(have)) % len(SOUND_COLORS)]
-        page["buttons"][i] = {"id": "snd" + hashlib.sha1(s["file"].encode()).hexdigest()[:10], "label": s["name"],
-                              "icon": {"type": "svg", "value": "wave"}, "color": {"a": a, "b": b},
-                              "action": {"type": "sound", "file": s["file"]}}
+        target["buttons"][slot] = {"id": "snd" + hashlib.sha1(s["file"].encode()).hexdigest()[:10], "label": s["name"],
+                                   "icon": {"type": "svg", "value": "wave"}, "color": {"a": a, "b": b},
+                                   "action": {"type": "sound", "file": s["file"]}}
         added += 1
+
     config_rev += 1
     save_json(CONFIG_PATH, config, backup=True)
-    return added, left
+    return added, left, resized_grid, new_pages
 
 
 def run_action(a):
@@ -609,11 +716,20 @@ def _api_mic(self, method, ep):
         sound_keys(f, None)  # its keys go too
         return self.send(200, {"ok": True, "sounds": mic.sounds()})
     if ep == "sounds/todeck" and method == "POST":
-        added, left = sounds_to_deck()
-        msg = "Added %d sound%s to the Soundboard page" % (added, "" if added == 1 else "s") if added else \
-            "Every sound is already on a key" if mic.sounds() else "No sounds yet: add some in the mixer first"
+        added, left, resized, new_pages = sounds_to_deck()
+        if added:
+            msg = "Added %d sound%s to the Soundboard" % (added, "" if added == 1 else "s")
+            extra = []
+            if resized:
+                extra.append("resized grid to %d×%d" % resized)
+            if new_pages:
+                extra.append("added %d new page%s" % (new_pages, "" if new_pages == 1 else "s"))
+            if extra:
+                msg += " (%s)" % ", ".join(extra)
+        else:
+            msg = "Every sound is already on a key" if mic.sounds() else "No sounds yet: add some in the mixer first"
         if left:
-            msg += "; %d didn't fit (make the page's grid bigger or add them by hand)" % left
+            msg += "; %d didn't fit (change 'When page is full' to Auto-fit or New page)" % left
         return self.send(200, {"ok": True, "msg": msg, "rev": config_rev})
     if ep == "mic/presetsave" and method == "POST":
         b = self.body()

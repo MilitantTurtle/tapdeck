@@ -443,6 +443,11 @@
       slider('To me', S.soundsLocal, 0, 200, 1, pct, set('soundsLocal')),
       h('div', { class: 'row' }, h('label', { text: 'Tap a playing one' }), h('div', { class: 'grow' },
         seg([['restart', 'Restart it'], ['stop', 'Stop it'], ['overlap', 'Play again on top']], S.retrigger, function (v) { S.retrigger = v; patch({ retrigger: v }); }))),
+      h('div', { class: 'row' }, h('label', { text: 'When page is full' }), h('div', { class: 'grow' },
+        seg([['fit', 'Auto-fit grid'], ['page', 'New page'], ['stop', 'Keep size']], S.soundsOverflow || 'fit', function (v) { S.soundsOverflow = v; patch({ soundsOverflow: v }); }))),
+      h('div', { class: 'row' }, h('label', { text: 'Trim start silence' }), h('div', { class: 'grow', style: 'display:flex;align-items:center' },
+        sw(!!S.trimSilence, function (v) { S.trimSilence = v; patch({ trimSilence: v }); }, true),
+        h('span', { class: 'note', style: 'margin:0 0 0 8px', text: 'Skip dead air at the start so sounds play straight away' }))),
       h('div', { class: 'chips', style: 'margin-top:8px' },
         h('button', { class: 'small', text: '■ Stop all', onclick: function () { api('POST', 'sounds/stop'); } }),
         h('button', { class: 'small', text: 'Put new sounds on the deck', onclick: function () {

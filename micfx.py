@@ -66,6 +66,8 @@ DEFAULTS = {
     "soundsMic": 80,        # % sounds into TapDeck Mic
     "soundsLocal": 70,      # % sounds on your speakers
     "retrigger": "restart",  # pressing a sound that's playing: restart | stop | overlap
+    "soundsOverflow": "fit",  # when Soundboard page is full: fit (auto-fit grid) | page (new page) | stop (keep size)
+    "trimSilence": False,   # cut leading silence when decoding sounds so they start straight away
     # voice changer, last in the mic chain (see VOICES for the presets)
     "voice": {"on": False, "preset": "deep", "pitch": -5.0, "ring": 0.0, "ringMix": 0.0, "echoMs": 0.0,
               "echoFb": 0.0, "echoMix": 0.0, "drive": 0.0, "radio": False},
@@ -663,6 +665,9 @@ class MicEngine:
                     new = self._clean((k,), DEFAULTS[k], v)
                     if k in ("input", "output", "enabled") and new != self.s[k]:
                         restart = True
+                    if k == "trimSilence" and new != self.s[k]:
+                        self.cache.clear()
+                        self.cache_order.clear()
                     self.s[k] = new
             self._save()
         if restart:
@@ -699,6 +704,8 @@ class MicEngine:
             return sorted(round(max(lo, min(hi, i)), 1) for i in vals if math.isfinite(i))[:48]
         if key == ("retrigger",):
             return v if v in ("restart", "stop", "overlap") else "restart"
+        if key == ("soundsOverflow",):
+            return v if v in ("fit", "page", "stop") else "fit"
         return str(v)[:200]
 
     # ---- devices
@@ -1133,6 +1140,28 @@ class MicEngine:
             pass
         return shutil.which("ffmpeg")
 
+    @staticmethod
+    def _trim_start(data):
+        """Trim leading silence (below -45 dBFS) with a 5 ms pre-roll and 2 ms fade-in to avoid clicks."""
+        if not len(data):
+            return data
+        peak = np.max(np.abs(data), axis=1)
+        mx = float(peak.max())
+        if mx <= 1e-6:
+            return data
+        thr = min(0.00562, mx * 0.1)  # ~-45 dBFS, or -20 dB below peak for very quiet clips
+        hits = np.flatnonzero(peak >= thr)
+        if not len(hits):
+            return data
+        start = max(0, int(hits[0]) - int(0.005 * RATE))
+        if start <= 0:
+            return data
+        out = np.ascontiguousarray(data[start:].copy())
+        fade = min(len(out), int(0.002 * RATE))
+        if fade > 1:
+            out[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
+        return out
+
     def _decode(self, path):
         try:
             data, sr = sf.read(path, dtype="float32", always_2d=True, frames=MAX_SOUND_S * 192000)
@@ -1145,7 +1174,8 @@ class MicEngine:
                                 "-ar", str(RATE), "-"], capture_output=True, timeout=60, creationflags=CREATE_NO_WINDOW)
             if r.returncode or not r.stdout:
                 raise RuntimeError("ffmpeg couldn't read %s" % os.path.basename(path))
-            return np.frombuffer(r.stdout, np.float32).reshape(-1, 2).copy()
+            data = np.frombuffer(r.stdout, np.float32).reshape(-1, 2).copy()
+            return self._trim_start(data) if self.s.get("trimSilence") else data
         if data.shape[1] == 1:
             data = np.repeat(data, 2, axis=1)
         elif data.shape[1] > 2:
@@ -1155,7 +1185,8 @@ class MicEngine:
             src = np.arange(len(data))
             t = np.linspace(0, len(data) - 1, n)
             data = np.stack([np.interp(t, src, data[:, c]) for c in range(2)], axis=1).astype(np.float32)
-        return np.ascontiguousarray(data[:MAX_SOUND_S * RATE])
+        data = np.ascontiguousarray(data[:MAX_SOUND_S * RATE])
+        return self._trim_start(data) if self.s.get("trimSilence") else data
 
     def _get(self, f):
         p = os.path.join(self.dir, f)
