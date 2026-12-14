@@ -1,13 +1,16 @@
 # PyInstaller spec for TapDeck.exe (the tray app with the server inside). Built by build.ps1.
-# One folder (dist\TapDeck): TapDeck.exe + _internal\ (Python, packages, web\). No console window.
+# One folder (dist\TapDeck): TapDeck.exe + _internal\ (Python, packages, web\, bin\ffmpeg*.exe). No console window.
 import os
 
+import imageio_ffmpeg
+
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
+FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 
 a = Analysis(
     [os.path.join(ROOT, "tray.py")],
     pathex=[ROOT],
-    datas=[(os.path.join(ROOT, "web"), "web")],
+    datas=[(os.path.join(ROOT, "web"), "web"), (FFMPEG, "bin")],
     hiddenimports=["server", "micfx", "discordcache", "vbcable", "netinfo", "startup", "appicons", "stats",
                    "winactions", "defaults", "paths", "version", "qrcode.image.svg", "scipy.signal",
                    "pycaw.pycaw", "comtypes.stream"],

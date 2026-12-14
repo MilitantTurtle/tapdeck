@@ -1112,13 +1112,34 @@ class MicEngine:
                         "vol": m.get("vol", 100), "size": os.path.getsize(p)})
         return out
 
+    @staticmethod
+    def _ffmpeg():
+        """Find bundled ffmpeg (packaged exe or imageio-ffmpeg), else ffmpeg on PATH."""
+        import paths
+        bdir = os.path.join(paths.APP, "bin")
+        if os.path.isdir(bdir):
+            for fn in os.listdir(bdir):
+                low = fn.lower()
+                if low.startswith("ffmpeg") and low.endswith(".exe"):
+                    p = os.path.join(bdir, fn)
+                    if os.path.isfile(p):
+                        return p
+        try:
+            import imageio_ffmpeg
+            p = imageio_ffmpeg.get_ffmpeg_exe()
+            if p and os.path.isfile(p):
+                return p
+        except Exception:
+            pass
+        return shutil.which("ffmpeg")
+
     def _decode(self, path):
         try:
             data, sr = sf.read(path, dtype="float32", always_2d=True, frames=MAX_SOUND_S * 192000)
         except Exception as e:
-            ff = shutil.which("ffmpeg")
+            ff = self._ffmpeg()
             if not ff:
-                raise RuntimeError("Can't read %s (%s). Use wav, mp3, ogg or flac, or put ffmpeg on the PATH"
+                raise RuntimeError("Can't read %s (%s). Use wav, mp3, ogg or flac, or install ffmpeg"
                                    % (os.path.basename(path), e))
             r = subprocess.run([ff, "-v", "error", "-i", path, "-t", str(MAX_SOUND_S), "-f", "f32le", "-ac", "2",
                                 "-ar", str(RATE), "-"], capture_output=True, timeout=60, creationflags=CREATE_NO_WINDOW)
