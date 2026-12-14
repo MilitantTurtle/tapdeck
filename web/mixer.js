@@ -50,7 +50,255 @@
   }
   var LOCAL = /^(127\.|localhost$|\[::1\]$)/.test(location.hostname);
 
-  var info = null, S = null, pending = {}, patchT = null, soundsKey = '';
+  var info = null, S = null, pending = {}, patchT = null, soundsKey = '', draggingSound = false;
+
+  // ------------------------------------------------------------------ collapsible & movable cards + layout toggle
+  var CARD_STORE = 'td-mixer-collapsed', LAYOUT_STORE = 'td-mixer-layout', ORDER_STORE = 'td-mixer-order';
+  var DEFAULT_ORDER = {
+    left: ['card-levels', 'card-mpresets', 'card-mon', 'card-clean', 'card-fx'],
+    right: ['card-sounds', 'card-voice', 'card-devs']
+  };
+  var cardState = {};
+  try { cardState = JSON.parse(localStorage.getItem(CARD_STORE) || '{}') || {}; } catch (e) { cardState = {}; }
+  function saveCardState() {
+    try { localStorage.setItem(CARD_STORE, JSON.stringify(cardState)); } catch (e) { /* private mode */ }
+  }
+  function setCardCollapsed(card, collapsed) {
+    if (!card || !card.id) return;
+    if (collapsed) card.classList.add('collapsed');
+    else card.classList.remove('collapsed');
+    var tog = card.querySelector('.card-tog');
+    if (tog) tog.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    cardState[card.id] = !!collapsed;
+    saveCardState();
+  }
+  function expandCard(card) {
+    if (card && card.classList.contains('collapsed')) setCardCollapsed(card, false);
+  }
+  function currentCardOrder() {
+    function ids(col) {
+      return col ? Array.prototype.map.call(col.querySelectorAll('.card'), function (c) { return c.id; }) : [];
+    }
+    return { left: ids($('#col-left')), right: ids($('#col-right')) };
+  }
+  function isDefaultOrder(ord) {
+    return JSON.stringify(ord.left) === JSON.stringify(DEFAULT_ORDER.left) &&
+      JSON.stringify(ord.right) === JSON.stringify(DEFAULT_ORDER.right);
+  }
+  function syncResetLayoutBtn() {
+    var btn = $('#btn-reset-layout');
+    if (!btn) return;
+    if (isDefaultOrder(currentCardOrder())) btn.classList.add('hidden');
+    else btn.classList.remove('hidden');
+  }
+  function saveCardOrder() {
+    var ord = currentCardOrder();
+    try {
+      if (isDefaultOrder(ord)) localStorage.removeItem(ORDER_STORE);
+      else localStorage.setItem(ORDER_STORE, JSON.stringify(ord));
+    } catch (e) { /* private mode */ }
+    syncResetLayoutBtn();
+  }
+  function applyCardOrder(ord) {
+    var left = $('#col-left'), right = $('#col-right');
+    if (!left || !right || !ord) return;
+    var map = {};
+    Array.prototype.forEach.call(document.querySelectorAll('#cols .card'), function (c) { if (c.id) map[c.id] = c; });
+    var placed = {};
+    (ord.left || []).forEach(function (id) { if (map[id] && !placed[id]) { left.appendChild(map[id]); placed[id] = true; } });
+    (ord.right || []).forEach(function (id) { if (map[id] && !placed[id]) { right.appendChild(map[id]); placed[id] = true; } });
+    Object.keys(map).forEach(function (id) {
+      if (!placed[id]) {
+        (DEFAULT_ORDER.right.indexOf(id) >= 0 ? right : left).appendChild(map[id]);
+      }
+    });
+    syncResetLayoutBtn();
+  }
+  (function () {
+    var saved = null;
+    try { saved = JSON.parse(localStorage.getItem(ORDER_STORE) || 'null'); } catch (e) { saved = null; }
+    if (saved && (Array.isArray(saved.left) || Array.isArray(saved.right))) applyCardOrder(saved);
+    else syncResetLayoutBtn();
+    var rbtn = $('#btn-reset-layout');
+    if (rbtn) rbtn.addEventListener('click', function () {
+      applyCardOrder(DEFAULT_ORDER);
+      try { localStorage.removeItem(ORDER_STORE); } catch (e) { /* private mode */ }
+      syncResetLayoutBtn();
+      toast('Mixer layout reset to default');
+    });
+  })();
+
+  function startCardDrag(card, ev) {
+    if (ev.type === 'mousedown' && ev.button !== 0) return;
+    if (ev.cancelable) ev.preventDefault();
+    var titleEl = card.querySelector('.card-title');
+    var title = titleEl ? titleEl.textContent : 'Panel';
+    var cols = [$('#col-left'), $('#col-right')].filter(function (c) { return !!c; });
+    card.classList.add('card-dragging');
+    var ghost = h('div', { class: 'card-ghost', text: '⋮⋮  ' + title });
+    document.body.appendChild(ghost);
+
+    var targetCard = null, targetCol = null, dropAfter = false;
+    function pt(e) {
+      var t = e.touches && e.touches.length ? e.touches[0] : e;
+      return { x: t.clientX, y: t.clientY };
+    }
+    function placeGhost(p) {
+      ghost.style.left = Math.min(window.innerWidth - 160, Math.max(8, p.x + 14)) + 'px';
+      ghost.style.top = Math.min(window.innerHeight - 44, Math.max(8, p.y - 16)) + 'px';
+    }
+    function clearMarks() {
+      Array.prototype.forEach.call(document.querySelectorAll('#cols .card'), function (el) {
+        el.classList.remove('card-drop-top');
+        el.classList.remove('card-drop-bot');
+      });
+      cols.forEach(function (c) { c.classList.remove('card-drop-empty'); });
+    }
+    function isStacked() {
+      if (document.body.classList.contains('layout-1') || cols.length < 2) return true;
+      return Math.abs(cols[0].getBoundingClientRect().left - cols[1].getBoundingClientRect().left) < 20;
+    }
+    function pickColumn(x, y) {
+      if (isStacked()) {
+        var nonEmpty = cols.filter(function (c) {
+          return Array.prototype.some.call(c.querySelectorAll('.card'), function (el) { return el !== card; });
+        });
+        var pool = nonEmpty.length ? nonEmpty : cols;
+        for (var i = 0; i < pool.length; i++) {
+          var r = pool[i].getBoundingClientRect();
+          if (y <= r.bottom) return pool[i];
+        }
+        return pool[pool.length - 1];
+      }
+      var best = cols[0], bestDist = 1e9;
+      cols.forEach(function (c) {
+        var r = c.getBoundingClientRect();
+        var cx = r.left + r.width / 2;
+        var d = (x >= r.left && x <= r.right) ? 0 : Math.abs(x - cx);
+        if (d < bestDist) { bestDist = d; best = c; }
+      });
+      return best;
+    }
+    function onMove(e) {
+      if (e.cancelable) e.preventDefault();
+      var p = pt(e);
+      placeGhost(p);
+      if (p.y < 56) window.scrollBy(0, -16);
+      else if (p.y > window.innerHeight - 56) window.scrollBy(0, 16);
+      clearMarks();
+      targetCard = null;
+      targetCol = pickColumn(p.x, p.y);
+      dropAfter = false;
+      var cards = Array.prototype.slice.call(targetCol.querySelectorAll('.card')).filter(function (el) { return el !== card; });
+      if (!cards.length) {
+        targetCol.classList.add('card-drop-empty');
+        return;
+      }
+      var hit = null, after = false;
+      for (var i = 0; i < cards.length; i++) {
+        var r = cards[i].getBoundingClientRect();
+        if (p.y <= r.bottom) {
+          hit = cards[i];
+          after = p.y > (r.top + r.height / 2);
+          break;
+        }
+      }
+      if (!hit) { hit = cards[cards.length - 1]; after = true; }
+      targetCard = hit;
+      dropAfter = after;
+      hit.classList.add(after ? 'card-drop-bot' : 'card-drop-top');
+    }
+    function onEnd() {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onEnd);
+      window.removeEventListener('touchmove', onMove);
+      window.removeEventListener('touchend', onEnd);
+      window.removeEventListener('touchcancel', onEnd);
+      clearMarks();
+      card.classList.remove('card-dragging');
+      if (ghost && ghost.parentNode) ghost.parentNode.removeChild(ghost);
+      var beforeStr = JSON.stringify(currentCardOrder());
+      if (targetCard && targetCard.parentNode) {
+        if (dropAfter) {
+          if (targetCard.nextSibling) targetCard.parentNode.insertBefore(card, targetCard.nextSibling);
+          else targetCard.parentNode.appendChild(card);
+        } else {
+          targetCard.parentNode.insertBefore(card, targetCard);
+        }
+      } else if (targetCol) {
+        targetCol.appendChild(card);
+      }
+      if (JSON.stringify(currentCardOrder()) !== beforeStr) {
+        saveCardOrder();
+        toast('Moved "' + title + '"');
+      }
+    }
+    placeGhost(pt(ev));
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onEnd);
+    window.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('touchend', onEnd);
+    window.addEventListener('touchcancel', onEnd);
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.card'), function (card) {
+    var tog = card.querySelector('.card-tog'), drag = card.querySelector('.card-drag');
+    if (!tog || !card.id) return;
+    if (cardState[card.id]) {
+      card.classList.add('collapsed');
+      tog.setAttribute('aria-expanded', 'false');
+    }
+    tog.addEventListener('click', function () {
+      setCardCollapsed(card, !card.classList.contains('collapsed'));
+    });
+    if (drag) {
+      drag.addEventListener('mousedown', function (ev) { startCardDrag(card, ev); });
+      drag.addEventListener('touchstart', function (ev) { startCardDrag(card, ev); }, { passive: false });
+    }
+  });
+
+  function applyLayout(mode) {
+    var one = mode === '1';
+    if (one) document.body.classList.add('layout-1');
+    else document.body.classList.remove('layout-1');
+    Array.prototype.forEach.call(document.querySelectorAll('#layout-seg button'), function (b) {
+      b.className = b.getAttribute('data-layout') === (one ? '1' : '2') ? 'on' : '';
+    });
+    try { localStorage.setItem(LAYOUT_STORE, one ? '1' : '2'); } catch (e) { /* private mode */ }
+  }
+  (function () {
+    var saved = '2';
+    try { saved = localStorage.getItem(LAYOUT_STORE) || '2'; } catch (e) { saved = '2'; }
+    applyLayout(saved);
+    Array.prototype.forEach.call(document.querySelectorAll('#layout-seg button'), function (b) {
+      b.addEventListener('click', function () { applyLayout(b.getAttribute('data-layout')); });
+    });
+  })();
+
+  function setMeta(id, text, on) {
+    var el = $('#' + id);
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'card-meta' + (on ? ' on' : '');
+  }
+  function updateCardMeta() {
+    if (!info || !S) return;
+    var st = info.status || {};
+    setMeta('meta-levels', st.on ? 'Live' : 'Off', !!st.on);
+    var mps = info.micPresets || [], curMp = info.micPreset || '';
+    var mpObj = mps.filter(function (p) { return p.id === curMp; })[0];
+    setMeta('meta-mpresets', mpObj ? ((mpObj.emoji ? mpObj.emoji + ' ' : '') + mpObj.name) : (mps.length ? mps.length + ' saved' : ''), !!mpObj);
+    setMeta('meta-mon', S.monitor && S.monitor.on ? ('On · ' + Math.round(S.monitor.vol) + '%') : 'Off', !!(S.monitor && S.monitor.on));
+    var c = S.clean || {}, cn = (c.denoise ? 1 : 0) + (c.notch ? 1 : 0) + (c.lowCut ? 1 : 0) + (c.highCut ? 1 : 0);
+    setMeta('meta-clean', cn ? (cn + ' on') : 'Off', cn > 0);
+    setMeta('meta-fx', S.bypass ? 'Bypassed' : 'On', !S.bypass);
+    var sc = (info.sounds || []).length;
+    setMeta('meta-sounds', sc ? (sc + (sc === 1 ? ' sound' : ' sounds')) : 'Empty', false);
+    var v = S.voice || {}, vObj = (info.voices || []).filter(function (x) { return x.id === v.preset; })[0];
+    setMeta('meta-voice', v.on && vObj ? (vObj.emoji + ' ' + vObj.name) : 'Normal', !!v.on);
+    var cab = cableNow();
+    setMeta('meta-devs', cab ? short(cab) : 'No cable', !!cab);
+  }
 
   // ------------------------------------------------------------------ saving
   var patchSeq = 0; // bumped on every change, so a refresh that started before it doesn't undo it on screen
@@ -174,6 +422,7 @@
         }, 300);
       } })),
       h('div', { class: 'note', text: 'Saves clean-up (noise reduction, whine notches, cuts), boost, gate, compressor, normaliser and limiter. Not the voice changer, devices or sound volumes. Saving with the same name updates it. Long-press a deck key and pick "Mic preset" to switch from the tablet.' })]);
+    updateCardMeta();
   }
 
   // ------------------------------------------------------------------ clean-up filters
@@ -184,7 +433,7 @@
     box.innerHTML = '';
     function head(key, title, hint, onflip) {
       return h('div', { class: 'fx-head' }, sw(c[key], function (v) {
-        c[key] = v; var o = { clean: {} }; o.clean[key] = v; patch(o); if (onflip) onflip(v);
+        c[key] = v; var o = { clean: {} }; o.clean[key] = v; patch(o); if (onflip) onflip(v); updateCardMeta();
       }, true), h('b', { text: title }), h('span', { class: 'hint', text: hint }));
     }
     var notchBody = h('div', { class: 'fx-body' + (c.notch ? '' : ' off') });
@@ -239,6 +488,7 @@
       highBody,
       h('div', { class: 'note', text: 'Clean-up comes first and stays on when Effects are off. Use "Hear myself" (with headphones) to check the result.' })
     ]);
+    updateCardMeta();
   }
   function drawFx() {
     var box = $('#fx');
@@ -321,6 +571,7 @@
         h('button', { class: 'small', text: 'Add a Voice changer page to the deck', onclick: function () {
           api('POST', 'mic/voicepage').then(function (r) { toast(r.msg); }, function (e) { toast(e.message, true); });
         } }))]);
+    updateCardMeta();
   }
 
   // ------------------------------------------------------------------ status, devices, monitor
@@ -336,6 +587,7 @@
     if (st.speakersError) add(el, h('div', { style: 'color:#fbbf24', text: 'Speakers: ' + st.speakersError }));
     if (st.silent) add(el, h('div', { style: 'color:#fbbf24', text: st.silent }));
     drawHelp();
+    updateCardMeta();
   }
   // "Microphone (3- USB Audio Device   )" -> "Microphone (USB Audio Device)": the bracket part is what tells mics apart
   function short(n) { return String(n || '').replace(/\(\d+- /, '(').replace(/\s+\)/g, ')').replace(/\s+/g, ' ').trim(); }
@@ -422,16 +674,18 @@
     add(box, h('button', { class: 'small', style: 'margin-top:6px', text: 'Look for new devices', onclick: function () {
       api('POST', 'mic/rescan').then(function () { load(true); toast('Devices refreshed'); }, function (e) { toast(e.message, true); });
     } }));
+    updateCardMeta();
   }
   function drawMonitor() {
     var box = $('#mon');
     box.innerHTML = '';
     add(box, [
       h('div', { class: 'row' }, h('label', { text: 'Hear myself' }), h('div', { class: 'grow' },
-        sw(S.monitor.on, function (v) { S.monitor.on = v; patch({ monitor: { on: v } }); }, true))),
-      slider('Volume', S.monitor.vol, 0, 150, 1, pct, set('monitor', 'vol')),
+        sw(S.monitor.on, function (v) { S.monitor.on = v; patch({ monitor: { on: v } }); updateCardMeta(); }, true))),
+      slider('Volume', S.monitor.vol, 0, 150, 1, pct, function (v) { S.monitor.vol = v; patch({ monitor: { vol: v } }); updateCardMeta(); }),
       h('div', { class: 'note', text: 'Plays your processed mic on your speakers so you can hear the effects (only while TapDeck Mic is on). Use headphones, or it will feed back.' })
     ]);
+    updateCardMeta();
   }
 
   // ------------------------------------------------------------------ soundboard
@@ -445,12 +699,22 @@
         seg([['restart', 'Restart it'], ['stop', 'Stop it'], ['overlap', 'Play again on top']], S.retrigger, function (v) { S.retrigger = v; patch({ retrigger: v }); }))),
       h('div', { class: 'row' }, h('label', { text: 'When page is full' }), h('div', { class: 'grow' },
         seg([['fit', 'Auto-fit grid'], ['page', 'New page'], ['stop', 'Keep size']], S.soundsOverflow || 'fit', function (v) { S.soundsOverflow = v; patch({ soundsOverflow: v }); }))),
+      h('div', { class: 'row' }, h('label', { text: 'Sort order' }), h('div', { class: 'grow' },
+        seg([['alpha', 'Alphabetical'], ['added', 'Date added'], ['custom', 'Custom order']], S.soundsSort || 'alpha', function (v) {
+          S.soundsSort = v;
+          api('PUT', 'mic', { soundsSort: v }).then(function (r) {
+            info = r; S = r.settings;
+            drawSounds(); updateCardMeta();
+            var lbl = v === 'alpha' ? 'Alphabetical' : (v === 'added' ? 'Date added' : 'Custom order');
+            toast('Sort order: ' + lbl + (r.sbSynced ? ' (Soundboard synced)' : ''));
+          }, function (e) { toast(e.message, true); });
+        }))),
       h('div', { class: 'row' }, h('label', { text: 'Trim start silence' }), h('div', { class: 'grow', style: 'display:flex;align-items:center' },
         sw(!!S.trimSilence, function (v) { S.trimSilence = v; patch({ trimSilence: v }); }, true),
         h('span', { class: 'note', style: 'margin:0 0 0 8px', text: 'Skip dead air at the start so sounds play straight away' }))),
       h('div', { class: 'chips', style: 'margin-top:8px' },
         h('button', { class: 'small', text: '■ Stop all', onclick: function () { api('POST', 'sounds/stop'); } }),
-        h('button', { class: 'small', text: 'Put new sounds on the deck', onclick: function () {
+        h('button', { class: 'small primary', text: 'Sync Soundboard', title: 'Adds new sounds to the deck, applies sort order & colours, and keeps control buttons at the end', onclick: function () {
           api('POST', 'sounds/todeck').then(function (r) { toast(r.msg); }, function (e) { toast(e.message, true); });
         } }),
         LOCAL ? h('button', { class: 'small', text: 'Open sounds folder', onclick: function () { api('POST', 'sounds/folder'); } }) : null,
@@ -480,7 +744,7 @@
           api('POST', 'sounds/youtube', { url: u, name: ytName.value.trim(), start: ytStart.value.trim(), end: ytEnd.value.trim() }, 180000).then(function (r) {
             ytGo.disabled = false; ytGo.textContent = 'Pull audio';
             ytUrl.value = ''; ytName.value = ''; ytStart.value = ''; ytEnd.value = '';
-            toast(r.msg + '. Click "Put new sounds on the deck" to add a key.');
+            toast(r.msg + '. Click "Sync Soundboard" to add its key.');
             if (r.sounds) { info.sounds = r.sounds; drawSounds(); }
           }, function (e) {
             ytGo.disabled = false; ytGo.textContent = 'Pull audio';
@@ -500,10 +764,12 @@
   var soundsCollapsed = false;
   try { soundsCollapsed = localStorage.getItem('td-sounds-collapsed') === '1'; } catch (e) { /* private mode */ }
   function updateSoundsToggle(count) {
-    var tog = $('#snd-toggle'), box = $('#sounds');
+    var tog = $('#snd-toggle'), box = $('#sounds'), hint = $('#sounds-hint');
     if (!tog) return;
+    var custom = !!(S && S.soundsSort === 'custom');
     if (!count) {
       tog.className = 'snd-toggle hidden';
+      if (hint) hint.className = 'sort-hint hidden';
       box.className = '';
       return;
     }
@@ -514,6 +780,14 @@
       h('span', { text: soundsCollapsed ? 'Show' : 'Hide' })
     ]);
     box.className = soundsCollapsed ? 'hidden' : '';
+    if (hint) {
+      if (custom && count > 1 && !soundsCollapsed) {
+        hint.textContent = 'Drag sounds by ⋮⋮ to set your custom order — your TapDeck Soundboard updates automatically.';
+        hint.className = 'sort-hint';
+      } else {
+        hint.className = 'sort-hint hidden';
+      }
+    }
   }
   $('#snd-toggle').addEventListener('click', function () {
     soundsCollapsed = !soundsCollapsed;
@@ -660,17 +934,98 @@
       add(box, h('div', { class: 'note', style: 'color:#ffb4b4', text: e.message }));
     });
   }
+  function startSoundDrag(rowEl, ev) {
+    if (ev.type === 'mousedown' && ev.button !== 0) return;
+    if (ev.cancelable) ev.preventDefault();
+    closeTrimmer();
+    var box = $('#sounds');
+    draggingSound = true;
+    rowEl.classList.add('dragging');
+    var dropTarget = null, dropAfter = false;
+    function clearMarks() {
+      Array.prototype.forEach.call(box.querySelectorAll('.snd'), function (el) {
+        el.classList.remove('drag-over-top');
+        el.classList.remove('drag-over-bot');
+      });
+    }
+    function clientY(e) { return e.touches && e.touches.length ? e.touches[0].clientY : e.clientY; }
+    function onMove(e) {
+      if (!draggingSound) return;
+      if (e.cancelable) e.preventDefault();
+      var y = clientY(e);
+      if (y < 48) window.scrollBy(0, -14);
+      else if (y > window.innerHeight - 48) window.scrollBy(0, 14);
+      clearMarks();
+      dropTarget = null;
+      var rows = Array.prototype.slice.call(box.querySelectorAll('.snd'));
+      if (!rows.length) return;
+      var hit = null, after = false;
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i].getBoundingClientRect();
+        if (y <= r.bottom) {
+          hit = rows[i];
+          after = y > (r.top + r.height / 2);
+          break;
+        }
+      }
+      if (!hit) { hit = rows[rows.length - 1]; after = true; }
+      if (hit && hit !== rowEl) {
+        dropTarget = hit;
+        dropAfter = after;
+        hit.classList.add(after ? 'drag-over-bot' : 'drag-over-top');
+      }
+    }
+    function onEnd() {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onEnd);
+      window.removeEventListener('touchmove', onMove);
+      window.removeEventListener('touchend', onEnd);
+      window.removeEventListener('touchcancel', onEnd);
+      clearMarks();
+      rowEl.classList.remove('dragging');
+      draggingSound = false;
+      if (dropTarget && dropTarget !== rowEl) {
+        if (dropAfter) {
+          if (dropTarget.nextSibling) box.insertBefore(rowEl, dropTarget.nextSibling);
+          else box.appendChild(rowEl);
+        } else {
+          box.insertBefore(rowEl, dropTarget);
+        }
+        var order = Array.prototype.map.call(box.querySelectorAll('.snd'), function (el) { return el.getAttribute('data-file'); });
+        api('POST', 'sounds/order', { order: order }).then(function (r) {
+          info.sounds = r.sounds;
+          if (r.settings) S = r.settings;
+          soundsKey = JSON.stringify(r.sounds);
+          toast(r.synced ? 'Order saved & Soundboard updated' : 'Order saved');
+        }, function (e) {
+          toast(e.message, true);
+          drawSounds();
+        });
+      }
+    }
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onEnd);
+    window.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('touchend', onEnd);
+    window.addEventListener('touchcancel', onEnd);
+  }
+
   function drawSounds() {
     var box = $('#sounds'), list = info.sounds || [];
     soundsKey = JSON.stringify(list);
     openTrimFile = '';
     box.innerHTML = '';
     updateSoundsToggle(list.length);
+    updateCardMeta();
     if (!list.length) { add(box, h('div', { class: 'note', text: 'No sounds yet. Add wav, mp3, ogg, flac, opus or m4a files.' })); return; }
+    var custom = !!(S && S.soundsSort === 'custom');
     list.forEach(function (s) {
       var name = h('input', { type: 'text', value: s.name, onchange: function () {
-        api('PUT', 'sounds/meta', { file: s.file, name: name.value }).then(function (r) { info.sounds = r.sounds; soundsKey = JSON.stringify(r.sounds); },
-          function (e) { toast(e.message, true); });
+        api('PUT', 'sounds/meta', { file: s.file, name: name.value }).then(function (r) {
+          info.sounds = r.sounds;
+          if (S && S.soundsSort === 'alpha') drawSounds();
+          else soundsKey = JSON.stringify(r.sounds);
+        }, function (e) { toast(e.message, true); });
       } });
       var v = h('div', { class: 'v', text: s.vol + '%' });
       var r = h('input', { type: 'range', min: 0, max: 200, step: 5, value: s.vol, title: 'Volume of this sound' });
@@ -679,7 +1034,9 @@
         api('PUT', 'sounds/meta', { file: s.file, vol: +r.value }).then(function (x) { info.sounds = x.sounds; soundsKey = JSON.stringify(x.sounds); },
           function (e) { toast(e.message, true); });
       });
+      var handle = custom ? h('span', { class: 'drag-handle', text: '⋮⋮', title: 'Drag up or down to reorder' }) : null;
       var rowEl = h('div', { class: 'snd', 'data-file': s.file },
+        handle,
         h('button', { class: 'play', text: '▶', title: 'Play', onclick: function () {
           api('POST', 'sounds/play', { file: s.file }).then(null, function (e) { toast(e.message, true); });
         } }),
@@ -691,6 +1048,10 @@
           if (!confirm('Delete "' + s.name + '"? (The file is moved to the sounds\\deleted folder.)')) return;
           api('POST', 'sounds/delete', { file: s.file }).then(function (x) { info.sounds = x.sounds; drawSounds(); }, function (e) { toast(e.message, true); });
         } }));
+      if (handle) {
+        handle.addEventListener('mousedown', function (ev) { startSoundDrag(rowEl, ev); });
+        handle.addEventListener('touchstart', function (ev) { startSoundDrag(rowEl, ev); }, { passive: false });
+      }
       add(box, rowEl);
     });
   }
@@ -701,7 +1062,7 @@
     function next() {
       if (!files.length) {
         if (added.length) {
-          toast('Added ' + added.length + ' sound' + (added.length > 1 ? 's' : '') + '. "Put new sounds on the deck" adds keys for them.');
+          toast('Added ' + added.length + ' sound' + (added.length > 1 ? 's' : '') + '. Click "Sync Soundboard" to add keys.');
           load();
         }
         return;
@@ -721,9 +1082,13 @@
   }
   $('#file').addEventListener('change', function () { upload(this.files); this.value = ''; });
   var drop = $('#drop');
-  document.addEventListener('dragover', function (e) { e.preventDefault(); drop.className = 'drop over'; });
+  function hasDraggedFiles(e) {
+    var types = e.dataTransfer && e.dataTransfer.types;
+    return !!(types && Array.prototype.indexOf.call(types, 'Files') >= 0);
+  }
+  document.addEventListener('dragover', function (e) { if (!hasDraggedFiles(e)) return; e.preventDefault(); drop.className = 'drop over'; });
   document.addEventListener('dragleave', function (e) { if (!e.relatedTarget) drop.className = 'drop'; });
-  document.addEventListener('drop', function (e) { e.preventDefault(); drop.className = 'drop'; upload(e.dataTransfer.files); });
+  document.addEventListener('drop', function (e) { if (!hasDraggedFiles(e)) return; e.preventDefault(); drop.className = 'drop'; upload(e.dataTransfer.files); });
 
   // ------------------------------------------------------------------ meters
   function bar(id, frac) { $('#' + id + ' span').style.width = Math.max(0, Math.min(100, frac * 100)) + '%'; }
@@ -748,7 +1113,8 @@
       $('#v-out').textContent = on ? Math.round(L.out) + ' dB' + (L.lim > 0.5 ? ' (lim −' + Math.round(L.lim) + ')' : '') : '';
       var playing = L.playing || [];
       Array.prototype.forEach.call(document.querySelectorAll('.snd'), function (el) {
-        el.className = 'snd' + (playing.indexOf(el.getAttribute('data-file')) >= 0 ? ' playing' : '');
+        if (playing.indexOf(el.getAttribute('data-file')) >= 0) el.classList.add('playing');
+        else el.classList.remove('playing');
       });
     }, function () { levelsBusy = false; });
   }
@@ -769,7 +1135,7 @@
       }
       if (first || full) { drawMicPresets(); drawPresets(); drawClean(); drawFx(); drawVoice(); drawDevices(); drawMonitor(); drawSoundCtl(); }
       var editingName = document.activeElement && document.activeElement.closest && document.activeElement.closest('.snd');
-      if (JSON.stringify(r.sounds) !== soundsKey && !editingName && !openTrimFile) drawSounds();
+      if (JSON.stringify(r.sounds) !== soundsKey && !editingName && !openTrimFile && !draggingSound) drawSounds();
     }, function (e) { $('#status').className = 'status bad'; $('#status').textContent = e.message; });
   }
   $('#sw-on').addEventListener('click', function () {
@@ -789,12 +1155,12 @@
   var TOUR = [
     { el: '#card-levels', title: 'Levels & main switch', text: 'Use the big switch at top-left to turn TapDeck Mic on or off. Talk normally so the Microphone bar hits yellow; the white line shows where the noise gate opens.' },
     { el: '#card-mpresets', title: 'My mic presets', text: 'Once you like how your mic sounds, save your Clean-up and Effects settings here under a name (e.g. "Desk" or "Headset") — you can even switch presets from a deck key.' },
+    { el: '#card-mon', title: 'Hear myself', text: 'Switch this on while wearing headphones right below your presets to hear your processed voice and voice changer live (avoid speakers or it will feed back).' },
     { el: '#card-clean', title: 'Clean-up filters', text: 'These run first and stay on even if Effects are bypassed. Low cut removes desk rumble; Find whine removes steady USB hum after 3 seconds of silence; Noise reduction cuts fan hiss.' },
     { el: '#card-fx', title: 'Effects & quick presets', text: 'Start with Natural, Boosted or Broadcast. Gain boosts quiet mics, Gate silences background noise between sentences, Compressor/Normaliser even out loudness, and Limiter prevents clipping.' },
-    { el: '#card-sounds', title: 'Soundboard', text: 'Drop audio files here or click Import from Discord. Set separate To Discord / To me volumes, rename sounds, click Rename files to match if you want clean filenames, and Put new sounds on the deck.' },
+    { el: '#card-sounds', title: 'Soundboard', text: 'Drop audio files here, import from Discord, or pull clips from YouTube. Pick Alphabetical, Date added, or Custom order (drag ⋮⋮ to reorder), trim clips with ✂, and click Sync Soundboard.' },
     { el: '#card-voice', title: 'Voice changer', text: 'Try built-in voice presets or tweak Pitch, Echo, Grit and Radio. Save your own favourites and click Add a Voice changer page to the deck to switch voices from your tablet.' },
-    { el: '#card-devs', title: 'Devices', text: 'Pick your microphone and virtual cable here. The note underneath shows the exact Input Device name to choose in Discord > Voice & Video.' },
-    { el: '#card-mon', title: 'Hear myself', text: 'Switch this on while wearing headphones to hear your processed voice and voice changer live (avoid speakers or it will feed back).' }
+    { el: '#card-devs', title: 'Devices', text: 'Pick your microphone and virtual cable here. The note underneath shows the exact Input Device name to choose in Discord > Voice & Video.' }
   ];
   var tourIdx = -1;
   function clearTourHi() {
@@ -814,6 +1180,7 @@
     clearTourHi();
     var step = TOUR[tourIdx], target = $(step.el), box = $('#tour');
     if (target) {
+      expandCard(target);
       target.classList.add('tour-hi');
       try { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { target.scrollIntoView(); }
     }

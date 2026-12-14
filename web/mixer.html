@@ -6,99 +6,297 @@
 <title>TapDeck Mic &amp; Soundboard</title>
 <link rel="icon" href="/icon-180.png">
 <style>
-  :root { --bg: #15181c; --card: #1e2227; --line: #2c3238; --tx: #e8edf2; --mut: #8b96a1; --acc: #38bdf8;
-    --ok: #22c55e; --warn: #fbbf24; --bad: #ef4444; }
+  :root {
+    --bg: #11151a;
+    --card: #191f26;
+    --card2: #14191f;
+    --line: #28303b;
+    --line2: #343f4d;
+    --tx: #ebf0f5;
+    --mut: #8e9ba8;
+    --acc: #38bdf8;
+    --acc-bg: #0e6a8f;
+    --acc-bd: #1989b8;
+    --ok: #22c55e;
+    --warn: #fbbf24;
+    --bad: #ef4444;
+  }
   * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--bg); color: var(--tx); font: 14px/1.4 -apple-system, "Segoe UI", Roboto, sans-serif; }
-  body { padding: 14px; }
-  h1 { font-size: 19px; margin: 0; font-weight: 600; }
-  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--mut); margin: 0 0 10px; font-weight: 600; }
-  .top { display: flex; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
-  .top h1 { margin-right: 14px; }
-  .status { flex: 1; min-width: 200px; color: var(--mut); margin: 4px 0; }
+  html, body { margin: 0; background: var(--bg); color: var(--tx); font: 14px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { padding: 16px; }
+  .wrap { max-width: 1240px; margin: 0 auto; }
+  body.layout-1 .wrap { max-width: 780px; }
+
+  /* top toolbar */
+  .top {
+    display: flex; align-items: center; flex-wrap: wrap;
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 12px 16px; margin-bottom: 14px;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, .24);
+  }
+  .top-main { display: flex; align-items: center; flex: 1 1 320px; min-width: 240px; margin: 2px 12px 2px 0; }
+  .top h1 { font-size: 18px; margin: 0 12px 0 0; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; }
+  .status { flex: 1; min-width: 160px; color: var(--mut); font-size: 13.5px; line-height: 1.35; }
   .status b { color: var(--tx); font-weight: 600; }
-  .status.ok b { color: var(--ok); } .status.bad b { color: var(--bad); }
-  .cols { display: flex; flex-wrap: wrap; margin: 0 -6px; }
-  .col { flex: 1 1 420px; min-width: 300px; padding: 0 6px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
-  .row { display: flex; align-items: center; margin: 7px 0; }
-  .row > label { width: 118px; flex: none; color: var(--mut); }
+  .status.ok b { color: var(--ok); }
+  .status.bad b { color: var(--bad); }
+  .top-act { display: flex; align-items: center; flex-wrap: wrap; margin: 2px 0; }
+  .top-act > * { margin: 2px 0 2px 6px; }
+  .top-act > *:first-child { margin-left: 0; }
+
+  /* columns & layout modes */
+  .cols { display: flex; flex-wrap: wrap; align-items: flex-start; margin: 0 -7px; }
+  .col { flex: 1 1 460px; width: 50%; min-width: 310px; padding: 0 7px; min-height: 48px; }
+  .col.card-drop-empty {
+    min-height: 92px; border: 2px dashed var(--acc); border-radius: 14px;
+    background: rgba(56, 189, 248, .07);
+  }
+  body.layout-1 .cols { display: block; margin: 0; }
+  body.layout-1 .col { width: 100%; min-width: 0; padding: 0; min-height: 0; }
+
+  /* collapsible & movable cards */
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    margin-bottom: 14px; overflow: hidden; position: relative;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, .2);
+    -webkit-transition: opacity .12s, box-shadow .12s; transition: opacity .12s, box-shadow .12s;
+  }
+  .card.card-dragging { opacity: .45; border-color: var(--acc); }
+  .card.card-drop-top { box-shadow: 0 -3px 0 0 var(--acc), 0 2px 10px rgba(0, 0, 0, .2); }
+  .card.card-drop-bot { box-shadow: 0 3px 0 0 var(--acc), 0 2px 10px rgba(0, 0, 0, .2); }
+  .card-ghost {
+    position: fixed; z-index: 80; pointer-events: none;
+    background: #1a2430; border: 1px solid var(--acc); border-radius: 10px;
+    padding: 7px 13px; font-size: 12.5px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .06em; color: #e6f4ff;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .55); white-space: nowrap;
+  }
+  .card-head {
+    display: flex; align-items: stretch; width: 100%;
+    background: rgba(255, 255, 255, .018); border-bottom: 1px solid var(--line);
+  }
+  .card.collapsed .card-head { border-bottom-color: transparent; }
+  .card-drag {
+    width: 32px; flex: none; display: flex; align-items: center; justify-content: center;
+    color: var(--mut); font-size: 14px; letter-spacing: -1px; cursor: grab;
+    border-right: 1px solid rgba(255, 255, 255, .04);
+    touch-action: none; -webkit-user-select: none; user-select: none;
+    -webkit-transition: background .12s, color .12s; transition: background .12s, color .12s;
+  }
+  .card-drag:hover { background: rgba(255, 255, 255, .06); color: var(--tx); }
+  .card-drag:active { cursor: grabbing; color: var(--acc); }
+  .card-tog {
+    display: flex; align-items: center; flex: 1; min-width: 0; margin: 0; padding: 12px 14px 12px 12px;
+    background: transparent; border: 0; border-radius: 0; color: var(--tx); text-align: left; cursor: pointer;
+    -webkit-transition: background .12s; transition: background .12s;
+  }
+  .card-tog:hover { background: rgba(255, 255, 255, .045); border-color: transparent; }
+  .card-title {
+    font-size: 12px; text-transform: uppercase; letter-spacing: .08em;
+    color: #c5d0dc; font-weight: 700; flex: 1;
+  }
+  .card-meta {
+    font-size: 12px; color: var(--mut); background: rgba(255, 255, 255, .05);
+    border: 1px solid var(--line); border-radius: 99px; padding: 1px 9px;
+    margin-right: 10px; white-space: nowrap; max-width: 180px;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .card-meta:empty { display: none; }
+  .card-meta.on { color: #86efac; border-color: rgba(34, 197, 94, .35); background: rgba(34, 197, 94, .1); }
+  .card-chev {
+    color: var(--mut); font-size: 13px; width: 18px; text-align: center; flex: none;
+    display: inline-block; -webkit-transition: -webkit-transform .16s; transition: transform .16s;
+  }
+  .card.collapsed .card-chev { -webkit-transform: rotate(-90deg); transform: rotate(-90deg); }
+  .card-body { padding: 14px 16px 15px; }
+  .card.collapsed .card-body { display: none; }
+
+  /* rows & form controls */
+  .row { display: flex; align-items: center; margin: 8px 0; }
+  .row:first-child { margin-top: 0; }
+  .row > label { width: 126px; flex: none; color: var(--mut); font-size: 13.5px; padding-right: 8px; }
   .row .grow { flex: 1; min-width: 0; }
-  .row .val { min-width: 74px; flex: none; white-space: nowrap; padding-left: 8px; text-align: right; font-variant-numeric: tabular-nums; color: var(--tx); }
-  select, input[type=text] { width: 100%; font-size: 16px; background: #111417; color: var(--tx); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
-  input[type=range] { width: 100%; margin: 0; accent-color: var(--acc); }
-  button { font: inherit; color: var(--tx); background: #2a3036; border: 1px solid #39414a; border-radius: 8px; padding: 6px 12px; cursor: pointer; margin: 0 6px 6px 0; }
-  button:hover { background: #333a42; }
-  button.primary { background: #0e6a8f; border-color: #1688b5; }
-  button.danger { color: #ffb4b4; }
-  button.small { padding: 3px 9px; font-size: 13px; }
-  .sw { position: relative; width: 52px; height: 30px; border-radius: 15px; background: #39414a; border: 0; padding: 0; margin: 0 10px 0 0; flex: none; }
-  .sw:after { content: ''; position: absolute; left: 3px; top: 3px; width: 24px; height: 24px; border-radius: 12px; background: #cfd6dd; transition: left .15s; }
-  .sw.on { background: var(--ok); } .sw.on:after { left: 25px; background: #fff; }
-  .sw.mini { width: 40px; height: 22px; } .sw.mini:after { width: 16px; height: 16px; } .sw.mini.on:after { left: 21px; }
-  .fx-head { display: flex; align-items: center; margin: 14px 0 4px; }
-  .fx-head:first-of-type { margin-top: 0; }
-  .fx-head b { font-weight: 600; }
+  .row .val {
+    min-width: 76px; flex: none; white-space: nowrap; padding-left: 10px;
+    text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; color: var(--tx);
+  }
+  select, input[type=text] {
+    width: 100%; font-size: 16px; background: #101419; color: var(--tx);
+    border: 1px solid var(--line2); border-radius: 9px; padding: 6px 10px;
+  }
+  select:focus, input[type=text]:focus, input[type=number]:focus {
+    outline: none; border-color: var(--acc);
+  }
+  input[type=range] { width: 100%; margin: 0; accent-color: var(--acc); cursor: pointer; }
+  button {
+    font: inherit; color: var(--tx); background: #262e38; border: 1px solid #394452;
+    border-radius: 9px; padding: 6px 12px; cursor: pointer; margin: 0 6px 6px 0;
+    -webkit-transition: background .12s, border-color .12s; transition: background .12s, border-color .12s;
+  }
+  button:hover { background: #303a47; border-color: #495668; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--acc-bg); border-color: var(--acc-bd); color: #fff; }
+  button.primary:hover { background: #127ba5; border-color: #229ed1; }
+  button.danger { color: #ffb4b4; border-color: rgba(239, 68, 68, .35); }
+  button.danger:hover { background: rgba(239, 68, 68, .18); border-color: rgba(239, 68, 68, .55); }
+  button.small { padding: 4px 10px; font-size: 13px; }
+  .top-act button { margin: 2px 0 2px 6px; }
+  .top-act button:first-child { margin-left: 0; }
+
+  /* switches */
+  .sw {
+    position: relative; width: 52px; height: 30px; border-radius: 15px;
+    background: #36404d; border: 0; padding: 0; margin: 0 12px 0 0; flex: none;
+  }
+  .sw:hover { background: #414d5c; }
+  .sw:after {
+    content: ''; position: absolute; left: 3px; top: 3px; width: 24px; height: 24px;
+    border-radius: 12px; background: #cfd6dd; -webkit-transition: left .15s; transition: left .15s;
+  }
+  .sw.on { background: var(--ok); }
+  .sw.on:hover { background: #1fb355; }
+  .sw.on:after { left: 25px; background: #fff; }
+  .sw.mini { width: 40px; height: 22px; margin-right: 10px; }
+  .sw.mini:after { width: 16px; height: 16px; }
+  .sw.mini.on:after { left: 21px; }
+
+  /* effect blocks */
+  .fx-head {
+    display: flex; align-items: center; flex-wrap: wrap;
+    border-top: 1px solid rgba(255, 255, 255, .06);
+    padding-top: 12px; margin: 12px 0 6px;
+  }
+  .fx-head:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
+  .fx-head b { font-weight: 600; font-size: 14px; }
   .fx-head .hint { color: var(--mut); margin-left: 8px; font-size: 12px; }
   .fx-body.off { opacity: .45; }
-  .meter { position: relative; height: 16px; background: #0f1215; border-radius: 4px; overflow: hidden; border: 1px solid #262c32; }
-  .meter span { position: absolute; top: 0; bottom: 0; left: 0; background: linear-gradient(90deg, #22c55e 0%, #22c55e 70%, #fbbf24 85%, #ef4444 100%); background-size: var(--full, 300px) 100%; }
+
+  /* meters */
+  .meter {
+    position: relative; height: 15px; background: #0d1015; border-radius: 6px;
+    overflow: hidden; border: 1px solid #252d37;
+  }
+  .meter span {
+    position: absolute; top: 0; bottom: 0; left: 0;
+    background: linear-gradient(90deg, #22c55e 0%, #22c55e 70%, #fbbf24 85%, #ef4444 100%);
+    background-size: var(--full, 320px) 100%;
+  }
   .meter.gr span { left: auto; right: 0; background: #f97316; }
   .meter.agc span { background: #38bdf8; }
-  .meter i { position: absolute; top: -1px; bottom: -1px; width: 2px; background: #fff; opacity: .7; }
-  .dot { display: inline-block; width: 12px; height: 12px; border-radius: 6px; background: #39414a; vertical-align: middle; }
+  .meter i { position: absolute; top: -1px; bottom: -1px; width: 2px; background: #fff; opacity: .8; }
+  .dot { display: inline-block; width: 11px; height: 11px; border-radius: 6px; background: #394452; vertical-align: middle; margin-right: 6px; }
   .dot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+
+  /* chips & segmented controls */
   .chips { display: flex; flex-wrap: wrap; align-items: center; }
-  .seg { display: inline-flex; border: 1px solid #39414a; border-radius: 8px; overflow: hidden; }
-  .seg button { margin: 0; border: 0; border-radius: 0; border-right: 1px solid #39414a; }
+  .seg {
+    display: inline-flex; border: 1px solid var(--line2); border-radius: 9px;
+    overflow: hidden; background: #101419; flex-wrap: nowrap;
+  }
+  .seg button {
+    margin: 0; border: 0; border-radius: 0; border-right: 1px solid var(--line2);
+    background: transparent; padding: 5px 10px; font-size: 13px; white-space: nowrap;
+  }
+  .seg button:hover { background: rgba(255, 255, 255, .06); }
   .seg button:last-child { border-right: 0; }
-  .seg button.on { background: #0e6a8f; }
-  .note { color: var(--mut); font-size: 12.5px; margin: 6px 0; }
+  .seg button.on { background: var(--acc-bg); color: #fff; }
+  .seg.compact button { padding: 4px 9px; font-size: 12.5px; }
+
+  .note { color: var(--mut); font-size: 12.5px; margin: 7px 0 0; line-height: 1.45; }
   .note b { color: var(--tx); }
-  .help { background: #252a1c; border: 1px solid #4a5530; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; }
+  .help {
+    background: #23281b; border: 1px solid #4c5830; border-radius: 12px;
+    padding: 11px 14px; margin-bottom: 14px; font-size: 13.5px;
+  }
   .help ol { margin: 6px 0 0 18px; padding: 0; }
   .help li { margin: 3px 0; }
-  .snd { display: flex; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+
+  /* soundboard list & drag-and-drop */
+  .sort-hint {
+    background: rgba(56, 189, 248, .08); border: 1px solid rgba(56, 189, 248, .25);
+    border-radius: 9px; padding: 7px 11px; margin: 6px 0 6px;
+    color: #bae6fd; font-size: 12.5px;
+  }
+  .snd {
+    display: flex; align-items: center; padding: 6px 4px;
+    border-top: 1px solid var(--line); border-radius: 6px;
+    -webkit-transition: background .1s; transition: background .1s;
+  }
   .snd:first-child { border-top: 0; }
-  .snd .play { width: 38px; height: 34px; margin: 0 8px 0 0; padding: 0; font-size: 15px; flex: none; }
-  .snd.playing .play { background: var(--ok); border-color: var(--ok); color: #062; }
-  .snd input[type=text] { flex: 1; min-width: 60px; font-size: 15px; padding: 4px 6px; margin-right: 8px; }
-  .snd input[type=range] { width: 90px; flex: none; margin-right: 6px; }
-  .snd .v { width: 42px; flex: none; color: var(--mut); font-size: 12px; text-align: right; margin-right: 6px; }
+  .snd:hover { background: rgba(255, 255, 255, .025); }
+  .snd.dragging { opacity: .45; background: rgba(56, 189, 248, .12); }
+  .snd.drag-over-top { box-shadow: inset 0 2px 0 var(--acc); }
+  .snd.drag-over-bot { box-shadow: inset 0 -2px 0 var(--acc); }
+  .drag-handle {
+    width: 26px; height: 34px; flex: none; margin-right: 4px;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--mut); font-size: 15px; letter-spacing: -1px;
+    cursor: grab; border-radius: 6px;
+    touch-action: none; -webkit-user-select: none; user-select: none;
+  }
+  .drag-handle:hover { color: var(--tx); background: rgba(255, 255, 255, .07); }
+  .drag-handle:active { cursor: grabbing; }
+  .snd .play { width: 36px; height: 34px; margin: 0 8px 0 0; padding: 0; font-size: 14px; flex: none; }
+  .snd.playing .play { background: var(--ok); border-color: var(--ok); color: #052e16; }
+  .snd input[type=text] { flex: 1; min-width: 60px; font-size: 15px; padding: 5px 8px; margin-right: 8px; }
+  .snd input[type=range] { width: 86px; flex: none; margin-right: 6px; }
+  .snd .v { width: 40px; flex: none; color: var(--mut); font-size: 12px; text-align: right; margin-right: 6px; font-variant-numeric: tabular-nums; }
   .snd button { margin: 0; }
-  .snd .trim-btn { margin-right: 6px; padding: 3px 8px; }
-  .snd .trim-btn.on { background: #0e6a8f; border-color: #1688b5; color: #fff; }
-  .trim-box { background: #14181d; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 2px 0 8px; }
-  .trim-box canvas { display: block; width: 100%; height: 68px; border-radius: 6px; background: #0d1014; border: 1px solid #262c32; cursor: ew-resize; touch-action: none; }
+  .snd .trim-btn { margin-right: 5px; padding: 4px 8px; }
+  .snd .trim-btn.on { background: var(--acc-bg); border-color: var(--acc-bd); color: #fff; }
+  .trim-box { background: var(--card2); border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px; margin: 4px 0 8px; }
+  .trim-box canvas { display: block; width: 100%; height: 68px; border-radius: 6px; background: #0b0e13; border: 1px solid #262c32; cursor: ew-resize; touch-action: none; }
   .trim-ctl { display: flex; align-items: center; flex-wrap: wrap; margin-top: 8px; }
   .trim-ctl label { color: var(--mut); font-size: 12.5px; margin-right: 4px; }
-  .trim-ctl input[type=number] { width: 78px; font-size: 14px; background: #111417; color: var(--tx); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; margin-right: 10px; }
+  .trim-ctl input[type=number] { width: 78px; font-size: 14px; background: #101419; color: var(--tx); border: 1px solid var(--line2); border-radius: 6px; padding: 3px 6px; margin-right: 10px; }
   .trim-ctl .tinfo { color: var(--mut); font-size: 12.5px; margin-right: auto; }
   .trim-btns { display: flex; flex-wrap: wrap; align-items: center; margin-top: 8px; }
   .trim-btns button { margin: 0 6px 0 0; }
-  .snd-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; margin: 6px 0 4px; padding: 6px 10px; background: #171a1e; border: 1px solid var(--line); border-radius: 8px; color: var(--tx); font-size: 13px; text-align: left; }
-  .snd-toggle:hover { background: #23282e; }
+  .snd-toggle {
+    display: flex; align-items: center; justify-content: space-between; width: 100%;
+    margin: 8px 0 4px; padding: 7px 11px; background: var(--card2);
+    border: 1px solid var(--line); border-radius: 9px; color: var(--tx); font-size: 13px; text-align: left;
+  }
+  .snd-toggle:hover { background: #1e252e; }
   .snd-toggle span { color: var(--mut); font-size: 12px; }
-  .yt-box { background: #171a1e; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+  .yt-box { background: var(--card2); border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
   .yt-box .yt-row { display: flex; align-items: center; flex-wrap: wrap; margin-top: 6px; }
-  .yt-box input[type=text] { font-size: 14px; padding: 5px 8px; }
+  .yt-box input[type=text] { font-size: 14px; padding: 6px 9px; }
   .yt-box .yt-t { width: 88px; flex: none; margin-right: 8px; }
   .yt-box .yt-name { flex: 1; min-width: 140px; margin-right: 8px; }
-  .drop { border: 2px dashed #39414a; border-radius: 10px; padding: 14px; text-align: center; color: var(--mut); margin: 10px 0; }
-  .drop.over { border-color: var(--acc); color: var(--tx); }
-  .upload { position: relative; overflow: hidden; display: inline-block; }
+  .drop {
+    border: 2px dashed var(--line2); border-radius: 11px; padding: 13px; text-align: center;
+    color: var(--mut); margin: 10px 0; background: rgba(255, 255, 255, .012);
+    -webkit-transition: border-color .15s, background .15s; transition: border-color .15s, background .15s;
+  }
+  .drop.over { border-color: var(--acc); color: var(--tx); background: rgba(56, 189, 248, .08); }
+  .upload { position: relative; overflow: hidden; display: inline-block; vertical-align: middle; }
   .upload input { position: absolute; left: 0; top: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
-  #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #2a3036; border: 1px solid #39414a; padding: 8px 14px; border-radius: 10px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90%; }
-  #toast.show { opacity: 1; } #toast.bad { border-color: var(--bad); color: #ffd0d0; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 18px; -webkit-transform: translateX(-50%); transform: translateX(-50%);
+    background: #232b35; border: 1px solid #3f4d5e; padding: 9px 16px; border-radius: 11px;
+    opacity: 0; -webkit-transition: opacity .2s; transition: opacity .2s; pointer-events: none; max-width: 90%;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .45); z-index: 60;
+  }
+  #toast.show { opacity: 1; }
+  #toast.bad { border-color: var(--bad); color: #ffd0d0; }
   .hidden { display: none !important; }
-  .notch { display: inline-block; background: #2a3036; border: 1px solid #39414a; border-radius: 12px; padding: 1px 4px 1px 9px; margin: 0 5px 5px 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .notch {
+    display: inline-block; background: #242c36; border: 1px solid #394452; border-radius: 10px;
+    padding: 2px 4px 2px 9px; margin: 0 5px 5px 0; font-size: 12px; font-variant-numeric: tabular-nums;
+  }
   .notch button { border: 0; background: none; padding: 0 5px; margin: 0; color: var(--mut); }
   .notch button:hover { color: #ffb4b4; background: none; }
   .vbtn { min-width: 92px; }
-  .vbtn.on { background: #0e6a8f; border-color: #1688b5; }
-  input.hz { width: 90px; font-size: 16px; padding: 3px 6px; margin-right: 6px; }
-  .tour-hi { border-color: var(--acc) !important; box-shadow: 0 0 0 2px rgba(56, 189, 248, .35); }
-  #tour { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); width: 520px; max-width: calc(100% - 24px); background: #1a222b; border: 2px solid var(--acc); border-radius: 12px; padding: 14px 16px; box-shadow: 0 10px 30px rgba(0, 0, 0, .55); z-index: 50; }
+  .vbtn.on { background: var(--acc-bg); border-color: var(--acc-bd); color: #fff; }
+  input.hz { width: 92px; font-size: 16px; padding: 4px 7px; margin-right: 6px; }
+  .tour-hi { border-color: var(--acc) !important; box-shadow: 0 0 0 2px rgba(56, 189, 248, .35) !important; }
+  #tour {
+    position: fixed; left: 50%; bottom: 16px; -webkit-transform: translateX(-50%); transform: translateX(-50%);
+    width: 520px; max-width: calc(100% - 24px); background: #1a222b; border: 2px solid var(--acc);
+    border-radius: 13px; padding: 14px 16px; box-shadow: 0 10px 30px rgba(0, 0, 0, .55); z-index: 50;
+  }
   #tour .th { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
   #tour .th b { font-size: 15px; }
   #tour .th span { color: var(--mut); font-size: 12px; }
@@ -106,62 +304,152 @@
   #tour .ta { display: flex; align-items: center; justify-content: flex-end; }
   #tour .ta .left { flex: 1; }
   #tour .ta button { margin: 0 0 0 6px; }
+
+  @media (max-width: 720px) {
+    body { padding: 10px; }
+    .row > label { width: 104px; font-size: 13px; }
+    .col { min-width: 0; width: 100%; }
+  }
 </style>
 </head>
 <body>
-  <div class="top">
-    <h1>TapDeck Mic</h1>
-    <button class="sw" id="sw-on" aria-label="TapDeck Mic on/off"></button>
-    <div class="status" id="status">Loading…</div>
-    <button id="btn-fx" class="small">Effects: on</button>
-    <button id="btn-guide" class="small" title="Step-by-step walkthrough of the mixer settings">? Guide</button>
-    <button id="btn-upd" class="small primary hidden" title="Download and install the latest TapDeck release"></button>
-  </div>
-  <div id="help" class="help hidden"></div>
-  <div class="cols">
-    <div class="col">
-      <div class="card" id="card-levels">
-        <h2>Levels</h2>
-        <div class="row"><label>Microphone</label><div class="grow"><div class="meter" id="m-in"><span></span><i id="m-thr"></i></div></div><div class="val" id="v-in"></div></div>
-        <div class="row"><label>Gate</label><div class="grow"><span class="dot" id="m-gate"></span> <span class="note" id="v-gate"></span></div></div>
-        <div class="row"><label>Compressing</label><div class="grow"><div class="meter gr" id="m-gr"><span></span></div></div><div class="val" id="v-gr"></div></div>
-        <div class="row"><label>Normaliser</label><div class="grow"><div class="meter agc" id="m-agc"><span></span></div></div><div class="val" id="v-agc"></div></div>
-        <div class="row"><label>To Discord</label><div class="grow"><div class="meter" id="m-out"><span></span></div></div><div class="val" id="v-out"></div></div>
-        <div class="note">Talk normally: the microphone bar should reach the yellow now and then. The white line is the noise gate's threshold.</div>
+  <div class="wrap">
+    <div class="top">
+      <div class="top-main">
+        <h1>TapDeck Mic</h1>
+        <button class="sw" id="sw-on" aria-label="TapDeck Mic on/off"></button>
+        <div class="status" id="status">Loading…</div>
       </div>
-      <div class="card" id="card-mpresets">
-        <h2>My mic presets</h2>
-        <div id="mpresets"></div>
-      </div>
-      <div class="card" id="card-clean">
-        <h2>Clean-up</h2>
-        <div id="clean"></div>
-      </div>
-      <div class="card" id="card-fx">
-        <h2>Effects</h2>
-        <div class="chips" id="presets" style="margin-bottom:6px"></div>
-        <div id="fx"></div>
+      <div class="top-act">
+        <button id="btn-fx" class="small">Effects: on</button>
+        <div class="seg compact" id="layout-seg" title="Switch between side-by-side and single-column layout">
+          <button type="button" data-layout="2" class="on">2 cols</button>
+          <button type="button" data-layout="1">1 col</button>
+        </div>
+        <button id="btn-reset-layout" class="small hidden" title="Restore the default Mixer panel positions">Reset layout</button>
+        <button id="btn-guide" class="small" title="Step-by-step walkthrough of the mixer settings">? Guide</button>
+        <button id="btn-upd" class="small primary hidden" title="Download and install the latest TapDeck release"></button>
       </div>
     </div>
-    <div class="col">
-      <div class="card" id="card-sounds">
-        <h2>Soundboard</h2>
-        <div id="snd-ctl"></div>
-        <div id="drop" class="drop">Drop sound files here, or <label class="upload"><button class="small" style="margin:0">choose files…</button><input type="file" id="file" multiple accept="audio/*,.wav,.mp3,.ogg,.opus,.flac,.m4a"></label></div>
-        <button type="button" id="snd-toggle" class="snd-toggle hidden"></button>
-        <div id="sounds"></div>
+    <div id="help" class="help hidden"></div>
+    <div class="cols" id="cols">
+      <div class="col" id="col-left">
+        <div class="card" id="card-levels">
+          <div class="card-head">
+            <span class="card-drag" title="Drag to move this panel" aria-label="Drag to move">⋮⋮</span>
+            <button type="button" class="card-tog" aria-expanded="true">
+              <span class="card-title">Levels</span>
+              <span class="card-meta" id="meta-levels"></span>
+              <span class="card-chev" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="card-body">
+            <div class="row"><label>Microphone</label><div class="grow"><div class="meter" id="m-in"><span></span><i id="m-thr"></i></div></div><div class="val" id="v-in"></div></div>
+            <div class="row"><label>Gate</label><div class="grow"><span class="dot" id="m-gate"></span><span class="note" id="v-gate" style="margin:0"></span></div></div>
+            <div class="row"><label>Compressing</label><div class="grow"><div class="meter gr" id="m-gr"><span></span></div></div><div class="val" id="v-gr"></div></div>
+            <div class="row"><label>Normaliser</label><div class="grow"><div class="meter agc" id="m-agc"><span></span></div></div><div class="val" id="v-agc"></div></div>
+            <div class="row"><label>To Discord</label><div class="grow"><div class="meter" id="m-out"><span></span></div></div><div class="val" id="v-out"></div></div>
+            <div class="note">Talk normally: the microphone bar should reach the yellow now and then. The white line is the noise gate's threshold.</div>
+          </div>
+        </div>
+        <div class="card" id="card-mpresets">
+          <div class="card-head">
+            <span class="card-drag" title="Drag to move this panel" aria-label="Drag to move">⋮⋮</span>
+            <button type="button" class="card-tog" aria-expanded="true">
+              <span class="card-title">My mic presets</span>
+              <span class="card-meta" id="meta-mpresets"></span>
+              <span class="card-chev" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="card-body">
+            <div id="mpresets"></div>
+          </div>
+        </div>
+        <div class="card" id="card-mon">
+          <div class="card-head">
+            <span class="card-drag" title="Drag to move this panel" aria-label="Drag to move">⋮⋮</span>
+            <button type="button" class="card-tog" aria-expanded="true">
+              <span class="card-title">Hear myself</span>
+              <span class="card-meta" id="meta-mon"></span>
+              <span class="card-chev" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="card-body">
+            <div id="mon"></div>
+          </div>
+        </div>
+        <div class="card" id="card-clean">
+          <div class="card-head">
+            <span class="card-drag" title="Drag to move this panel" aria-label="Drag to move">⋮⋮</span>
+            <button type="button" class="card-tog" aria-expanded="true">
+              <span class="card-title">Clean-up</span>
+              <span class="card-meta" id="meta-clean"></span>
+              <span class="card-chev" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="card-body">
+            <div id="clean"></div>
+          </div>
+        </div>
+        <div class="card" id="card-fx">
+          <div class="card-head">
+            <span class="card-drag" title="Drag to move this panel" aria-label="Drag to move">⋮⋮</span>
+            <button type="button" class="card-tog" aria-expanded="true">
+              <span class="card-title">Effects</span>
+              <span class="card-meta" id="meta-fx"></span>
+              <span class="card-chev" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="card-body">
+            <div class="chips" id="presets" style="margin-bottom:10px"></div>
+            <div id="fx"></div>
+          </div>
+        </div>
       </div>
-      <div class="card" id="card-voice">
-        <h2>Voice changer</h2>
-        <div id="voice"></div>
-      </div>
-      <div class="card" id="card-devs">
-        <h2>Devices</h2>
-        <div id="devs"></div>
-      </div>
-      <div class="card" id="card-mon">
-        <h2>Hear myself</h2>
-        <div id="mon"></div>
+      <div class="col" id="col-right">
+        <div class="card" id="card-sounds">
+          <div class="card-head">
+            <span class="card-drag" title="Drag to move this panel" aria-label="Drag to move">⋮⋮</span>
+            <button type="button" class="card-tog" aria-expanded="true">
+              <span class="card-title">Soundboard</span>
+              <span class="card-meta" id="meta-sounds"></span>
+              <span class="card-chev" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="card-body">
+            <div id="snd-ctl"></div>
+            <div id="drop" class="drop">Drop sound files here, or <label class="upload"><button class="small" style="margin:0">choose files…</button><input type="file" id="file" multiple accept="audio/*,.wav,.mp3,.ogg,.opus,.flac,.m4a"></label></div>
+            <button type="button" id="snd-toggle" class="snd-toggle hidden"></button>
+            <div id="sounds-hint" class="sort-hint hidden"></div>
+            <div id="sounds"></div>
+          </div>
+        </div>
+        <div class="card" id="card-voice">
+          <div class="card-head">
+            <span class="card-drag" title="Drag to move this panel" aria-label="Drag to move">⋮⋮</span>
+            <button type="button" class="card-tog" aria-expanded="true">
+              <span class="card-title">Voice changer</span>
+              <span class="card-meta" id="meta-voice"></span>
+              <span class="card-chev" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="card-body">
+            <div id="voice"></div>
+          </div>
+        </div>
+        <div class="card" id="card-devs">
+          <div class="card-head">
+            <span class="card-drag" title="Drag to move this panel" aria-label="Drag to move">⋮⋮</span>
+            <button type="button" class="card-tog" aria-expanded="true">
+              <span class="card-title">Devices</span>
+              <span class="card-meta" id="meta-devs"></span>
+              <span class="card-chev" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="card-body">
+            <div id="devs"></div>
+          </div>
+        </div>
       </div>
     </div>
   </div>

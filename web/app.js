@@ -1314,7 +1314,7 @@
         h('div', { class: 'note', text: 'TapDeck Mic sends your microphone (with boost, noise gate and compressor) plus soundboard sounds to Discord. Pick "TapDeck Mic" as the input device there.' }),
         h('div', { class: 'chips' },
           h('button', { class: 'btn primary', style: 'margin-left:0', html: tdSvg('sliders') + 'Open the mixer', onclick: openMixer }),
-          h('button', { class: 'btn', text: 'Put new sounds on the Soundboard page', onclick: function () {
+          h('button', { class: 'btn', text: 'Sync Soundboard page', onclick: function () {
             api('POST', 'sounds/todeck').then(function (r) {
               toast(r.msg);
               closeSheet();
@@ -1380,7 +1380,12 @@
     openSheet('Settings', body, null);
   }
 
-  function openMixer() { window.open('/mixer.html', '_blank'); }
+  function openMixer() {
+    if (window.parent && window.parent !== window && !REMOTE_SHELL) {
+      try { window.parent.postMessage(JSON.stringify({ td: 'open-mixer' }), location.origin); return; } catch (e) { /* fallback */ }
+    }
+    window.open('/mixer.html', '_blank');
+  }
 
   // ------------------------------------------------------------------ boot
   $('#btn-edit').innerHTML = tdSvg('pencil');

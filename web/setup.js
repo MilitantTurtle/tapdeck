@@ -389,7 +389,12 @@
       tabs,
       panel,
       h('div', null,
-        h('button', { text: 'Open Mixer with interactive tour', onclick: function () { window.open('/mixer.html?tour=1', '_blank'); } }),
+        h('button', { text: 'Open Mixer with interactive tour', onclick: function () {
+          if (window.parent && window.parent !== window) {
+            try { window.parent.postMessage(JSON.stringify({ td: 'open-mixer', tour: true }), location.origin); return; } catch (e) { /* fallback */ }
+          }
+          window.open('/mixer.html?tour=1', '_blank');
+        } }),
         h('span', { class: 'note', text: 'You can also click "? Guide" in the Mixer top bar anytime later.' }))
     ]);
     nav(page, { skip: 'Skip guide' });
@@ -414,7 +419,12 @@
           h('h3', { text: '4. Themes & settings (⚙)' }),
           h('p', { html: 'Tap the <b>cog icon</b> at top-right to pick a colour theme, set the default grid size, choose which PC stats show in the top bar, or configure Home Assistant.' })))),
       h('div', null,
-        h('button', { text: 'Open TapDeck with interactive tour', onclick: function () { window.open('/?tour=1', '_blank'); } }),
+        h('button', { text: 'Open TapDeck with interactive tour', onclick: function () {
+          if (window.parent && window.parent !== window) {
+            try { window.parent.postMessage(JSON.stringify({ td: 'open-deck', tour: true }), location.origin); return; } catch (e) { /* fallback */ }
+          }
+          window.open('/?tour=1', '_blank');
+        } }),
         h('span', { class: 'note', text: 'You can also start this tour anytime from Settings > Quick guide inside TapDeck.' }))
     ]);
     nav(page, { skip: 'Skip guide' });
@@ -467,9 +477,19 @@
         return api('POST', 'setup/done');
       }).then(function () {
         var p = $('#page'); p.innerHTML = '';
-        add(p, [h('h2', { text: 'Enjoy TapDeck!' }), h('p', { class: 'lead', text: 'You can close this window. The setup wizard is in the tray menu if you need it again.' }),
-          h('button', { class: 'primary', text: 'Open the mixer', onclick: function () { location.href = '/mixer.html'; } }),
-          h('button', { text: 'Open the deck here', onclick: function () { location.href = '/'; } })]);
+        add(p, [h('h2', { text: 'Enjoy TapDeck!' }), h('p', { class: 'lead', text: 'You can switch tabs above or close this window — TapDeck stays running in your system tray.' }),
+          h('button', { class: 'primary', text: 'Open the mixer', onclick: function () {
+            if (window.parent && window.parent !== window) {
+              try { window.parent.postMessage(JSON.stringify({ td: 'open-mixer' }), location.origin); return; } catch (e) { /* fallback */ }
+            }
+            location.href = '/mixer.html';
+          } }),
+          h('button', { text: 'Open the deck here', onclick: function () {
+            if (window.parent && window.parent !== window) {
+              try { window.parent.postMessage(JSON.stringify({ td: 'open-deck' }), location.origin); return; } catch (e) { /* fallback */ }
+            }
+            location.href = '/';
+          } })]);
       }, function (er) { btn.disabled = false; alert(er.message); });
     } });
   }

@@ -67,6 +67,8 @@ DEFAULTS = {
     "soundsLocal": 70,      # % sounds on your speakers
     "retrigger": "restart",  # pressing a sound that's playing: restart | stop | overlap
     "soundsOverflow": "fit",  # when Soundboard page is full: fit (auto-fit grid) | page (new page) | stop (keep size)
+    "soundsSort": "alpha",    # Soundboard sort order: alpha | added | custom
+    "soundsOrder": [],        # custom order of filenames when soundsSort == "custom"
     "trimSilence": False,   # cut leading silence when decoding sounds so they start straight away
     # voice changer, last in the mic chain (see VOICES for the presets)
     "voice": {"on": False, "preset": "deep", "pitch": -5.0, "ring": 0.0, "ringMix": 0.0, "echoMs": 0.0,
@@ -641,6 +643,7 @@ class MicEngine:
     def settings(self):
         out = copy.deepcopy(self.s)
         out.pop("sounds", None)
+        out.pop("soundsOrder", None)
         out.pop("discordIds", None)
         out.pop("customVoices", None)
         out.pop("micPresets", None)
@@ -653,7 +656,7 @@ class MicEngine:
             if not keep_preset and any(k in MIC_KEYS for k in (patch or {})):
                 self.s["micPreset"] = ""  # the settings no longer match the preset
             for k, v in (patch or {}).items():
-                if k not in DEFAULTS or k in ("sounds", "discordIds", "customVoices", "micPresets", "micPreset"):
+                if k not in DEFAULTS or k in ("sounds", "soundsOrder", "discordIds", "customVoices", "micPresets", "micPreset"):
                     continue
                 if isinstance(DEFAULTS[k], dict):
                     if not isinstance(v, dict):
@@ -706,6 +709,8 @@ class MicEngine:
             return v if v in ("restart", "stop", "overlap") else "restart"
         if key == ("soundsOverflow",):
             return v if v in ("fit", "page", "stop") else "fit"
+        if key == ("soundsSort",):
+            return v if v in ("alpha", "added", "custom") else "alpha"
         return str(v)[:200]
 
     # ---- devices
@@ -1106,7 +1111,7 @@ class MicEngine:
     def sounds(self):
         out = []
         try:
-            names = sorted(os.listdir(self.dir), key=str.lower)
+            names = os.listdir(self.dir)
         except FileNotFoundError:
             names = []
         meta = self.s["sounds"]
@@ -1115,11 +1120,48 @@ class MicEngine:
             if not os.path.isfile(p) or os.path.splitext(f)[1].lower() not in SOUND_EXT:
                 continue
             m = meta.get(f) or {}
+            try:
+                st = os.stat(p)
+                added = m.get("added")
+                if added is None:
+                    added = st.st_ctime or st.st_mtime
+                size = st.st_size
+            except OSError:
+                added, size = m.get("added") or 0.0, 0
             out.append({"file": f, "name": m.get("name") or os.path.splitext(f)[0],
-                        "vol": m.get("vol", 100), "size": os.path.getsize(p),
+                        "vol": m.get("vol", 100), "size": size, "added": float(added),
                         "start": m.get("start"), "end": m.get("end"),
                         "trimmed": m.get("start") is not None or m.get("end") is not None})
+        mode = self.s.get("soundsSort", "alpha")
+        if mode == "added":
+            out.sort(key=lambda s: (s["added"], s["name"].lower(), s["file"].lower()))
+        elif mode == "custom":
+            order = self.s.get("soundsOrder") or []
+            rank = {f: i for i, f in enumerate(order)}
+            big = len(rank) + 1
+            out.sort(key=lambda s: (rank.get(s["file"], big), s["added"], s["name"].lower(), s["file"].lower()))
+        else:
+            out.sort(key=lambda s: (s["name"].lower(), s["file"].lower()))
         return out
+
+    def set_sounds_order(self, order, set_mode=True):
+        """Persist custom sound order (list of filenames). Appends any existing files missing from the list."""
+        with self.lock:
+            existing = {s["file"] for s in self.sounds()}
+            clean, seen = [], set()
+            for f in (order if isinstance(order, list) else []):
+                if isinstance(f, str) and f in existing and f not in seen:
+                    clean.append(f)
+                    seen.add(f)
+            for s in self.sounds():
+                if s["file"] not in seen:
+                    clean.append(s["file"])
+                    seen.add(s["file"])
+            self.s["soundsOrder"] = clean
+            if set_mode:
+                self.s["soundsSort"] = "custom"
+            self._save()
+            return clean
 
     @staticmethod
     def _ffmpeg():
@@ -1332,6 +1374,11 @@ class MicEngine:
         except Exception:
             os.remove(p)
             raise
+        with self.lock:
+            self.s["sounds"][f] = {"name": os.path.splitext(f)[0], "vol": 100, "added": time.time()}
+            if self.s.get("soundsOrder") and f not in self.s["soundsOrder"]:
+                self.s["soundsOrder"].append(f)
+            self._save()
         return f
 
     def import_discord(self):
@@ -1356,7 +1403,9 @@ class MicEngine:
                     i += 1
                 with open(os.path.join(self.dir, f), "wb") as fh:
                     fh.write(snd["data"])
-                self.s["sounds"][f] = {"name": nice, "vol": 100}
+                self.s["sounds"][f] = {"name": nice, "vol": 100, "added": time.time()}
+                if self.s.get("soundsOrder") and f not in self.s["soundsOrder"]:
+                    self.s["soundsOrder"].append(f)
                 done.add(snd["id"])
                 added.append(f)
             self.s["discordIds"] = sorted(done)
@@ -1483,7 +1532,9 @@ class MicEngine:
                 except OSError:
                     pass
                 raise
-            self.s["sounds"][f] = {"name": nice, "vol": 100}
+            self.s["sounds"][f] = {"name": nice, "vol": 100, "added": time.time()}
+            if self.s.get("soundsOrder") and f not in self.s["soundsOrder"]:
+                self.s["soundsOrder"].append(f)
             self._save()
         log.info("YouTube sound added: %s (%s)", f, url)
         return {"file": f, "name": nice}
@@ -1591,6 +1642,8 @@ class MicEngine:
                 if old in old_cache:
                     self.cache[new] = old_cache[old]
             self.cache_order = [renamed.get(x, x) for x in self.cache_order]
+            if self.s.get("soundsOrder"):
+                self.s["soundsOrder"] = [renamed.get(x, x) for x in self.s["soundsOrder"]]
             self._save()
             log.info("Renamed %d sound file(s)", len(renamed))
             return renamed
@@ -1608,6 +1661,8 @@ class MicEngine:
             os.replace(p, os.path.join(trash, "%d-%s" % (int(time.time()), f)))
             self.cache.pop(f, None)
             self.s["sounds"].pop(f, None)
+            if self.s.get("soundsOrder"):
+                self.s["soundsOrder"] = [x for x in self.s["soundsOrder"] if x != f]
             self._save()
 
     # ---- what the pages show

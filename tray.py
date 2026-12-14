@@ -1,9 +1,10 @@
 """TapDeck tray app: runs the server and puts an icon in the notification area.
 
-Start it with  .venv\\Scripts\\pythonw.exe tray.py  (start.ps1 does this), or run TapDeck.exe. Right-click the icon for the
-tablet's address, Start with Windows, the data folder, restart and quit; double-click opens the deck.
+Start it with  .venv\\Scripts\\pythonw.exe tray.py  (start.ps1 does this), or run TapDeck.exe. Right-click the icon for
+Open TapDeck Launcher, Check for updates, Start with Windows, Restart and Quit; double-click opens the Launcher.
 
-Plain ctypes (Shell_NotifyIconW), no extra packages. The server runs in a thread of this process.
+Plain ctypes (Shell_NotifyIconW), no extra packages in the tray process. The server runs in a thread of this process,
+and the native WebView2 Launcher window runs in its own lightweight subprocess (`--launcher`).
 """
 import ctypes
 import ctypes.wintypes as wt
@@ -86,6 +87,7 @@ _sig(user32.LoadImageW, wt.HANDLE, wt.HINSTANCE, wt.LPCWSTR, wt.UINT, ctypes.c_i
 _sig(user32.GetSystemMetrics, ctypes.c_int, ctypes.c_int)
 _sig(user32.CreatePopupMenu, wt.HMENU)
 _sig(user32.AppendMenuW, wt.BOOL, wt.HMENU, wt.UINT, ctypes.c_size_t, wt.LPCWSTR)
+_sig(user32.SetMenuDefaultItem, wt.BOOL, wt.HMENU, wt.UINT, wt.UINT)
 _sig(user32.DestroyMenu, wt.BOOL, wt.HMENU)
 _sig(user32.TrackPopupMenu, wt.BOOL, wt.HMENU, wt.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.HWND, wt.LPVOID)
 _sig(user32.SetForegroundWindow, wt.BOOL, wt.HWND)
@@ -141,8 +143,7 @@ def copy_text(text):
 
 
 class Tray:
-    ID_OPEN, ID_COPY, ID_STARTUP, ID_DATA, ID_LOG, ID_RESTART, ID_QUIT, ID_MIXER, ID_MICON, ID_SETUP, ID_UPDATE = range(1, 12)
-    ID_OTHER = 100
+    ID_LAUNCHER, ID_UPDATE, ID_STARTUP, ID_RESTART, ID_QUIT = range(1, 6)
 
     def __init__(self, srv, port):
         self.srv, self.port = srv, port
@@ -157,9 +158,6 @@ class Tray:
         cx = user32.GetSystemMetrics(49)  # SM_CXSMICON
         self.hicon = user32.LoadImageW(None, ico, IMAGE_ICON, cx, cx, LR_LOADFROMFILE)
         self._add()
-
-    def url_local(self):
-        return "http://127.0.0.1:%d/" % self.port
 
     def url_tablet(self):
         return "http://%s:%d" % (lan_ip(), self.port)
@@ -182,23 +180,9 @@ class Tray:
 
     def menu(self):
         m = user32.CreatePopupMenu()
-        user32.AppendMenuW(m, MF_STRING, self.ID_OPEN, "Open TapDeck")
-        addrs = addresses()
-        self.addrs = ["http://%s:%d" % (ip, self.port) for _, ip in addrs]
-        user32.AppendMenuW(m, MF_STRING, self.ID_COPY, "Copy tablet address  (%s)" % self.addrs[0])
-        if len(addrs) > 1:  # e.g. ZeroTier
-            sub = user32.CreatePopupMenu()
-            for i, (name, ip) in enumerate(addrs[1:]):
-                user32.AppendMenuW(sub, MF_STRING, self.ID_OTHER + i, "Copy %s  (%s)" % (self.addrs[i + 1], name))
-            user32.AppendMenuW(m, MF_POPUP, sub, "Other addresses")
+        user32.AppendMenuW(m, MF_STRING, self.ID_LAUNCHER, "Open TapDeck Launcher")
+        user32.SetMenuDefaultItem(m, self.ID_LAUNCHER, 0)
         user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
-        user32.AppendMenuW(m, MF_STRING, self.ID_MIXER, "Mic && Soundboard...")
-        mic = self.mic()
-        if mic is not None:
-            user32.AppendMenuW(m, MF_STRING | (MF_CHECKED if mic.s["enabled"] else 0), self.ID_MICON,
-                               "TapDeck Mic on")
-        user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
-        user32.AppendMenuW(m, MF_STRING, self.ID_SETUP, "Setup wizard...")
         upd = self.updater()
         ust = upd.info() if upd else {}
         if ust.get("state") == "available" and ust.get("latest"):
@@ -210,8 +194,6 @@ class Tray:
         user32.AppendMenuW(m, MF_STRING, self.ID_UPDATE, upd_label)
         user32.AppendMenuW(m, MF_STRING | (MF_CHECKED if startup.is_on() else 0), self.ID_STARTUP,
                            "Start with Windows")
-        user32.AppendMenuW(m, MF_STRING, self.ID_DATA, "Open data folder")
-        user32.AppendMenuW(m, MF_STRING, self.ID_LOG, "Open log")
         user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(m, MF_STRING, self.ID_RESTART, "Restart")
         user32.AppendMenuW(m, MF_STRING, self.ID_QUIT, "Quit TapDeck")
@@ -228,67 +210,30 @@ class Tray:
                 self.notify("TapDeck", "That didn't work: %s" % e)
 
     @staticmethod
-    def mic():
-        server = sys.modules.get("server")
-        return getattr(server, "mic", None) if server else None
-
-    @staticmethod
     def updater():
         server = sys.modules.get("server")
         fn = getattr(server, "_updater", None) if server else None
         return fn() if fn else None
 
-    def open_window(self, page, size="1060,900"):
-        """A TapDeck page in its own app window (Edge --app), else the default browser."""
-        url = self.url_local() + page
-        for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
-            edge = os.path.join(base or "", "Microsoft", "Edge", "Application", "msedge.exe")
-            if base and os.path.exists(edge):
-                subprocess.Popen([edge, "--app=" + url, "--window-size=" + size], close_fds=True)
-                return
-        webbrowser.open(url)
-
-    def open_mixer(self):
-        self.open_window("mixer.html")
-
-    def open_setup(self):
-        self.open_window("setup.html", "900,820")
+    def open_launcher(self, tab=""):
+        """Open (or bring to front) the native WebView2 TapDeck Launcher window."""
+        import launcher
+        if not tab and launcher.focus_existing():
+            return
+        args = paths.launch_command() + ["--launcher", "--port=%d" % self.port]
+        if tab:
+            args.append("--tab=" + tab)
+        subprocess.Popen(args, cwd=ROOT, creationflags=DETACHED_PROCESS, close_fds=True)
 
     def command(self, cmd):
-        if cmd == self.ID_OPEN:
-            webbrowser.open(self.url_local())
-        elif cmd == self.ID_MIXER:
-            self.open_mixer()
-        elif cmd == self.ID_SETUP:
-            self.open_setup()
+        if cmd == self.ID_LAUNCHER:
+            self.open_launcher()
         elif cmd == self.ID_UPDATE:
             threading.Thread(target=self._check_and_update, daemon=True).start()
-        elif cmd == self.ID_MICON:
-            mic = self.mic()
-            mic.update({"enabled": not mic.s["enabled"]})
-            if not mic.s["enabled"]:
-                self.notify("TapDeck Mic", "Off: your voice isn't sent to TapDeck Mic.")
-                return
-            # the menu runs on the tray's window thread: wait for the result elsewhere
-            def report():
-                if mic.wait_started():
-                    self.notify("TapDeck Mic", "On: sending to %s." % mic.out_name)
-                else:
-                    self.notify("TapDeck Mic isn't working", (mic.err or "Still starting") +
-                                " (Mic & Soundboard has the details)")
-            threading.Thread(target=report, daemon=True).start()
-        elif cmd == self.ID_COPY or cmd >= self.ID_OTHER:
-            url = self.addrs[0 if cmd == self.ID_COPY else 1 + cmd - self.ID_OTHER]
-            copy_text(url)
-            self.notify("Address copied", "Open %s in the tablet's browser." % url)
         elif cmd == self.ID_STARTUP:
             on = startup.is_on()
             threading.Thread(target=startup.set_on, args=(not on,), daemon=True).start()
             self.notify("TapDeck", "Won't start with Windows any more." if on else "Will start when you sign in.")
-        elif cmd == self.ID_DATA:
-            os.startfile(paths.DATA)
-        elif cmd == self.ID_LOG:
-            os.startfile(os.path.join(paths.DATA, "tapdeck.log"))
         elif cmd == self.ID_RESTART:
             subprocess.Popen(paths.launch_command() + ["--restarted"], cwd=ROOT,
                              creationflags=DETACHED_PROCESS, close_fds=True)
@@ -341,6 +286,11 @@ class Tray:
         user32.PostMessageW(self.hwnd, WM_APP_QUIT, 0, 0)
 
     def quit(self):
+        try:
+            import launcher
+            launcher.close_existing()
+        except Exception:
+            pass
         shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self._nid(0)))
         threading.Thread(target=self.srv.shutdown, daemon=True).start()
         user32.DestroyWindow(self.hwnd)
@@ -350,7 +300,7 @@ class Tray:
             if lparam in (WM_RBUTTONUP, WM_CONTEXTMENU):
                 self.menu()
             elif lparam == WM_LBUTTONDBLCLK:
-                webbrowser.open(self.url_local())
+                self.open_launcher()
             return 0
         if msg == self.msg_taskbar:  # Explorer restarted: put the icon back
             self._add()
@@ -371,6 +321,22 @@ class Tray:
 
 
 def main():
+    # Lightweight WebView2 launcher window subprocess (shares TapDeck.exe in frozen builds)
+    if "--launcher" in sys.argv:
+        import launcher
+        port = configured_port()
+        tab = ""
+        for arg in sys.argv[1:]:
+            if arg.startswith("--port="):
+                try:
+                    port = int(arg.split("=", 1)[1])
+                except ValueError:
+                    pass
+            elif arg.startswith("--tab="):
+                tab = arg.split("=", 1)[1]
+        launcher.run_launcher(port, tab)
+        return
+
     # one tray per PC; "Restart" starts a new copy that waits for the old one to let go
     # (one per data folder, so a test copy with TAPDECK_DATA can run beside the real one on another port)
     import hashlib
@@ -379,8 +345,10 @@ def main():
     if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
         if "--resume-setup" in sys.argv:  # already started by the Startup shortcut
             return
-        if "--restarted" not in sys.argv:  # already running: just open the deck
-            webbrowser.open("http://127.0.0.1:%d/" % configured_port())
+        if "--restarted" not in sys.argv:  # already running: open or focus the TapDeck Launcher
+            import launcher
+            if not launcher.focus_existing():
+                launcher.run_launcher(configured_port())
             return
         if kernel32.WaitForSingleObject(mutex, 15000) == WAIT_TIMEOUT:
             message_box("The previous TapDeck didn't close, so this one won't start.", flags=MB_ICONERROR)
@@ -404,7 +372,7 @@ def main():
                         "Right-click the TapDeck tray icon and choose Update to v%s." % st["latest"])
     server._updater().start_background(on_available=_on_update)
     if not server.settings.get("setupDone") or server.settings.get("setupResume"):  # first run or resuming after restart
-        tray.open_setup()
+        tray.open_launcher("setup")
     tray.run()
 
 

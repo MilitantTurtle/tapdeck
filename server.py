@@ -185,6 +185,29 @@ def mic_toggle(key):
 SOUND_COLORS = [("#ffcf5c", "#d98b12"), ("#5b9cf6", "#2456b8"), ("#ff8fb8", "#d63a74"), ("#6ee7c8", "#14967a"),
                 ("#ff9f5a", "#d9531e"), ("#c3ef5b", "#6a9b14"), ("#8fd3ff", "#3a8fd6"), ("#ff6b6b", "#c0262d")]
 SOUND_CTRL_IDS = ("snd-mic", "snd-fx", "snd-stop")
+SOUND_CTRL_BUILTINS = ("mic_on", "mic_fx", "stop_sounds")
+
+
+def _is_sb_page(p):
+    pid = str(p.get("id") or "")
+    return pid == "sounds" or pid.startswith("sounds-")
+
+
+def _sb_ctrl_rank(btn):
+    """Return 0/1/2 for TapDeck Mic / Mic effects / Stop sounds control buttons, else -1."""
+    if not btn:
+        return -1
+    a = btn.get("action") or {}
+    if a.get("type") == "builtin" and a.get("name") in SOUND_CTRL_BUILTINS:
+        return SOUND_CTRL_BUILTINS.index(a["name"])
+    bid = str(btn.get("id") or "")
+    if bid == "snd-mic":
+        return 0
+    if bid == "snd-fx":
+        return 1
+    if bid == "snd-stop" or bid.startswith("snd-stop-"):
+        return 2
+    return -1
 
 
 def _page_grid(p):
@@ -206,22 +229,6 @@ def _fit_grid(need, cur_c, cur_r, max_c=8, max_r=5):
                 if best is None or score < best[0]:
                     best = (score, (c, r))
     return best[1] if best else (max_c, max_r)
-
-
-def _grow_sound_page(page, new_c, new_r):
-    """Resize a Soundboard page to new_c x new_r, keeping trailing control keys pinned to the bottom-right."""
-    new_n = new_c * new_r
-    if new_n <= len(page["buttons"]):
-        return
-    tail = []
-    btns = list(page["buttons"])
-    while btns and btns[-1] and btns[-1].get("id") in SOUND_CTRL_IDS:
-        tail.append(btns.pop())
-    tail.reverse()
-    btns.extend([None] * (new_n - len(btns) - len(tail)))
-    btns.extend(tail)
-    page["cols"], page["rows"] = new_c, new_r
-    page["buttons"] = btns
 
 
 def _make_sound_page(index, cols, rows, first=False):
@@ -251,18 +258,71 @@ def _make_sound_page(index, cols, rows, first=False):
     return page
 
 
-def sounds_to_deck():
-    """Put every sound not yet on a key onto Soundboard page(s), using mic.s['soundsOverflow'] ('fit'|'page'|'stop').
-    Returns (added, left, resized_grid, new_pages)."""
-    global config_rev
-    have = set()
+def _seed_custom_order_from_deck():
+    """Seed mic.s['soundsOrder'] from the current Soundboard key layout when switching to Custom order."""
+    if not micfx.HAVE or mic.s.get("soundsOrder"):
+        return
+    sb_files = []
     for p in config["pages"]:
+        if not _is_sb_page(p):
+            continue
         for b in p["buttons"]:
             if b and (b.get("action") or {}).get("type") == "sound":
-                have.add(b["action"].get("file"))
-    todo = [s for s in mic.sounds() if s["file"] not in have]
-    if not todo:
-        return 0, 0, None, 0
+                f = b["action"].get("file")
+                if f and f not in sb_files:
+                    sb_files.append(f)
+    mic.set_sounds_order(sb_files, set_mode=False)
+
+
+def sync_soundboard(add_new=True):
+    """Manage Soundboard page(s): optionally add new sounds, apply sort order, refresh icon colours,
+    and keep TapDeck Mic / Mic effects / Stop sounds pinned as the last buttons on their page(s).
+    Returns (added, left, resized_grid, new_pages, updated)."""
+    global config_rev
+    all_sounds = mic.sounds() if micfx.HAVE else []
+    sb_pages = [p for p in config["pages"] if _is_sb_page(p)]
+    if not add_new and not sb_pages:
+        return 0, 0, None, 0, False
+
+    before = json.dumps(config["pages"], sort_keys=True)
+    on_other_pages = set()
+    for p in config["pages"]:
+        if _is_sb_page(p):
+            continue
+        for b in p["buttons"]:
+            if b and (b.get("action") or {}).get("type") == "sound":
+                f = b["action"].get("file")
+                if f:
+                    on_other_pages.add(f)
+
+    existing_btns = {}
+    page_extras, page_ctrls = [], []
+    for p in sb_pages:
+        extras, ctrls = [], []
+        for b in p["buttons"]:
+            if not b:
+                continue
+            rank = _sb_ctrl_rank(b)
+            if rank >= 0:
+                ctrls.append((rank, len(ctrls), b))
+            elif (b.get("action") or {}).get("type") == "sound":
+                f = b["action"].get("file")
+                if f and f not in existing_btns:
+                    existing_btns[f] = b
+            else:
+                extras.append(b)
+        ctrls.sort(key=lambda x: (x[0], x[1]))
+        page_extras.append(extras)
+        page_ctrls.append([x[2] for x in ctrls])
+
+    existing_files = set(existing_btns.keys())
+    if add_new:
+        candidates = [s for s in all_sounds if (s["file"] in existing_files) or (s["file"] not in on_other_pages)]
+    else:
+        candidates = [s for s in all_sounds if s["file"] in existing_files]
+
+    if add_new and not sb_pages and not candidates:
+        return 0, 0, None, 0, False
 
     mode = mic.s.get("soundsOverflow", "fit") if micfx.HAVE else "fit"
     if mode not in ("fit", "page", "stop"):
@@ -270,67 +330,103 @@ def sounds_to_deck():
 
     t = config["theme"]
     def_c, def_r = int(t.get("cols", 5)), int(t.get("rows", 3))
-    sb_pages = [p for p in config["pages"] if p.get("id") == "sounds" or str(p.get("id") or "").startswith("sounds-")]
     resized_grid, new_pages = None, 0
 
-    if not sb_pages:
-        first_c, first_r = _fit_grid(len(todo) + 3, def_c, def_r) if mode == "fit" else (def_c, def_r)
+    if add_new and not sb_pages:
+        first_c, first_r = _fit_grid(len(candidates) + 3, def_c, def_r) if mode == "fit" else (def_c, def_r)
         page = _make_sound_page(1, first_c, first_r, first=True)
         config["pages"].append(page)
         sb_pages = [page]
+        page_extras = [[]]
+        page_ctrls = [[b for b in page["buttons"] if b is not None]]
         if mode == "fit" and (first_c != def_c or first_r != def_r):
             resized_grid = (first_c, first_r)
 
-    def _next_slot():
-        for p in sb_pages:
-            # Ensure buttons array matches declared page grid
-            c, r = _page_grid(p)
-            while len(p["buttons"]) < c * r:
-                p["buttons"].append(None)
-            try:
-                return p, p["buttons"].index(None)
-            except ValueError:
-                continue
-        return None, -1
+    def _page_cap(i):
+        c, r = _page_grid(sb_pages[i])
+        return max(0, c * r - len(page_extras[i]) - len(page_ctrls[i]))
 
-    added, left = 0, 0
-    for idx, s in enumerate(todo):
-        rem = len(todo) - idx
-        target, slot = _next_slot()
-        if target is None and mode == "fit":
-            # Try growing the last Soundboard page up to 8x5 first
-            last = sb_pages[-1]
-            cur_c, cur_r = _page_grid(last)
-            if cur_c < 8 or cur_r < 5:
-                used = sum(1 for b in last["buttons"] if b is not None)
-                new_c, new_r = _fit_grid(used + rem, cur_c, cur_r)
-                if new_c * new_r > len(last["buttons"]):
-                    _grow_sound_page(last, new_c, new_r)
-                    resized_grid = (new_c, new_r)
-                    target, slot = _next_slot()
-        if target is None and mode in ("page", "fit") and len(config["pages"]) < 50:
-            # Overflow onto a new Soundboard page right after the last one
-            base_c, base_r = _page_grid(sb_pages[0]) if mode == "page" else (def_c, def_r)
-            if mode == "fit":
-                base_c, base_r = _fit_grid(rem + 1, def_c, def_r)
+    def _total_cap():
+        return sum(_page_cap(i) for i in range(len(sb_pages)))
+
+    if add_new and mode == "fit" and len(candidates) > _total_cap() and sb_pages:
+        last = sb_pages[-1]
+        cur_c, cur_r = _page_grid(last)
+        if cur_c < 8 or cur_r < 5:
+            before_last = sum(_page_cap(i) for i in range(len(sb_pages) - 1))
+            need_last = max(0, len(candidates) - before_last) + len(page_extras[-1]) + len(page_ctrls[-1])
+            new_c, new_r = _fit_grid(need_last, cur_c, cur_r)
+            if new_c * new_r > cur_c * cur_r:
+                last["cols"], last["rows"] = new_c, new_r
+                resized_grid = (new_c, new_r)
+
+    if add_new and mode in ("fit", "page"):
+        while len(candidates) > _total_cap() and len(config["pages"]) < 50:
+            rem = len(candidates) - _total_cap()
+            base_c, base_r = _page_grid(sb_pages[0]) if mode == "page" else _fit_grid(rem + 1, def_c, def_r)
             np_ = _make_sound_page(len(sb_pages) + 1, base_c, base_r, first=False)
             insert_at = config["pages"].index(sb_pages[-1]) + 1
             config["pages"].insert(insert_at, np_)
             sb_pages.append(np_)
+            page_extras.append([])
+            page_ctrls.append([b for b in np_["buttons"] if b is not None])
             new_pages += 1
-            target, slot = _next_slot()
-        if target is None:
-            left += 1
-            continue
-        a, b = SOUND_COLORS[(added + len(have)) % len(SOUND_COLORS)]
-        target["buttons"][slot] = {"id": "snd" + hashlib.sha1(s["file"].encode()).hexdigest()[:10], "label": s["name"],
-                                   "icon": {"type": "svg", "value": "wave"}, "color": {"a": a, "b": b},
-                                   "action": {"type": "sound", "file": s["file"]}}
-        added += 1
 
-    config_rev += 1
-    save_json(CONFIG_PATH, config, backup=True)
-    return added, left, resized_grid, new_pages
+    cap = _total_cap()
+    if len(candidates) <= cap:
+        placed = candidates
+        left = 0
+    else:
+        # Never drop sounds already on the Soundboard; fill remaining slots with new ones in sort order
+        keep_files = {s["file"] for s in candidates if s["file"] in existing_files}
+        room_for_new = max(0, cap - len(keep_files))
+        added_new = set()
+        for s in candidates:
+            if s["file"] not in keep_files and len(added_new) < room_for_new:
+                added_new.add(s["file"])
+        chosen = keep_files | added_new
+        placed = [s for s in candidates if s["file"] in chosen][:cap]
+        left = max(0, len(candidates) - len(placed))
+
+    added = sum(1 for s in placed if s["file"] not in existing_files)
+
+    cursor = 0
+    for i, p in enumerate(sb_pages):
+        c, r = _page_grid(p)
+        total = c * r
+        tail = page_extras[i] + page_ctrls[i]
+        sound_cap = max(0, total - len(tail))
+        chunk = placed[cursor:cursor + sound_cap]
+        cursor += len(chunk)
+        btns = []
+        for slot_idx, s in enumerate(chunk):
+            ca, cb = SOUND_COLORS[slot_idx % len(SOUND_COLORS)]
+            if s["file"] in existing_btns:
+                btn = copy.deepcopy(existing_btns[s["file"]])
+                btn["color"] = {"a": ca, "b": cb}
+                if not btn.get("label"):
+                    btn["label"] = s["name"]
+            else:
+                btn = {"id": "snd" + hashlib.sha1(s["file"].encode()).hexdigest()[:10], "label": s["name"],
+                       "icon": {"type": "svg", "value": "wave"}, "color": {"a": ca, "b": cb},
+                       "action": {"type": "sound", "file": s["file"]}}
+            btns.append(btn)
+        pad_n = max(0, total - len(btns) - len(tail))
+        btns.extend([None] * pad_n)
+        btns.extend(tail[:max(0, total - len(btns))])
+        p["buttons"] = btns
+
+    after = json.dumps(config["pages"], sort_keys=True)
+    updated = after != before
+    if updated:
+        config_rev += 1
+        save_json(CONFIG_PATH, config, backup=True)
+    return added, left, resized_grid, new_pages, updated
+
+
+def sounds_to_deck():
+    """Put every sound not yet on a key onto Soundboard page(s) and sync order, colours & control buttons."""
+    return sync_soundboard(add_new=True)
 
 
 def run_action(a):
@@ -587,6 +683,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"ok": ok, "msg": msg})
         if ep.startswith("setup") or ep == "qr":
             return self.api_setup(method, ep, q)
+        if ep == "launcher" or ep.startswith("launcher/"):
+            return self.api_launcher(method, ep)
         if ep == "update" or ep.startswith("update/"):
             return self.api_update(method, ep)
         if ep.startswith("mic") or ep.startswith("sounds"):
@@ -682,8 +780,15 @@ def _api_mic(self, method, ep, q=None):
     if not micfx.HAVE:
         return self.send(200, {"ok": False, "error": micfx.WHY})
     if ep == "mic" and method == "PUT":
-        mic.update(self.body())
-        return self.send(200, dict(mic_info(), ok=True))
+        body = self.body()
+        old_sort = mic.s.get("soundsSort", "alpha")
+        if body.get("soundsSort") == "custom" and not mic.s.get("soundsOrder"):
+            _seed_custom_order_from_deck()
+        mic.update(body)
+        sb_synced = False
+        if mic.s.get("soundsSort", "alpha") != old_sort:
+            sb_synced = sync_soundboard(add_new=False)[4]
+        return self.send(200, dict(mic_info(), ok=True, sbSynced=sb_synced))
     if ep == "mic/findwhine" and method == "POST":
         r = mic.find_whine()
         log.info("find whine: base %s, %d notches", r["base"], len(r["notches"]))
@@ -718,14 +823,23 @@ def _api_mic(self, method, ep, q=None):
         if b.get("name") is not None and old is not None:
             new = next((x["name"] for x in mic.sounds() if x["file"] == f), old)
             sound_keys(f, lambda k: k.__setitem__("label", new) if k.get("label") == old else None)
+            if mic.s.get("soundsSort", "alpha") == "alpha":
+                sync_soundboard(add_new=False)
         return self.send(200, {"ok": True, "sounds": mic.sounds()})
+    if ep == "sounds/order" and method == "POST":
+        b = self.body()
+        mic.set_sounds_order(b.get("order") or [], set_mode=True)
+        _, _, _, _, updated = sync_soundboard(add_new=False)
+        return self.send(200, {"ok": True, "sounds": mic.sounds(), "settings": mic.settings(),
+                               "rev": config_rev, "synced": updated})
     if ep == "sounds/delete" and method == "POST":
         f = self.body().get("file", "")
         mic.delete_sound(f)
         sound_keys(f, None)  # its keys go too
+        sync_soundboard(add_new=False)
         return self.send(200, {"ok": True, "sounds": mic.sounds()})
     if ep == "sounds/todeck" and method == "POST":
-        added, left, resized, new_pages = sounds_to_deck()
+        added, left, resized, new_pages, updated = sounds_to_deck()
         if added:
             msg = "Added %d sound%s to the Soundboard" % (added, "" if added == 1 else "s")
             extra = []
@@ -735,11 +849,13 @@ def _api_mic(self, method, ep, q=None):
                 extra.append("added %d new page%s" % (new_pages, "" if new_pages == 1 else "s"))
             if extra:
                 msg += " (%s)" % ", ".join(extra)
+        elif updated:
+            msg = "Soundboard synced (order, colours & controls updated)"
         else:
-            msg = "Every sound is already on a key" if mic.sounds() else "No sounds yet: add some in the mixer first"
+            msg = "Soundboard is already up to date" if mic.sounds() else "No sounds yet: add some in the mixer first"
         if left:
             msg += "; %d didn't fit (change 'When page is full' to Auto-fit or New page)" % left
-        return self.send(200, {"ok": True, "msg": msg, "rev": config_rev})
+        return self.send(200, {"ok": True, "msg": msg, "rev": config_rev, "updated": updated})
     if ep == "mic/presetsave" and method == "POST":
         b = self.body()
         pid = mic.save_mic_preset(b.get("name"), b.get("emoji"))
@@ -811,6 +927,8 @@ def _api_mic(self, method, ep, q=None):
                             changed = True
             if changed:
                 bump_config()
+        if mic.s.get("soundsSort", "alpha") == "alpha":
+            sync_soundboard(add_new=False)
         n = len(renamed)
         msg = ("Renamed %d sound file%s" % (n, "" if n == 1 else "s")) if n else \
             ("All sound files already match their names" if mic.sounds() else "No sounds yet")
@@ -919,6 +1037,74 @@ def _api_setup(self, method, ep, q):
 
 
 Handler.api_setup = _api_setup
+
+
+def _is_local_ip(addr):
+    return str(addr or "").startswith(("127.", "::1", "::ffff:127."))
+
+
+def _api_launcher(self, method, ep):
+    import netinfo
+    import startup
+    import version
+    if ep == "launcher" and method == "GET":
+        port = int(settings["port"])
+        addrs = [{"name": n, "ip": ip, "url": "http://%s:%d" % (ip, port)} for n, ip in netinfo.addresses()]
+        st = mic.status() if micfx.HAVE else {"available": False, "on": False, "enabled": False, "error": micfx.WHY}
+        return self.send(200, {
+            "version": version.VERSION,
+            "port": port,
+            "addresses": addrs,
+            "startup": startup.is_on(),
+            "frozen": paths.FROZEN,
+            "dataDir": DATA,
+            "logPath": os.path.join(DATA, "tapdeck.log"),
+            "local": _is_local_ip(self.client_address[0]),
+            "mic": {
+                "available": micfx.HAVE,
+                "on": bool(st.get("on")),
+                "enabled": bool(mic.s.get("enabled")) if micfx.HAVE else False,
+                "bypass": bool(mic.s.get("bypass")) if micfx.HAVE else False,
+                "input": st.get("input") or "",
+                "output": st.get("output") or "",
+                "error": st.get("error") or "",
+                "soundsCount": len(mic.sounds()) if micfx.HAVE else 0,
+            },
+            "update": _updater().info(),
+        })
+    if not _is_local_ip(self.client_address[0]):
+        return self.err(403, "Desktop actions are only allowed from this PC")
+    if ep == "launcher/data" and method == "POST":
+        os.startfile(DATA)
+        return self.send(200, {"ok": True})
+    if ep == "launcher/log" and method == "POST":
+        lp = os.path.join(DATA, "tapdeck.log")
+        if os.path.isfile(lp):
+            os.startfile(lp)
+            return self.send(200, {"ok": True})
+        return self.send(200, {"ok": False, "error": "Log file hasn't been created yet"})
+    if ep == "launcher/browser" and method == "POST":
+        import webbrowser
+        page = str(self.body().get("page") or "").lstrip("/")
+        if page not in ("", "mixer.html", "setup.html", "launcher.html", "app.html"):
+            page = ""
+        webbrowser.open("http://127.0.0.1:%d/%s" % (int(settings["port"]), page))
+        return self.send(200, {"ok": True})
+    if ep == "launcher/restart" and method == "POST":
+        import subprocess
+        subprocess.Popen(paths.launch_command() + ["--restarted"], cwd=ROOT,
+                         creationflags=0x00000008, close_fds=True)
+        if ON_QUIT:
+            threading.Timer(0.15, ON_QUIT).start()
+        return self.send(200, {"ok": True, "msg": "Restarting TapDeck…"})
+    if ep == "launcher/quit" and method == "POST":
+        if ON_QUIT:
+            threading.Timer(0.15, ON_QUIT).start()
+        return self.send(200, {"ok": True, "msg": "Closing TapDeck…"})
+    return self.err(404, "Unknown API")
+
+
+Handler.api_launcher = _api_launcher
 
 
 # ---------------------------------------------------------------- self-updater (updater.py)
