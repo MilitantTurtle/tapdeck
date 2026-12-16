@@ -84,6 +84,11 @@
       var fr = $('#fr-' + tab);
       if (fr && !fr.getAttribute('src')) {
         fr.setAttribute('src', TAB_URLS[tab]);
+      } else if (fr && fr.contentWindow) {
+        try { fr.contentWindow.postMessage(JSON.stringify({ td: 'shown' }), location.origin); } catch (e) { /* ignore */ }
+        setTimeout(function () {
+          try { fr.contentWindow.postMessage(JSON.stringify({ td: 'shown' }), location.origin); } catch (e) { /* ignore */ }
+        }, 50);
       }
     }
     if (save !== false) {
@@ -157,9 +162,11 @@
     }, function (e) { toast(e.message, true); });
   }
   function pollUpdate(startVer) {
-    if (updPoll) clearInterval(updPoll);
+    if (updPoll) return;
+    var downSince = 0, downToasted = false;
     updPoll = setInterval(function () {
       api('GET', 'update', null, 5000).then(function (u) {
+        downSince = 0; downToasted = false;
         if (startVer && u.current && u.current !== startVer) {
           clearInterval(updPoll); updPoll = null;
           toast('Updated to TapDeck v' + u.current + '!');
@@ -168,14 +175,19 @@
         }
         if (state) state.update = u;
         renderAll();
-        if (u.state === 'error' || u.state === 'uptodate') {
+        if (u.state === 'error' || u.state === 'uptodate' || u.state === 'available') {
           clearInterval(updPoll); updPoll = null;
           if (u.msg) toast(u.msg, u.state === 'error');
         }
       }, function () {
-        toast('TapDeck is restarting with the update…');
+        if (!downSince) downSince = Date.now();
+        if (!downToasted) { downToasted = true; toast('TapDeck is restarting with the update…'); }
+        if (Date.now() - downSince > 120000) {
+          clearInterval(updPoll); updPoll = null;
+          toast('Update timed out waiting for TapDeck to restart', true);
+        }
       });
-    }, 800);
+    }, 900);
   }
   $('#nav-upd').addEventListener('click', function () { if (state) triggerUpdate(state.update); });
 
@@ -338,6 +350,10 @@
     renderMic();
     renderTablet();
     renderSystem();
+    var u = state.update;
+    if (u && (u.state === 'downloading' || u.state === 'verifying' || u.state === 'installing') && !updPoll) {
+      pollUpdate(u.current);
+    }
   }
 
   function load() {

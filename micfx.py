@@ -605,6 +605,7 @@ class MicEngine:
         self.next_refresh, self.refreshing = 0.0, False
         self.default_out = None  # optional: gives Windows' current default output's name (server.py sets it)
         self.thread = None
+        self.stopping = False
         self.probe = None
         self.zero_run = 0
         self.jobs, self.wake = [], threading.Event()  # work for the audio thread
@@ -1059,11 +1060,24 @@ class MicEngine:
             raise box["e"]
         return box.get("r")
 
+    def shutdown(self):
+        """Stop all audio streams cleanly before process exit so PortAudio doesn't hang teardown."""
+        self.stopping = True
+        if not HAVE:
+            return
+        self.wake.set()
+        try:
+            self._call(lambda: (self.stop_mic(), self._close_local()), timeout=1.5)
+        except Exception:
+            pass
+
     def _loop(self):
         fails = 0
-        while True:
+        while not self.stopping:
             self.wake.wait(1.0)
             self.wake.clear()
+            if self.stopping:
+                break
             with self.lock:
                 jobs, self.jobs = self.jobs, []
             for j in jobs:

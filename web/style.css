@@ -225,3 +225,9 @@ input[type=range] { width: 100%; }
 #tour .ta button { font: inherit; font-size: 13px; color: #e8edf2; background: #2a3036; border: 1px solid #39414a;
   border-radius: 8px; padding: 6px 12px; cursor: pointer; margin: 0 0 0 6px; }
 #tour .ta button.primary { background: #0e6a8f; border-color: #1688b5; }
+
+/* ---------- screen sleep (black screen) ---------- */
+#sleep { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 90; background: #000;
+  opacity: 0; -webkit-transition: opacity .3s ease; transition: opacity .3s ease;
+  cursor: pointer; touch-action: none; }
+#sleep.on { opacity: 1; }

@@ -45,7 +45,7 @@
 
   // version of the front-end this page loaded (index.html adds ?v=<newest web file time>)
   var WEB_V = (/[?&]v=(\d+)/.exec(($('script[src*="app.js"]') || {}).src || '') || [])[1];
-  var cfg = null, cfgRev = 0, saving = 0, haReady = false, vramReady = false, live = {}, page = 0, editing = false, moving = null, online = true;
+  var cfg = null, cfgRev = 0, saving = 0, haReady = false, vramReady = false, live = {}, page = 0, editing = false, moving = null, online = true, pendingRender = false;
   var deck = document.getElementById('deck'), track = document.getElementById('track');
   var W = 0;
 
@@ -68,14 +68,33 @@
   var OLD_IOS = (function () { var m = / OS (\d+)_/.exec(navigator.userAgent); return /iP(ad|hone|od)/.test(navigator.userAgent) && !!m && +m[1] < 13; })();
   function litePref() { try { return localStorage.getItem('td-lite') || 'auto'; } catch (e) { return 'auto'; } }
   function liteOn() { var p = litePref(); return p === 'on' || (p === 'auto' && OLD_IOS); }
+  var SLEEP_OPTS = [
+    ['0', 'Off'], ['30', '30 seconds'], ['60', '1 minute'], ['120', '2 minutes'],
+    ['300', '5 minutes'], ['600', '10 minutes'], ['900', '15 minutes'], ['1800', '30 minutes'], ['3600', '1 hour']
+  ];
+  function sleepSec() {
+    var v = (cfg && cfg.theme && cfg.theme.sleepSec) ? parseInt(cfg.theme.sleepSec, 10) : 0;
+    return v > 0 ? v : 0;
+  }
+  function setSleepSec(s) {
+    s = Math.max(0, parseInt(s, 10) || 0);
+    if (cfg && cfg.theme) {
+      cfg.theme.sleepSec = s;
+      save();
+    }
+    resetSleepTimer(true);
+  }
   if (STANDALONE) document.documentElement.className += ' standalone';
   function toShell(m) { if (IN_FRAME) { try { window.parent.postMessage(JSON.stringify(m), SHELL_ORIGIN); } catch (e) { /* no shell */ } } }
   var shellReplies = {};
   window.addEventListener('message', function (e) {
-    if (String(e.origin).toLowerCase() !== SHELL_ORIGIN) return;
+    var orig = String(e.origin).toLowerCase();
+    if (orig !== SHELL_ORIGIN && orig !== SELF.toLowerCase()) return;
     var d;
     try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch (x) { return; }
-    if (d && d.td && shellReplies[d.td]) shellReplies[d.td](d);
+    if (!d || !d.td) return;
+    if (d.td === 'shown') { ensureSizedRender(); return; }
+    if (orig === SHELL_ORIGIN && shellReplies[d.td]) shellReplies[d.td](d);
   });
 
   // ------------------------------------------------------------------ helpers
@@ -167,6 +186,7 @@
     return api('GET', 'config').then(function (r) {
       cfg = r.config; cfgRev = r.rev; haReady = r.ha; vramReady = !!r.vram; haBlock = r.haBlocklist || haBlock;
       render();
+      resetSleepTimer(true);
       shareLayout();
     });
   }
@@ -253,10 +273,16 @@
     return false;
   }
 
+  function ensureSizedRender() {
+    if (cfg && deck.clientWidth > 0 && (pendingRender || deck.clientWidth !== W)) render();
+  }
   function render() {
     padPages();
     applyTheme();
     if (page >= cfg.pages.length) page = cfg.pages.length - 1;
+    // Never lay out keys at W=0 while hidden inside an inactive tab/iframe (display: none)
+    if (!deck.clientWidth) { pendingRender = true; return; }
+    pendingRender = false;
     track.innerHTML = '';
     renderHeader(); // first, so the edit bar's height is known
     // Everything below is laid out in pixels: iOS 12 WebKit shrinks 1fr grid rows to slivers.
@@ -537,6 +563,7 @@
     return out;
   }
   function showLive() { // after a poll: wait for a swipe to finish before touching the page
+    if (pendingRender && deck.clientWidth > 0) { render(); return; }
     if (sliding()) { liveDue = true; return; }
     updateLive();
     renderStats();
@@ -589,7 +616,7 @@
   }
   function pollSoon(ms) { clearTimeout(pollT); pollT = setTimeout(poll, ms); }
   function setOnline(v) { online = v; $('#conn').className = v ? '' : 'off'; }
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) pollSoon(10); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { ensureSizedRender(); pollSoon(10); } });
 
   // ------------------------------------------------------------------ pressing keys
   function press(el) {
@@ -823,8 +850,9 @@
       foot ? h('div', { class: 'sh-foot' }, foot) : null
     ]);
     $('#sheet-wrap').className = '';
+    resetSleepTimer(true);
   }
-  function closeSheet() { $('#sheet-wrap').className = 'hidden'; $('#sheet').innerHTML = ''; }
+  function closeSheet() { $('#sheet-wrap').className = 'hidden'; $('#sheet').innerHTML = ''; resetSleepTimer(true); }
   $('#sheet-wrap').addEventListener('click', function (e) { if (e.target.id === 'sheet-wrap') closeSheet(); });
   function seg(options, value, onchange) {
     var wrap = h('div', { class: 'seg' });
@@ -1306,6 +1334,14 @@
         }),
         h('div', { class: 'note', text: 'Plainer shadows and no soft glows, so swiping and pressing keys are smoother on older tablets. ' +
           'Saved on this device only. Auto turns it on for iPads on iOS 12 or older' + (OLD_IOS ? ' (like this one).' : '.') })),
+      sec('Black screen (idle sleep)',
+        row('Go black after', select(SLEEP_OPTS, String(sleepSec()), function (v) {
+          setSleepSec(v);
+          toast(v === '0' ? 'Black screen off' : 'Screen will go black after ' + SLEEP_OPTS.filter(function (o) { return o[0] === v; })[0][1]);
+        })),
+        h('div', { class: 'chips' },
+          h('button', { class: 'btn small', text: 'Test black screen now', onclick: function () { closeSheet(); enterSleep(); } })),
+        h('div', { class: 'note', text: 'Turns the deck pure black when idle (off by default). Tap anywhere to wake without pressing a key.' })),
       sec('Layout', row('Columns', num([3, 4, 5, 6, 7, 8], 'cols')), row('Rows', num([2, 3, 4, 5], 'rows')),
         row('Stats bar', seg([['1', 'Show'], ['0', 'Hide']], t.showStats === false ? '0' : '1', function (v) { t.showStats = v === '1'; changed(); renderStats(); })),
         row('Labels', seg([['1', 'Show'], ['0', 'Icons only']], t.showLabels === false ? '0' : '1', function (v) { t.showLabels = v === '1'; changed(); })),
@@ -1333,38 +1369,68 @@
           h('button', { class: 'btn', style: 'margin-left:0', text: 'Reload', onclick: function () { location.reload(); } }),
           h('button', { class: 'btn', text: 'Quick guide', onclick: function () { closeSheet(); startTour(0); } }),
           MODE === 'ha' ? null : (function () {
-            var ub = h('button', { class: 'btn', text: 'Check for updates' }), uState = null;
+            var ub = h('button', { class: 'btn', text: 'Check for updates' }), uState = null, iv = null;
+            function isBusy(u) {
+              return !!(u && (u.state === 'downloading' || u.state === 'verifying' || u.state === 'installing'));
+            }
             function applyU(u) {
               uState = u;
               if (u && u.state === 'available' && u.latest) {
                 ub.className = 'btn primary';
+                ub.disabled = false;
                 ub.textContent = 'Update to v' + u.latest;
-              } else if (u && (u.state === 'downloading' || u.state === 'verifying' || u.state === 'installing')) {
+              } else if (isBusy(u)) {
                 ub.className = 'btn primary';
                 ub.disabled = true;
-                ub.textContent = u.msg || 'Updating…';
+                ub.textContent = u.state === 'downloading' && u.progress ? ('Downloading ' + u.progress + '%…') : (u.state === 'installing' ? 'Restarting…' : (u.msg || 'Updating…'));
               } else {
                 ub.className = 'btn';
                 ub.disabled = false;
                 ub.textContent = 'Check for updates' + (u && u.current ? ' (v' + u.current + ')' : '');
               }
             }
-            api('GET', 'update').then(applyU, function () {});
+            function watchU(startVer) {
+              if (iv) return;
+              var lastMsg = '', downSince = 0, downToasted = false;
+              iv = setInterval(function () {
+                if (!$('#sheet-wrap') || $('#sheet-wrap').className.indexOf('hidden') >= 0) { clearInterval(iv); iv = null; return; }
+                api('GET', 'update', null, 5000).then(function (x) {
+                  downSince = 0; downToasted = false;
+                  if (startVer && x.current && x.current !== startVer) {
+                    clearInterval(iv); iv = null;
+                    toast('Updated to TapDeck v' + x.current + '!');
+                    setTimeout(function () { location.reload(); }, 1000);
+                    return;
+                  }
+                  applyU(x);
+                  if (x.msg && x.msg !== lastMsg && (x.state === 'error' || x.state === 'uptodate' || x.state === 'verifying' || x.state === 'installing')) {
+                    lastMsg = x.msg;
+                    toast(x.msg, x.state === 'error');
+                  }
+                  if (x.state === 'error' || x.state === 'uptodate' || x.state === 'available') { clearInterval(iv); iv = null; }
+                }, function () {
+                  if (!downSince) downSince = Date.now();
+                  if (!downToasted) { downToasted = true; toast('TapDeck is restarting with the update…'); }
+                  if (Date.now() - downSince > 120000) {
+                    clearInterval(iv); iv = null;
+                    ub.disabled = false;
+                    ub.textContent = 'Check for updates';
+                    toast('Update timed out waiting for TapDeck to restart', true);
+                  }
+                });
+              }, 900);
+            }
+            api('GET', 'update').then(function (u) { applyU(u); if (isBusy(u)) watchU(u.current); }, function () {});
             ub.addEventListener('click', function () {
               if (uState && uState.state === 'available') {
                 if (!uState.frozen) { window.open(uState.url, '_blank'); return; }
                 if (!confirm('Update TapDeck to v' + uState.latest + ' now? TapDeck will restart automatically and keep all your settings and sounds.')) return;
+                var startVer = uState.current;
                 ub.disabled = true;
                 api('POST', 'update/install').then(function (u) {
                   applyU(u);
                   toast('Downloading TapDeck v' + uState.latest + '…');
-                  var iv = setInterval(function () {
-                    api('GET', 'update').then(function (x) {
-                      applyU(x);
-                      if (x.msg) toast(x.msg, x.state === 'error');
-                      if (x.state === 'error' || x.state === 'uptodate') clearInterval(iv);
-                    }, function () { toast('TapDeck is restarting with the update…'); clearInterval(iv); });
-                  }, 800);
+                  watchU(startVer);
                 }, function (e) { ub.disabled = false; toast(e.message, true); });
                 return;
               }
@@ -1386,6 +1452,68 @@
     }
     window.open('/mixer.html', '_blank');
   }
+
+  // ------------------------------------------------------------------ idle black screen (per-device, off by default)
+  var sleepEl = $('#sleep'), sleepT = null, sleepHideT = null, asleep = false, lastAct = 0;
+  function canSleepNow() {
+    if (editing || moving || document.hidden) return false;
+    var sw = $('#sheet-wrap'), tr = $('#tour');
+    if (sw && sw.className.indexOf('hidden') < 0) return false;
+    if (tr && tr.className.indexOf('hidden') < 0) return false;
+    return true;
+  }
+  function enterSleep() {
+    if (!sleepEl || asleep) return;
+    clearTimeout(sleepT); sleepT = null;
+    clearTimeout(sleepHideT); sleepHideT = null;
+    asleep = true;
+    sleepEl.className = '';
+    document.documentElement.style.setProperty('--bgend', '#000000');
+    toShell({ td: 'bg', color: '#000000' });
+    setTimeout(function () { if (asleep) sleepEl.className = 'on'; }, 20);
+  }
+  function wakeSleep(e) {
+    if (e) {
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+    }
+    if (!asleep) return;
+    asleep = false;
+    sleepEl.className = '';
+    if (cfg) applyTheme();
+    clearTimeout(sleepHideT);
+    // Keep overlay swallowing any trailing click/tap for 350 ms so waking never triggers a key underneath
+    sleepHideT = setTimeout(function () { if (!asleep) sleepEl.className = 'hidden'; }, 350);
+    resetSleepTimer(true);
+  }
+  function resetSleepTimer(force) {
+    if (asleep) { clearTimeout(sleepT); sleepT = null; return; }
+    var sec = sleepSec();
+    if (!sec) { clearTimeout(sleepT); sleepT = null; return; }
+    var now = Date.now();
+    if (!force && sleepT && now - lastAct < 1000) return;
+    lastAct = now;
+    clearTimeout(sleepT);
+    sleepT = setTimeout(function () {
+      sleepT = null;
+      if (canSleepNow()) enterSleep();
+      else resetSleepTimer(true);
+    }, sec * 1000);
+  }
+  if (sleepEl) {
+    sleepEl.addEventListener('touchstart', wakeSleep, false);
+    sleepEl.addEventListener('mousedown', wakeSleep, false);
+    sleepEl.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); }, false);
+  }
+  ['touchstart', 'mousedown', 'keydown', 'mousemove'].forEach(function (ev) {
+    document.addEventListener(ev, function () {
+      if (asleep && ev === 'keydown') { wakeSleep(); return; }
+      resetSleepTimer(false);
+    }, true);
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && !asleep) resetSleepTimer(true);
+  });
 
   // ------------------------------------------------------------------ boot
   $('#btn-edit').innerHTML = tdSvg('pencil');
@@ -1461,6 +1589,7 @@
     render();
     $('#conn').className = 'ha';
     toShell({ td: 'ready' });
+    resetSleepTimer(true);
     poll();
   }
   function pollHa() {
@@ -1488,6 +1617,7 @@
       setOnline(true);
       toShell({ td: 'ready' });
       shareLayout();
+      resetSleepTimer(true);
       poll();
       if (/[?&]tour=1\b/.test(location.search)) startTour(0);
     }, function (e) {

@@ -39,6 +39,7 @@ DEFAULT_CONFIG = {
         "rows": 3,
         "showStats": True,
         "showLabels": True,
+        "sleepSec": 0,
     },
     "pages": [
         {"id": "pc", "name": "PC", "buttons": pad([

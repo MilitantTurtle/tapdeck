@@ -28,7 +28,7 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 
-WM_DESTROY, WM_COMMAND, WM_NULL, WM_APP = 0x0002, 0x0111, 0x0000, 0x8000
+WM_DESTROY, WM_CLOSE, WM_COMMAND, WM_NULL, WM_APP = 0x0002, 0x0010, 0x0111, 0x0000, 0x8000
 WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_CONTEXTMENU = 0x0203, 0x0205, 0x007B
 WM_TRAY = WM_APP + 1
 WM_APP_QUIT = WM_APP + 2
@@ -276,7 +276,10 @@ class Tray:
         if ans != IDYES:
             return
         try:
-            upd.start_install(on_quit=self.request_quit)
+            upd.start_install(
+                on_quit=self.request_quit,
+                on_error=lambda msg: self.notify("TapDeck update failed", msg),
+            )
             self.notify("Updating TapDeck", "Downloading v%s… TapDeck will restart automatically." % st["latest"])
         except Exception as e:
             self.notify("Update failed", str(e))
@@ -286,9 +289,19 @@ class Tray:
         user32.PostMessageW(self.hwnd, WM_APP_QUIT, 0, 0)
 
     def quit(self):
+        if getattr(self, "_quitting", False):
+            return
+        self._quitting = True
         try:
             import launcher
             launcher.close_existing()
+        except Exception:
+            pass
+        try:
+            server = sys.modules.get("server")
+            mic = getattr(server, "mic", None) if server else None
+            if mic is not None:
+                mic.shutdown()
         except Exception:
             pass
         shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self._nid(0)))
@@ -305,7 +318,7 @@ class Tray:
         if msg == self.msg_taskbar:  # Explorer restarted: put the icon back
             self._add()
             return 0
-        if msg == WM_APP_QUIT:
+        if msg in (WM_APP_QUIT, WM_CLOSE):
             self.quit()
             return 0
         if msg == WM_DESTROY:
@@ -374,6 +387,9 @@ def main():
     if not server.settings.get("setupDone") or server.settings.get("setupResume"):  # first run or resuming after restart
         tray.open_launcher("setup")
     tray.run()
+    import logging
+    logging.shutdown()
+    os._exit(0)
 
 
 if __name__ == "__main__":

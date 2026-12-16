@@ -1201,6 +1201,9 @@
 
   // ------------------------------------------------------------------ update banner button
   var updBtn = $('#btn-upd'), updInfo = null, updPoll = null;
+  function isUpdBusy(u) {
+    return !!(u && (u.state === 'downloading' || u.state === 'verifying' || u.state === 'installing'));
+  }
   function renderUpd(u) {
     updInfo = u;
     if (!updBtn || !u) return;
@@ -1208,7 +1211,7 @@
       updBtn.className = 'small primary';
       updBtn.disabled = false;
       updBtn.textContent = 'Update to v' + u.latest;
-    } else if (u.state === 'downloading' || u.state === 'verifying' || u.state === 'installing') {
+    } else if (isUpdBusy(u)) {
       updBtn.className = 'small primary';
       updBtn.disabled = true;
       updBtn.textContent = u.state === 'downloading' && u.progress ? 'Downloading ' + u.progress + '%…' : (u.state === 'installing' ? 'Restarting…' : 'Updating…');
@@ -1217,10 +1220,12 @@
     }
   }
   function pollUpd() {
-    if (updPoll) clearInterval(updPoll);
+    if (updPoll) return;
     var startVer = updInfo && updInfo.current;
+    var lastMsg = '', downSince = 0, downToasted = false;
     updPoll = setInterval(function () {
       api('GET', 'update', null, 5000).then(function (u) {
+        downSince = 0; downToasted = false;
         if (startVer && u.current && u.current !== startVer) {
           clearInterval(updPoll); updPoll = null;
           toast('Updated to TapDeck v' + u.current + '!');
@@ -1228,12 +1233,21 @@
           return;
         }
         renderUpd(u);
-        if (u.msg) toast(u.msg, u.state === 'error');
-        if (u.state === 'error' || u.state === 'uptodate') { clearInterval(updPoll); updPoll = null; }
+        if (u.msg && u.msg !== lastMsg && (u.state === 'error' || u.state === 'uptodate' || u.state === 'verifying' || u.state === 'installing')) {
+          lastMsg = u.msg;
+          toast(u.msg, u.state === 'error');
+        }
+        if (u.state === 'error' || u.state === 'uptodate' || u.state === 'available') { clearInterval(updPoll); updPoll = null; }
       }, function () {
-        toast('TapDeck is restarting with the new version…');
+        if (!downSince) downSince = Date.now();
+        if (!downToasted) { downToasted = true; toast('TapDeck is restarting with the new version…'); }
+        if (Date.now() - downSince > 120000) {
+          clearInterval(updPoll); updPoll = null;
+          if (updBtn) { updBtn.disabled = false; updBtn.textContent = 'Check TapDeck'; }
+          toast('Update timed out waiting for TapDeck to restart — check downloads\\update.log', true);
+        }
       });
-    }, 700);
+    }, 900);
   }
   if (updBtn) updBtn.addEventListener('click', function () {
     if (!updInfo || updInfo.state !== 'available') return;
@@ -1246,7 +1260,7 @@
       pollUpd();
     }, function (e) { updBtn.disabled = false; toast(e.message, true); });
   });
-  api('GET', 'update', null, 5000).then(renderUpd, function () {});
+  api('GET', 'update', null, 5000).then(function (u) { renderUpd(u); if (isUpdBusy(u)) pollUpd(); }, function () {});
 
   load().then(function () {
     if (/[?&]tour=1\b/.test(location.search)) showTour(0);

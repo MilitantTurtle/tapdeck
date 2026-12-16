@@ -51,6 +51,7 @@ class Updater:
         self.lock = threading.Lock()
         self.thread = None
         self.notified = set()
+        self._last_error_cb = None
         self.state = {
             "current": version.VERSION,
             "frozen": paths.FROZEN,
@@ -141,7 +142,7 @@ class Updater:
                 time.sleep(CHECK_INTERVAL_S)
         threading.Thread(target=loop, name="updater-bg", daemon=True).start()
 
-    def start_install(self, on_quit=None):
+    def start_install(self, on_quit=None, on_error=None):
         """Download, verify and silently run the latest installer, then relaunch TapDeck."""
         if not paths.FROZEN:
             raise RuntimeError("Auto-update is for the installed Windows app; pull from git or download from GitHub")
@@ -151,11 +152,49 @@ class Updater:
             self.state["state"] = "downloading"
             self.state["progress"] = 0
             self.state["msg"] = "Starting update…"
-        self.thread = threading.Thread(target=self._install_worker, args=(on_quit,), name="updater", daemon=True)
+        self.thread = threading.Thread(target=self._install_worker, args=(on_quit, on_error), name="updater", daemon=True)
         self.thread.start()
         return self.info()
 
-    def _install_worker(self, on_quit):
+    def _download_installer(self, url, part, name, total_hint):
+        """Download installer to `part` with up to 3 attempts and completeness/SHA-256 verification."""
+        last_err = None
+        for attempt in range(1, 4):
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": UA})
+                h = hashlib.sha256()
+                got = 0
+                with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as fh:
+                    total = int(r.headers.get("Content-Length") or total_hint or 0)
+                    while True:
+                        chunk = r.read(65536)
+                        if not chunk:
+                            break
+                        got += len(chunk)
+                        if got > MAX_INSTALLER_BYTES:
+                            raise RuntimeError("The downloaded installer was larger than expected")
+                        fh.write(chunk)
+                        h.update(chunk)
+                        pct = int(got * 100 / total) if total > 0 else 0
+                        self._set(progress=min(99, pct),
+                                  msg="Downloading %s (%d%%)…" % (name, min(99, pct)) if total > 0
+                                  else "Downloading %s (%.1f MB)…" % (name, got / 1048576.0))
+                if total > 0 and got != total:
+                    raise RuntimeError("Download incomplete (%d of %d bytes)" % (got, total))
+                if got == 0:
+                    raise RuntimeError("Downloaded file was empty")
+                return h.hexdigest().lower()
+            except Exception as e:
+                last_err = e
+                if "larger than expected" in str(e):
+                    raise
+                if attempt < 3:
+                    log.warning("Download attempt %d failed (%s); retrying…", attempt, e)
+                    self._set(progress=0, msg="Download interrupted — retrying (%d/3)…" % (attempt + 1))
+                    time.sleep(2.0)
+        raise last_err
+
+    def _install_worker(self, on_quit, on_error=None):
         part = ""
         try:
             st = self.info()
@@ -172,38 +211,20 @@ class Updater:
             dest = os.path.join(self.dir, name)
             part = dest + ".part"
             self._set(state="downloading", progress=0, msg="Downloading %s…" % name)
-            req = urllib.request.Request(url, headers={"User-Agent": UA})
-            h = hashlib.sha256()
-            got = 0
-            with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as fh:
-                total = int(r.headers.get("Content-Length") or st["assetSize"] or 0)
-                while True:
-                    chunk = r.read(65536)
-                    if not chunk:
-                        break
-                    got += len(chunk)
-                    if got > MAX_INSTALLER_BYTES:
-                        raise RuntimeError("The downloaded installer was larger than expected")
-                    fh.write(chunk)
-                    h.update(chunk)
-                    pct = int(got * 100 / total) if total > 0 else 0
-                    self._set(progress=min(99, pct),
-                              msg="Downloading %s (%d%%)…" % (name, min(99, pct)) if total > 0
-                              else "Downloading %s (%.1f MB)…" % (name, got / 1048576.0))
+            actual = self._download_installer(url, part, name, st["assetSize"])
             self._set(state="verifying", progress=100, msg="Verifying installer…")
             with open(part, "rb") as fh:
                 if fh.read(2) != b"MZ":
                     raise RuntimeError("The downloaded file is not a valid Windows installer")
             expected = st["sha256"]
-            actual = h.hexdigest().lower()
             if expected and actual != expected:
                 raise RuntimeError("Installer checksum didn't match the release (download may be corrupted)")
             os.replace(part, dest)
             part = ""
             self._set(state="installing", progress=100, msg="Installing TapDeck v%s — restarting…" % st["latest"])
             log.info("Launching silent update to v%s: %s", st["latest"], dest)
-            self._launch_and_relaunch(dest, sys.executable)
-            # Give the HTTP response a moment to reach the browser before exiting
+            self._launch_and_relaunch(dest, sys.executable, self.dir)
+            # Give HTTP clients a moment to read the 'installing' state before shutting down
             time.sleep(0.8)
             if on_quit:
                 on_quit()
@@ -217,21 +238,63 @@ class Updater:
                 except OSError:
                     pass
             self._set(state="error", msg=str(e))
+            if on_error:
+                try:
+                    on_error(str(e))
+                except Exception:
+                    pass
 
     @staticmethod
-    def _launch_and_relaunch(installer_path, app_exe):
-        """Run the Inno Setup installer silently in a detached helper and start TapDeck again once it finishes."""
+    def _launch_and_relaunch(installer_path, app_exe, work_dir):
+        """Write a helper script that waits for TapDeck.exe (and any launcher) to exit, runs the silent
+        Inno Setup installer with logging, and relaunches TapDeck once complete."""
         def q(s):
             return "'" + str(s).replace("'", "''") + "'"
-        ps = (
-            "Start-Sleep -Milliseconds 1200; "
-            "$p = Start-Process -FilePath %s -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS' -Wait -PassThru; "
-            "if ($p.ExitCode -eq 0 -and (Test-Path %s)) { Start-Process -FilePath %s -ArgumentList '--restarted' }"
-            % (q(installer_path), q(app_exe), q(app_exe))
-        )
+        os.makedirs(work_dir, exist_ok=True)
+        app_dir = os.path.dirname(os.path.abspath(app_exe))
+        ps_path = os.path.join(work_dir, "run-update.ps1")
+        log_path = os.path.join(work_dir, "update.log")
+        inno_log = os.path.join(work_dir, "inno-update.log")
+        ps = "\n".join([
+            "$ErrorActionPreference = 'Continue'",
+            "$log = %s" % q(log_path),
+            "$appDir = %s" % q(app_dir),
+            "$appExe = %s" % q(app_exe),
+            "$installer = %s" % q(installer_path),
+            "$innoLog = %s" % q(inno_log),
+            "function Log($m) { Add-Content -Path $log -Value ((Get-Date -Format 's') + ' ' + $m) -ErrorAction SilentlyContinue }",
+            "Set-Content -Path $log -Value ((Get-Date -Format 's') + ' Updater helper started') -ErrorAction SilentlyContinue",
+            "Start-Sleep -Milliseconds 800",
+            "$deadline = (Get-Date).AddSeconds(10)",
+            "do {",
+            "    $procs = @(Get-CimInstance Win32_Process -Filter \"Name='TapDeck.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($appDir, [StringComparison]::OrdinalIgnoreCase) })",
+            "    if ($procs.Count -eq 0) { break }",
+            "    Start-Sleep -Milliseconds 250",
+            "} while ((Get-Date) -lt $deadline)",
+            "$procs = @(Get-CimInstance Win32_Process -Filter \"Name='TapDeck.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($appDir, [StringComparison]::OrdinalIgnoreCase) })",
+            "if ($procs.Count -gt 0) {",
+            "    Log ('Stopping lingering TapDeck.exe PIDs: ' + (($procs | ForEach-Object { $_.ProcessId }) -join ','))",
+            "    $procs | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+            "    Start-Sleep -Milliseconds 1200",
+            "}",
+            "Log ('Running installer: ' + $installer)",
+            "$p = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS',('/DIR=' + $appDir),('/LOG=' + $innoLog) -Wait -PassThru",
+            "Log ('Installer exit code: ' + $p.ExitCode)",
+            "if (($p.ExitCode -eq 0 -or $p.ExitCode -eq 3010) -and (Test-Path $appExe)) {",
+            "    Log ('Relaunching ' + $appExe + ' --restarted')",
+            "    Start-Process -FilePath $appExe -WorkingDirectory $appDir -ArgumentList '--restarted'",
+            "} else {",
+            "    Log 'Installer failed or app exe missing; not relaunching'",
+            "}",
+            "",
+        ])
+        with open(ps_path, "w", encoding="utf-8") as fh:
+            fh.write(ps)
         subprocess.Popen(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
-            creationflags=CREATE_NO_WINDOW | DETACHED_PROCESS,
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+             "-File", ps_path],
+            cwd=work_dir,
+            creationflags=CREATE_NO_WINDOW,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             close_fds=True,
         )
