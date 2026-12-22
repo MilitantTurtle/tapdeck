@@ -164,6 +164,9 @@
     var v = (cfg && cfg.theme && cfg.theme.sleepSec) ? parseInt(cfg.theme.sleepSec, 10) : 0;
     return v > 0 ? v : 0;
   }
+  function sleepWithMonitors() {
+    return !!(cfg && cfg.theme && cfg.theme.sleepWithMonitors);
+  }
   function setSleepSec(s) {
     s = Math.max(0, parseInt(s, 10) || 0);
     if (cfg && cfg.theme) {
@@ -679,6 +682,7 @@
       if (s.web && WEB_V && s.web !== WEB_V && !busyEditing()) offerUpdate(s.web);
       if (s.rev && cfgRev && s.rev !== cfgRev && !busyEditing() && !sliding()) return reloadConfig();
       dictateNews(s.dictate);
+      syncMonitorSleep(s.monitorsOn);
       showLive();
     }, function () {
       setOnline(false);
@@ -1537,9 +1541,13 @@
           setSleepSec(v);
           toast(v === '0' ? 'Black screen off' : 'Screen will go black after ' + SLEEP_OPTS.filter(function (o) { return o[0] === v; })[0][1]);
         })),
+        row('Follow PC monitors', seg([['0', 'Off'], ['1', 'On']], sleepWithMonitors() ? '1' : '0', function (v) {
+          if (cfg && cfg.theme) { cfg.theme.sleepWithMonitors = v === '1'; save(); }
+          toast(v === '1' ? 'Deck will sleep and wake with PC monitors' : 'Monitor sleep sync off');
+        })),
         h('div', { class: 'chips' },
           h('button', { class: 'btn small', text: 'Test black screen now', onclick: function () { closeSheet(); enterSleep(); } })),
-        h('div', { class: 'note', text: 'Turns the deck pure black when idle (off by default). Tap anywhere to wake without pressing a key.' })),
+        h('div', { class: 'note', text: 'Turns the deck pure black when idle or when your PC monitors sleep (and wakes with them). Tap the tablet anytime to wake TapDeck without waking the monitors.' })),
       sec('Layout', row('Columns', num([3, 4, 5, 6, 7, 8], 'cols')), row('Rows', num([2, 3, 4, 5], 'rows')),
         row('Stats bar', seg([['1', 'Show'], ['0', 'Hide']], t.showStats === false ? '0' : '1', function (v) { t.showStats = v === '1'; changed(); renderStats(); })),
         row('Labels', seg([['1', 'Show'], ['0', 'Icons only']], t.showLabels === false ? '0' : '1', function (v) { t.showLabels = v === '1'; changed(); })),
@@ -1682,7 +1690,18 @@
   });
 
   // ------------------------------------------------------------------ idle black screen (per-device, off by default)
-  var sleepEl = $('#sleep'), sleepT = null, sleepHideT = null, asleep = false, lastAct = 0;
+  var sleepEl = $('#sleep'), sleepT = null, sleepHideT = null, asleep = false, lastAct = 0, lastMonitorsOn = null;
+  function syncMonitorSleep(monOn) {
+    if (typeof monOn !== 'boolean' || IN_LAUNCHER || MODE !== 'pc') return;
+    var prev = lastMonitorsOn;
+    lastMonitorsOn = monOn;
+    if (!sleepWithMonitors()) return;
+    if (monOn === false && prev !== false) {
+      if (!asleep && canSleepNow()) enterSleep();
+    } else if (monOn === true && prev === false) {
+      if (asleep) wakeSleep();
+    }
+  }
   function canSleepNow() {
     if (editing || moving || saverOpen || document.hidden) return false;
     var sw = $('#sheet-wrap'), tr = $('#tour');

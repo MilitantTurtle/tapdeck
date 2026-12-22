@@ -29,6 +29,8 @@ LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 
 WM_DESTROY, WM_CLOSE, WM_COMMAND, WM_NULL, WM_APP = 0x0002, 0x0010, 0x0111, 0x0000, 0x8000
+WM_POWERBROADCAST = 0x0218
+PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE = 0x0004, 0x8013
 WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_CONTEXTMENU = 0x0203, 0x0205, 0x007B
 WM_TRAY = WM_APP + 1
 WM_APP_QUIT = WM_APP + 2
@@ -50,6 +52,16 @@ class WNDCLASSW(ctypes.Structure):
 
 class GUID(ctypes.Structure):
     _fields_ = [("Data1", wt.DWORD), ("Data2", wt.WORD), ("Data3", wt.WORD), ("Data4", ctypes.c_ubyte * 8)]
+
+
+class POWERBROADCAST_SETTING(ctypes.Structure):
+    _fields_ = [("PowerSetting", GUID), ("DataLength", wt.DWORD), ("Data", ctypes.c_ubyte * 4)]
+
+
+# Windows console display power state: 0 = off, 1 = on, 2 = dimmed
+GUID_CONSOLE_DISPLAY_STATE = GUID(
+    0x6FE69556, 0x704A, 0x47A0, (ctypes.c_ubyte * 8)(0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47)
+)
 
 
 class NOTIFYICONDATAW(ctypes.Structure):
@@ -83,6 +95,8 @@ _sig(user32.TranslateMessage, wt.BOOL, ctypes.POINTER(MSG))
 _sig(user32.DispatchMessageW, LRESULT, ctypes.POINTER(MSG))
 _sig(user32.PostMessageW, wt.BOOL, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 _sig(user32.RegisterWindowMessageW, wt.UINT, wt.LPCWSTR)
+_sig(user32.RegisterPowerSettingNotification, wt.HANDLE, wt.HANDLE, ctypes.POINTER(GUID), wt.DWORD)
+_sig(user32.UnregisterPowerSettingNotification, wt.BOOL, wt.HANDLE)
 _sig(user32.LoadImageW, wt.HANDLE, wt.HINSTANCE, wt.LPCWSTR, wt.UINT, ctypes.c_int, ctypes.c_int, wt.UINT)
 _sig(user32.GetSystemMetrics, ctypes.c_int, ctypes.c_int)
 _sig(user32.CreatePopupMenu, wt.HMENU)
@@ -157,6 +171,9 @@ class Tray:
         ico = os.path.join(paths.WEB, "icon.ico")
         cx = user32.GetSystemMetrics(49)  # SM_CXSMICON
         self.hicon = user32.LoadImageW(None, ico, IMAGE_ICON, cx, cx, LR_LOADFROMFILE)
+        self._pwr_notify = user32.RegisterPowerSettingNotification(
+            self.hwnd, ctypes.byref(GUID_CONSOLE_DISPLAY_STATE), 0
+        )
         self._add()
 
     def url_tablet(self):
@@ -307,6 +324,12 @@ class Tray:
                 mic.shutdown()
         except Exception:
             pass
+        if getattr(self, "_pwr_notify", None):
+            try:
+                user32.UnregisterPowerSettingNotification(self._pwr_notify)
+            except Exception:
+                pass
+            self._pwr_notify = None
         shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self._nid(0)))
         threading.Thread(target=self.srv.shutdown, daemon=True).start()
         user32.DestroyWindow(self.hwnd)
@@ -321,6 +344,22 @@ class Tray:
         if msg == self.msg_taskbar:  # Explorer restarted: put the icon back
             self._add()
             return 0
+        if msg == WM_POWERBROADCAST:
+            srv = sys.modules.get("server")
+            set_mon = getattr(srv, "set_monitors_on", None) if srv else None
+            if set_mon:
+                if wparam == PBT_POWERSETTINGCHANGE and lparam:
+                    pbs = ctypes.cast(lparam, ctypes.POINTER(POWERBROADCAST_SETTING)).contents
+                    g = pbs.PowerSetting
+                    if (g.Data1 == GUID_CONSOLE_DISPLAY_STATE.Data1
+                            and g.Data2 == GUID_CONSOLE_DISPLAY_STATE.Data2
+                            and g.Data3 == GUID_CONSOLE_DISPLAY_STATE.Data3
+                            and bytes(g.Data4) == bytes(GUID_CONSOLE_DISPLAY_STATE.Data4)
+                            and pbs.DataLength >= 1):
+                        set_mon(pbs.Data[0] != 0)
+                elif wparam == PBT_APMSUSPEND:
+                    set_mon(False)
+            return 1
         if msg in (WM_APP_QUIT, WM_CLOSE):
             self.quit()
             return 0

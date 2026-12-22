@@ -74,6 +74,15 @@ if "setupDone" not in settings:  # installs from before the setup wizard count a
     save_json(SETTINGS_PATH, settings)
 config = load_json(CONFIG_PATH, DEFAULT_CONFIG)
 LAST_TABLET = {}  # the last device (not this PC) that opened the deck, for the setup wizard
+MONITOR_ON = True  # updated by tray.py via Win32 GUID_CONSOLE_DISPLAY_STATE notifications
+
+
+def set_monitors_on(on):
+    global MONITOR_ON
+    on = bool(on)
+    if on != MONITOR_ON:
+        MONITOR_ON = on
+        log.info("PC monitors %s", "on" if on else "off")
 # Bumped on every save; open decks compare it while polling and reload when another device changed something.
 config_rev = int(time.time() * 1000)
 stats = Stats()
@@ -1237,6 +1246,7 @@ def get_state(q):
         out["fg"] = {"error": str(e)}
     out["mic"] = mic.brief()
     out["dictate"] = dictation.brief()
+    out["monitorsOn"] = bool(MONITOR_ON)
     want = [e for e in (q.get("ha", [""])[0]).split(",") if e]
     if want:
         try:

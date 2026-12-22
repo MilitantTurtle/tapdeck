@@ -40,6 +40,7 @@ DEFAULT_CONFIG = {
         "showStats": True,
         "showLabels": True,
         "sleepSec": 0,
+        "sleepWithMonitors": False,
     },
     "pages": [
         {"id": "pc", "name": "PC", "buttons": pad([
