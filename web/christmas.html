@@ -289,6 +289,7 @@
       <button class="btn" data-scene="fireplace">Fireplace</button>
       <button class="btn" data-scene="village">Village</button>
       <button class="btn" data-scene="tree">Tree</button>
+      <button class="btn" data-scene="globe">Snow Globe</button>
       <span class="sep"></span>
       <button class="btn" id="btn-lights">Warm</button>
       <button class="btn" id="btn-clock">Clock</button>
@@ -333,7 +334,9 @@
   var CLOCK_LABELS = ['Clock: Off', 'Clock', 'Countdown'];
   var PERF_MODES = ['auto', 'smooth', 'lite'];
   var PERF_LABELS = ['Auto', 'Smooth', 'Lite'];
-  var SCENES = ['fireplace', 'village', 'tree'];
+  var AUDIO_MODES = ['off', 'ambient', 'carols'];
+  var AUDIO_LABELS = ['Sound: Off', 'Sound: Cozy', 'Sound: Carols'];
+  var SCENES = ['fireplace', 'village', 'tree', 'globe'];
 
   var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -598,6 +601,18 @@
   var heroTreeLights = [];
   var heroTreeOrnaments = [];
   var heroTreeStar = { x: 0, y: 0, r: 22 };
+
+  var globeSnow = [];
+  var globeStars = [];
+  var globeSmoke = [];
+  var globeTrainSteam = [];
+  var globeWindows = [];
+  var globeTreeLights = [];
+  var globeTreeOrnaments = [];
+  var globeTreeStar = { x: 0, y: 0, r: 10 };
+  var globeGarlandLights = [];
+  var globeSwirl = 0.32;
+  var globeTrainU = -0.8;
 
   function resize() {
     var rawW = window.innerWidth || document.documentElement.clientWidth || 800;
@@ -1430,6 +1445,560 @@
   }
 
   /* -----------------------------------------------------------
+   * SCENE 4: Enchanted Snow Globe — static background & crystal overlay
+   * ----------------------------------------------------------- */
+  function drawTablePineBough(c, x0, y0, x1, y1, needles, flip, rFn) {
+    c.save();
+    // Woody stem
+    c.strokeStyle = '#2d1a10';
+    c.lineWidth = 3.5;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(x0, y0);
+    c.quadraticCurveTo((x0 + x1) * 0.5, Math.min(y0, y1) - 10, x1, y1);
+    c.stroke();
+
+    for (var i = 0; i < needles; i++) {
+      var u = i / (needles - 1);
+      var bx = x0 + (x1 - x0) * u;
+      var by = y0 + (y1 - y0) * u - Math.sin(u * Math.PI) * 9;
+      for (var side = -1; side <= 1; side += 2) {
+        var ang = Math.atan2(y1 - y0, x1 - x0) + side * (0.55 + rFn() * 0.45) * flip;
+        var len = (16 + (1 - u * 0.45) * 18) * (0.8 + rFn() * 0.4);
+        c.save();
+        c.translate(bx, by);
+        c.rotate(ang);
+        c.fillStyle = i % 3 === 0 ? '#11301b' : (i % 3 === 1 ? '#1b4728' : '#265f37');
+        c.beginPath();
+        c.ellipse(len * 0.5, 0, len * 0.55, 3.6, 0, 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+      }
+    }
+    c.restore();
+  }
+
+  function buildGlobeBG(c, tc) {
+    var r = seeded(20261224);
+    var portrait = H > W * 1.05;
+    var gR = clamp(Math.min(W * (portrait ? 0.41 : 0.305), H * (portrait ? 0.295 : 0.345)), 108, 265);
+    var gCX = W * 0.5;
+    var gCY = H * (portrait ? 0.425 : 0.43);
+    var chordDY = gR * 0.8;
+    var chordY = gCY + chordDY;
+    var chordHW = gR * 0.6;
+    var baseH = gR * 0.44;
+    var tableY = chordY + baseH * 0.72;
+
+    layout.globe = {
+      cx: gCX, cy: gCY, r: gR,
+      chordY: chordY, chordHW: chordHW,
+      baseH: baseH, tableY: tableY,
+      trackY: gCY + gR * 0.47,
+      pondX: gCX + gR * 0.22, pondY: gCY + gR * 0.58,
+      pondRX: gR * 0.28, pondRY: gR * 0.085,
+      chimney: null,
+      lamp: null,
+      keyX: gCX + chordHW * 1.25,
+      keyY: chordY + baseH * 0.47
+    };
+
+    // 1. Cozy candlelit parlor backdrop
+    var bg = c.createRadialGradient(gCX, gCY, gR * 0.2, gCX, H * 0.45, Math.max(W, H) * 0.82);
+    bg.addColorStop(0, '#2a1618');
+    bg.addColorStop(0.45, '#140b0e');
+    bg.addColorStop(1, '#060305');
+    c.fillStyle = bg;
+    c.fillRect(0, 0, W, tableY + 2);
+
+    // Subtle warm wainscoting trim behind table
+    c.fillStyle = 'rgba(255, 196, 132, 0.045)';
+    c.fillRect(0, tableY - 4, W, 2);
+
+    // 2. Polished walnut tabletop
+    var tg = c.createLinearGradient(0, tableY, 0, H);
+    tg.addColorStop(0, '#301b12');
+    tg.addColorStop(0.32, '#21120c');
+    tg.addColorStop(1, '#0a0503');
+    c.fillStyle = tg;
+    c.fillRect(0, tableY, W, H - tableY);
+
+    // Subtle wood grain streaks
+    c.strokeStyle = 'rgba(255, 185, 125, 0.035)';
+    c.lineWidth = 1.2;
+    for (var wg = 1; wg <= 6; wg++) {
+      var wy = tableY + (H - tableY) * (wg / 6.5);
+      c.beginPath();
+      c.moveTo(0, wy);
+      c.bezierCurveTo(W * 0.3, wy + (wg % 2 ? 3 : -3), W * 0.7, wy + (wg % 2 ? -2 : 3), W, wy);
+      c.stroke();
+    }
+
+    // Contact shadow & warm golden glass caustic glow on tabletop
+    c.fillStyle = 'rgba(0, 0, 0, 0.62)';
+    c.beginPath();
+    c.ellipse(gCX, chordY + baseH * 0.96, chordHW * 1.62, baseH * 0.34, 0, 0, Math.PI * 2);
+    c.fill();
+
+    var caust = c.createRadialGradient(gCX, chordY + baseH * 1.12, 4, gCX, chordY + baseH * 1.12, chordHW * 1.35);
+    caust.addColorStop(0, 'rgba(255, 192, 102, 0.22)');
+    caust.addColorStop(0.55, 'rgba(255, 150, 58, 0.08)');
+    caust.addColorStop(1, 'rgba(255, 130, 40, 0)');
+    c.fillStyle = caust;
+    c.beginPath();
+    c.ellipse(gCX, chordY + baseH * 1.12, chordHW * 1.35, baseH * 0.38, 0, 0, Math.PI * 2);
+    c.fill();
+
+    // 3. Festive evergreen pine boughs & holly berries resting on the table around the base
+    var boughSpan = Math.min(W * 0.44, gR * 1.95);
+    var bY = chordY + baseH * 0.86;
+    drawTablePineBough(c, gCX - chordHW * 0.95, bY - 4, gCX - boughSpan, bY + 14, 18, 1, r);
+    drawTablePineBough(c, gCX - chordHW * 0.8, bY + 6, gCX - boughSpan * 0.74, bY + 26, 14, -1, r);
+    drawTablePineBough(c, gCX + chordHW * 0.95, bY - 4, gCX + boughSpan, bY + 14, 18, -1, r);
+    drawTablePineBough(c, gCX + chordHW * 0.8, bY + 6, gCX + boughSpan * 0.74, bY + 26, 14, 1, r);
+
+    // Holly berry clusters on tabletop greenery
+    var berrySpots = [-1.45, -1.12, -0.88, 0.88, 1.15, 1.46];
+    for (var bi = 0; bi < berrySpots.length; bi++) {
+      var hbx = gCX + berrySpots[bi] * chordHW;
+      var hby = bY + 5 + (bi % 2) * 8;
+      for (var cl = 0; cl < 3; cl++) {
+        var cAng = cl * 2.1 + bi;
+        var bx2 = hbx + Math.cos(cAng) * 4.2;
+        var by2 = hby + Math.sin(cAng) * 3.6;
+        c.fillStyle = '#c92a2a';
+        c.beginPath();
+        c.arc(bx2, by2, 3.3, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = 'rgba(255,220,220,0.5)';
+        c.beginPath();
+        c.arc(bx2 - 1, by2 - 1, 1.1, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+
+    // Fairy light coords woven through tabletop pine boughs
+    globeGarlandLights = [];
+    for (var gli = 0; gli < 12; gli++) {
+      var sideSign = gli < 6 ? -1 : 1;
+      var k = (gli % 6) / 5;
+      var glx = gCX + sideSign * (chordHW * 0.92 + k * (boughSpan - chordHW * 0.98));
+      var gly = bY + 2 + k * 14 + Math.sin(gli * 2.3) * 6;
+      globeGarlandLights.push({
+        x: glx, y: gly,
+        phase: r() * Math.PI * 2,
+        speed: rand(1.0, 2.1),
+        idx: gli
+      });
+    }
+
+    // 4. Inside the crystal sphere — miniature winter storybook world
+    c.save();
+    c.beginPath();
+    c.arc(gCX, gCY, gR - 1, 0, Math.PI * 2);
+    c.clip();
+
+    // Miniature arctic twilight sky
+    var skyG = c.createLinearGradient(0, gCY - gR, 0, chordY);
+    skyG.addColorStop(0, '#050b1c');
+    skyG.addColorStop(0.46, '#102244');
+    skyG.addColorStop(0.78, '#23406e');
+    skyG.addColorStop(1, '#315282');
+    c.fillStyle = skyG;
+    c.fillRect(gCX - gR, gCY - gR, gR * 2, gR * 2);
+
+    // Crescent/full winter moon inside upper right of dome
+    var mX = gCX + gR * 0.34;
+    var mY = gCY - gR * 0.46;
+    var mR = gR * 0.095;
+    c.drawImage(SPRITES.moonGlow, mX - mR * 3.6, mY - mR * 3.6, mR * 7.2, mR * 7.2);
+    c.fillStyle = '#fef6de';
+    c.beginPath();
+    c.arc(mX, mY, mR, 0, Math.PI * 2);
+    c.fill();
+
+    // Distant snow-capped alpine peaks inside globe
+    var mtY = gCY + gR * 0.16;
+    var mtG = c.createLinearGradient(0, mtY - gR * 0.34, 0, mtY + gR * 0.2);
+    mtG.addColorStop(0, '#6281ad');
+    mtG.addColorStop(0.45, '#31496e');
+    mtG.addColorStop(1, '#1c2d48');
+    c.fillStyle = mtG;
+    c.beginPath();
+    c.moveTo(gCX - gR, chordY);
+    c.lineTo(gCX - gR, mtY + gR * 0.05);
+    c.lineTo(gCX - gR * 0.56, mtY - gR * 0.24);
+    c.lineTo(gCX - gR * 0.18, mtY - gR * 0.04);
+    c.lineTo(gCX + gR * 0.14, mtY - gR * 0.3);
+    c.lineTo(gCX + gR * 0.52, mtY - gR * 0.06);
+    c.lineTo(gCX + gR * 0.82, mtY - gR * 0.2);
+    c.lineTo(gCX + gR, mtY + gR * 0.04);
+    c.lineTo(gCX + gR, chordY);
+    c.closePath();
+    c.fill();
+
+    // Distant dark pine treeline
+    var ridgeY = gCY + gR * 0.2;
+    for (var dp = 0; dp < 18; dp++) {
+      var dpx = gCX - gR * 0.88 + (dp / 17) * gR * 1.76;
+      var dph = gR * (0.08 + (dp % 3) * 0.032);
+      var dpy = ridgeY + Math.sin(dp * 0.8) * gR * 0.025;
+      c.fillStyle = dp % 2 === 0 ? '#122238' : '#182c46';
+      c.beginPath();
+      c.moveTo(dpx, dpy - dph);
+      c.lineTo(dpx + dph * 0.36, dpy + 6);
+      c.lineTo(dpx - dph * 0.36, dpy + 6);
+      c.closePath();
+      c.fill();
+    }
+
+    // Midground snowy hills inside globe
+    var hillY = gCY + gR * 0.26;
+    var hillG = c.createLinearGradient(0, hillY - 12, 0, chordY);
+    hillG.addColorStop(0, '#c7dbf4');
+    hillG.addColorStop(0.45, '#7c99c0');
+    hillG.addColorStop(1, '#3b5378');
+    c.fillStyle = hillG;
+    c.beginPath();
+    c.moveTo(gCX - gR, chordY + 10);
+    c.lineTo(gCX - gR, hillY + gR * 0.05);
+    c.quadraticCurveTo(gCX - gR * 0.38, hillY - gR * 0.1, gCX + gR * 0.05, hillY + gR * 0.03);
+    c.quadraticCurveTo(gCX + gR * 0.52, hillY - gR * 0.09, gCX + gR, hillY + gR * 0.05);
+    c.lineTo(gCX + gR, chordY + 10);
+    c.closePath();
+    c.fill();
+
+    // Cozy miniature Alpine cottage (left-center)
+    var cotX = gCX - gR * 0.28;
+    var cotY = gCY + gR * 0.38;
+    var cotW = gR * 0.38;
+    var cotH = gR * 0.24;
+    var roofH = gR * 0.2;
+
+    // Cottage ground shadow
+    c.fillStyle = 'rgba(16, 30, 54, 0.38)';
+    c.beginPath();
+    c.ellipse(cotX, cotY + 2, cotW * 0.62, gR * 0.035, 0, 0, Math.PI * 2);
+    c.fill();
+
+    // Stone chimney
+    var chX = cotX - cotW * 0.28;
+    var chY = cotY - cotH - roofH * 0.76;
+    c.fillStyle = '#3b2d34';
+    c.fillRect(chX, chY, cotW * 0.15, roofH * 0.7);
+    c.fillStyle = '#e4effc';
+    roundRectPath(c, chX - 2, chY - 2, cotW * 0.15 + 4, Math.max(3, gR * 0.022), 2);
+    c.fill();
+    layout.globe.chimney = { x: chX + cotW * 0.075, y: chY - 2 };
+
+    // Cottage warm timber body
+    c.fillStyle = '#4a2e25';
+    c.fillRect(cotX - cotW * 0.5, cotY - cotH, cotW, cotH);
+    c.fillStyle = 'rgba(0,0,0,0.22)';
+    c.fillRect(cotX + cotW * 0.15, cotY - cotH, cotW * 0.35, cotH);
+
+    // Decorative half-timber beams
+    c.strokeStyle = '#2a1812';
+    c.lineWidth = Math.max(1.4, gR * 0.01);
+    c.strokeRect(cotX - cotW * 0.48, cotY - cotH + 2, cotW * 0.96, cotH - 3);
+
+    // Arched wooden door + tiny wreath
+    var doorW = cotW * 0.21;
+    var doorH = cotH * 0.56;
+    c.fillStyle = '#2a150e';
+    roundRectPath(c, cotX - doorW * 0.5, cotY - doorH, doorW, doorH, doorW * 0.45);
+    c.fill();
+    c.strokeStyle = '#225932';
+    c.lineWidth = Math.max(2, gR * 0.014);
+    c.beginPath();
+    c.arc(cotX, cotY - doorH * 0.62, doorW * 0.24, 0, Math.PI * 2);
+    c.stroke();
+    c.fillStyle = '#d63333';
+    c.beginPath();
+    c.arc(cotX, cotY - doorH * 0.62 + doorW * 0.24, Math.max(1.5, gR * 0.01), 0, Math.PI * 2);
+    c.fill();
+
+    // Steep gable roof + thick snow blanket
+    c.fillStyle = '#262334';
+    c.beginPath();
+    c.moveTo(cotX - cotW * 0.62, cotY - cotH + 3);
+    c.lineTo(cotX, cotY - cotH - roofH);
+    c.lineTo(cotX + cotW * 0.62, cotY - cotH + 3);
+    c.closePath();
+    c.fill();
+
+    c.fillStyle = '#e7f1fd';
+    c.beginPath();
+    c.moveTo(cotX - cotW * 0.65, cotY - cotH + 4);
+    c.quadraticCurveTo(cotX - cotW * 0.3, cotY - cotH - roofH * 0.6, cotX, cotY - cotH - roofH - 3);
+    c.quadraticCurveTo(cotX + cotW * 0.3, cotY - cotH - roofH * 0.6, cotX + cotW * 0.65, cotY - cotH + 4);
+    c.quadraticCurveTo(cotX, cotY - cotH - roofH * 0.72, cotX - cotW * 0.65, cotY - cotH + 4);
+    c.fill();
+
+    // Store cottage windows for warm live flicker
+    var cwW = cotW * 0.2;
+    var cwH = cotH * 0.36;
+    globeWindows = [
+      { x: cotX - cotW * 0.39, y: cotY - cotH * 0.68, w: cwW, h: cwH, phase: 0.4 },
+      { x: cotX + cotW * 0.19, y: cotY - cotH * 0.68, w: cwW, h: cwH, phase: 2.1 },
+      { x: cotX - cwW * 0.42, y: cotY - cotH - roofH * 0.44, w: cwW * 0.84, h: cwH * 0.82, phase: 3.7 }
+    ];
+
+    // Miniature decorated evergreen pine tree (right-center inside globe)
+    var gtCX = gCX + gR * 0.29;
+    var gtBase = gCY + gR * 0.4;
+    var gtH = gR * 0.54;
+    var gtW = gR * 0.35;
+    drawPineTreeStatic(c, gtCX, gtBase, gtH, gtW, 1225, '#0b2617', '#144227', '#21633b');
+
+    globeTreeStar = { x: gtCX, y: gtBase - gtH - 3, r: Math.max(7, gR * 0.046) };
+    globeTreeLights = [];
+    for (var gtl = 0; gtl < 18; gtl++) {
+      var lfr = 0.13 + (gtl / 17) * 0.76;
+      var lrw = gtW * 0.43 * lfr;
+      globeTreeLights.push({
+        x: gtCX + Math.sin(gtl * 1.5) * lrw,
+        y: (gtBase - gtH) + lfr * gtH * 0.86,
+        phase: r() * Math.PI * 2,
+        speed: rand(1.0, 2.3),
+        idx: gtl
+      });
+    }
+    globeTreeOrnaments = [];
+    var goCols = ['#e03e3e', '#eac058', '#54a4f5', '#f2efe9'];
+    for (var gto = 0; gto < 10; gto++) {
+      var ofr2 = 0.18 + (gto / 9) * 0.68;
+      var orw = gtW * 0.37 * ofr2;
+      globeTreeOrnaments.push({
+        x: gtCX + Math.cos(gto * 2.3) * orw,
+        y: (gtBase - gtH) + ofr2 * gtH * 0.84,
+        r: Math.max(2.2, gR * 0.017),
+        col: goCols[gto % goCols.length]
+      });
+    }
+
+    // Vintage wrought-iron streetlamp near center path
+    var lampX = gCX + gR * 0.02;
+    var lampBase = gCY + gR * 0.42;
+    var lampH = gR * 0.21;
+    c.strokeStyle = '#1b202b';
+    c.lineWidth = Math.max(2, gR * 0.014);
+    c.beginPath();
+    c.moveTo(lampX, lampBase);
+    c.lineTo(lampX, lampBase - lampH);
+    c.stroke();
+    c.fillStyle = '#1b202b';
+    c.fillRect(lampX - 4, lampBase - lampH - 3, 8, 3);
+    layout.globe.lamp = { x: lampX, y: lampBase - lampH - 7, r: Math.max(4, gR * 0.025) };
+
+    // Foreground snowbank & railway embankment
+    var fgY = layout.globe.trackY;
+    var fgSnow = c.createLinearGradient(0, fgY - 10, 0, chordY + 8);
+    fgSnow.addColorStop(0, '#e6f0fc');
+    fgSnow.addColorStop(0.4, '#a6c0e2');
+    fgSnow.addColorStop(1, '#55729b');
+    c.fillStyle = fgSnow;
+    c.beginPath();
+    c.moveTo(gCX - gR, chordY + 12);
+    c.lineTo(gCX - gR, fgY - gR * 0.02);
+    c.quadraticCurveTo(gCX, fgY + gR * 0.09, gCX + gR, fgY - gR * 0.02);
+    c.lineTo(gCX + gR, chordY + 12);
+    c.closePath();
+    c.fill();
+
+    // Curved miniature wooden sleepers & gleaming rails
+    c.strokeStyle = 'rgba(58, 38, 28, 0.65)';
+    c.lineWidth = Math.max(1.5, gR * 0.011);
+    for (var sl = -16; sl <= 16; sl++) {
+      var su = sl / 15;
+      var sx = gCX + su * gR * 0.92;
+      var sy = fgY + (1 - su * su) * gR * 0.042;
+      c.beginPath();
+      c.moveTo(sx - 2, sy + 2);
+      c.lineTo(sx + 2, sy - 2);
+      c.stroke();
+    }
+    c.strokeStyle = 'rgba(220, 234, 250, 0.75)';
+    c.lineWidth = Math.max(1.2, gR * 0.008);
+    c.beginPath();
+    for (var rl = -20; rl <= 20; rl++) {
+      var ru = rl / 20;
+      var rx2 = gCX + ru * gR * 0.96;
+      var ry2 = fgY + (1 - ru * ru) * gR * 0.042;
+      if (rl === -20) c.moveTo(rx2, ry2);
+      else c.lineTo(rx2, ry2);
+    }
+    c.stroke();
+
+    // Frozen skating pond in lower foreground right + tiny stone bridge
+    var pX = layout.globe.pondX;
+    var pY = layout.globe.pondY;
+    var pRX = layout.globe.pondRX;
+    var pRY = layout.globe.pondRY;
+    var iceG = c.createLinearGradient(pX, pY - pRY, pX, pY + pRY);
+    iceG.addColorStop(0, '#7ea4ce');
+    iceG.addColorStop(0.5, '#b8d5f2');
+    iceG.addColorStop(1, '#688bb6');
+    c.fillStyle = iceG;
+    c.beginPath();
+    c.ellipse(pX, pY, pRX, pRY, -0.06, 0, Math.PI * 2);
+    c.fill();
+    c.strokeStyle = 'rgba(235, 246, 255, 0.65)';
+    c.lineWidth = 1.5;
+    c.stroke();
+
+    // Tiny snowman beside cottage path (lower-left foreground)
+    var smX = gCX - gR * 0.16;
+    var smY = gCY + gR * 0.62;
+    var smS = gR * 0.042;
+    c.fillStyle = 'rgba(20, 38, 66, 0.35)';
+    c.beginPath();
+    c.ellipse(smX, smY + smS * 0.9, smS * 1.2, smS * 0.32, 0, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = '#edf5ff';
+    c.beginPath();
+    c.arc(smX, smY + smS * 0.2, smS * 0.85, 0, Math.PI * 2);
+    c.arc(smX, smY - smS * 0.82, smS * 0.62, 0, Math.PI * 2);
+    c.arc(smX, smY - smS * 1.62, smS * 0.44, 0, Math.PI * 2);
+    c.fill();
+    // Red scarf
+    c.strokeStyle = '#c92a2a';
+    c.lineWidth = Math.max(2, smS * 0.28);
+    c.beginPath();
+    c.moveTo(smX - smS * 0.42, smY - smS * 1.24);
+    c.lineTo(smX + smS * 0.45, smY - smS * 1.2);
+    c.lineTo(smX + smS * 0.56, smY - smS * 0.65);
+    c.stroke();
+    // Tiny top hat
+    c.fillStyle = '#1c1e26';
+    c.fillRect(smX - smS * 0.52, smY - smS * 2.02, smS * 1.04, Math.max(1.5, smS * 0.16));
+    c.fillRect(smX - smS * 0.34, smY - smS * 2.55, smS * 0.68, smS * 0.55);
+    // Carrot nose
+    c.fillStyle = '#ed7d2b';
+    c.beginPath();
+    c.moveTo(smX, smY - smS * 1.62);
+    c.lineTo(smX + smS * 0.48, smY - smS * 1.56);
+    c.lineTo(smX, smY - smS * 1.5);
+    c.closePath();
+    c.fill();
+
+    c.restore();
+
+    // 5. Foreground crystal glass shell & carved walnut music-box pedestal (drawn onto treeLayer)
+    tc.clearRect(0, 0, W, H);
+    tc.save();
+    tc.beginPath();
+    tc.arc(gCX, gCY, gR, 0, Math.PI * 2);
+    tc.clip();
+
+    // Fresnel curved glass inner rim refraction
+    var fres = tc.createRadialGradient(gCX, gCY, gR * 0.7, gCX, gCY, gR);
+    fres.addColorStop(0, 'rgba(180, 215, 255, 0)');
+    fres.addColorStop(0.68, 'rgba(170, 210, 255, 0.05)');
+    fres.addColorStop(0.88, 'rgba(205, 232, 255, 0.17)');
+    fres.addColorStop(1, 'rgba(255, 232, 198, 0.34)');
+    tc.fillStyle = fres;
+    tc.fillRect(gCX - gR, gCY - gR, gR * 2, gR * 2);
+
+    // Curved upper-left window specular reflection crescent
+    tc.save();
+    tc.translate(gCX, gCY);
+    tc.rotate(-0.58);
+    var specG = tc.createLinearGradient(0, -gR * 0.9, 0, -gR * 0.48);
+    specG.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
+    specG.addColorStop(1, 'rgba(255, 255, 255, 0.02)');
+    tc.fillStyle = specG;
+    tc.beginPath();
+    tc.ellipse(0, -gR * 0.74, gR * 0.46, gR * 0.13, 0, 0, Math.PI * 2);
+    tc.fill();
+    // Crisp secondary pearl glint
+    tc.fillStyle = 'rgba(255, 255, 255, 0.35)';
+    tc.beginPath();
+    tc.ellipse(-gR * 0.38, -gR * 0.62, gR * 0.09, gR * 0.032, -0.35, 0, Math.PI * 2);
+    tc.fill();
+    tc.restore();
+
+    // Warm lower-right candle bounce reflection arc
+    tc.strokeStyle = 'rgba(255, 204, 136, 0.18)';
+    tc.lineWidth = Math.max(3, gR * 0.028);
+    tc.lineCap = 'round';
+    tc.beginPath();
+    tc.arc(gCX, gCY, gR * 0.91, 0.18, 0.78);
+    tc.stroke();
+
+    tc.restore();
+
+    // Crisp outer glass sphere rim line (above pedestal)
+    tc.strokeStyle = 'rgba(226, 240, 255, 0.34)';
+    tc.lineWidth = 1.6;
+    tc.beginPath();
+    tc.arc(gCX, gCY, gR - 0.8, Math.PI * 0.71, Math.PI * 2.29);
+    tc.stroke();
+
+    // Carved Walnut & Antique Brass Music-Box Pedestal Base
+    var collarH = Math.max(8, gR * 0.075);
+    var collarW = chordHW * 2.06;
+    var brassG = tc.createLinearGradient(gCX - collarW * 0.5, 0, gCX + collarW * 0.5, 0);
+    brassG.addColorStop(0, '#5a3b14');
+    brassG.addColorStop(0.24, '#c89b4b');
+    brassG.addColorStop(0.46, '#fae2a2');
+    brassG.addColorStop(0.72, '#b38232');
+    brassG.addColorStop(1, '#4a2f0e');
+    tc.fillStyle = brassG;
+    roundRectPath(tc, gCX - collarW * 0.5, chordY - collarH * 0.45, collarW, collarH, collarH * 0.42);
+    tc.fill();
+
+    // Flared walnut wood plinth body
+    var topW = chordHW * 2.12;
+    var botW = chordHW * 2.62;
+    var plinthTop = chordY + collarH * 0.42;
+    var plinthBot = chordY + baseH * 0.92;
+    var woodG = tc.createLinearGradient(gCX - botW * 0.5, 0, gCX + botW * 0.5, 0);
+    woodG.addColorStop(0, '#1d0d08');
+    woodG.addColorStop(0.26, '#4d2718');
+    woodG.addColorStop(0.48, '#663622');
+    woodG.addColorStop(0.76, '#391b10');
+    woodG.addColorStop(1, '#170a06');
+    tc.fillStyle = woodG;
+    tc.beginPath();
+    tc.moveTo(gCX - topW * 0.5, plinthTop);
+    tc.bezierCurveTo(gCX - topW * 0.54, plinthTop + baseH * 0.25, gCX - botW * 0.48, plinthBot - baseH * 0.14, gCX - botW * 0.5, plinthBot);
+    tc.lineTo(gCX + botW * 0.5, plinthBot);
+    tc.bezierCurveTo(gCX + botW * 0.48, plinthBot - baseH * 0.14, gCX + topW * 0.54, plinthTop + baseH * 0.25, gCX + topW * 0.5, plinthTop);
+    tc.closePath();
+    tc.fill();
+
+    // Bottom moulded walnut foot
+    var footH = Math.max(7, baseH * 0.18);
+    tc.fillStyle = woodG;
+    roundRectPath(tc, gCX - botW * 0.53, plinthBot - 2, botW * 1.06, footH, 4);
+    tc.fill();
+    tc.fillStyle = 'rgba(255, 205, 145, 0.14)';
+    tc.fillRect(gCX - topW * 0.46, plinthTop + 1, topW * 0.92, 1.5);
+    tc.fillRect(gCX - botW * 0.5, plinthBot - 1, botW, 1.5);
+
+    // Engraved brass plaque on front of pedestal
+    var plW = chordHW * 0.88;
+    var plH = Math.max(12, baseH * 0.34);
+    var plX = gCX - plW * 0.5;
+    var plY = plinthTop + (plinthBot - plinthTop - plH) * 0.52;
+    tc.fillStyle = brassG;
+    roundRectPath(tc, plX, plY, plW, plH, 3);
+    tc.fill();
+    tc.strokeStyle = 'rgba(72, 44, 12, 0.65)';
+    tc.lineWidth = 1;
+    roundRectPath(tc, plX + 2.5, plY + 2.5, plW - 5, plH - 5, 2);
+    tc.stroke();
+    // Tiny engraved star/diamond flourish in center of plaque
+    tc.fillStyle = 'rgba(78, 48, 14, 0.7)';
+    tc.beginPath();
+    tc.arc(gCX, plY + plH * 0.5, 2, 0, Math.PI * 2);
+    tc.arc(gCX - plW * 0.24, plY + plH * 0.5, 1.3, 0, Math.PI * 2);
+    tc.arc(gCX + plW * 0.24, plY + plH * 0.5, 1.3, 0, Math.PI * 2);
+    tc.fill();
+  }
+
+  /* -----------------------------------------------------------
    * Particle initialization
    * ----------------------------------------------------------- */
   function initParticles() {
@@ -1530,6 +2099,40 @@
         phase: Math.random() * Math.PI * 2
       });
     }
+
+    // Snow Globe captive snowflakes & dome stars
+    globeSnow = [];
+    var gsCount = lite ? 64 : 128;
+    for (var gs = 0; gs < gsCount; gs++) {
+      var ga = Math.random() * Math.PI * 2;
+      var grd = Math.sqrt(Math.random()) * 0.92;
+      globeSnow.push({
+        nx: Math.cos(ga) * grd,
+        ny: Math.min(0.75, Math.sin(ga) * grd),
+        vx: rand(-0.08, 0.08),
+        vy: rand(0.06, 0.2),
+        r: rand(1.3, 3.4),
+        depth: Math.random(),
+        phase: Math.random() * Math.PI * 2
+      });
+    }
+
+    globeStars = [];
+    var gstCount = lite ? 24 : 42;
+    for (var gst = 0; gst < gstCount; gst++) {
+      var sa = Math.PI + Math.random() * Math.PI;
+      var srd = Math.sqrt(Math.random()) * 0.88;
+      globeStars.push({
+        nx: Math.cos(sa) * srd,
+        ny: Math.sin(sa) * srd * 0.85 - 0.05,
+        r: rand(0.7, 1.8),
+        phase: Math.random() * Math.PI * 2,
+        speed: rand(0.8, 2.2)
+      });
+    }
+
+    globeSmoke = [];
+    globeTrainSteam = [];
   }
 
   function makeEmber(randomLife) {
@@ -1559,6 +2162,16 @@
         r: rand(2.5, 6)
       });
     }
+    var swirledGlobe = false;
+    if (state.scene === 'globe' && layout.globe) {
+      var dx = x - layout.globe.cx;
+      var dy = y - layout.globe.cy;
+      if (dx * dx + dy * dy <= layout.globe.r * layout.globe.r * 1.35) {
+        globeSwirl = 1.0;
+        swirledGlobe = true;
+      }
+    }
+    playTapSparkleAudio(swirledGlobe);
   }
 
   /* -----------------------------------------------------------
@@ -2179,6 +2792,370 @@
     ctx.restore();
   }
 
+  function renderGlobe(t, dt) {
+    var g = layout.globe;
+    if (!g) return;
+    var warmOnly = state.lights === 'warm';
+
+    // Decay snow-swirl agitation gently back toward calm drift
+    if (globeSwirl > 0) {
+      globeSwirl = Math.max(0, globeSwirl - dt * 0.15);
+    }
+
+    // 1. Static parlor, tabletop greenery & miniature globe interior
+    ctx.drawImage(bgCache, 0, 0, W, H);
+
+    // 2. Out-of-focus parlor bokeh strictly outside the crystal sphere
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, W, g.tableY);
+    ctx.arc(g.cx, g.cy, g.r - 1, 0, Math.PI * 2, true);
+    ctx.clip();
+    ctx.globalCompositeOperation = 'lighter';
+    for (var bi = 0; bi < bokehOrbs.length; bi++) {
+      var bk = bokehOrbs[bi];
+      bk.x += bk.vx * dt * 0.7;
+      bk.y += bk.vy * dt * 0.7;
+      if (bk.x < -bk.r) bk.x = W + bk.r;
+      if (bk.x > W + bk.r) bk.x = -bk.r;
+      if (bk.y < -bk.r) bk.y = g.tableY + bk.r;
+      if (bk.y > g.tableY + bk.r) bk.y = -bk.r;
+      ctx.globalAlpha = 0.18 + 0.1 * Math.sin(t * 0.65 + bk.phase);
+      ctx.drawImage(bk.sprite, bk.x - bk.r, bk.y - bk.r, bk.r * 2, bk.r * 2);
+    }
+    ctx.restore();
+
+    // 3. Twinkling fairy lights woven through tabletop pine boughs
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (var gli = 0; gli < globeGarlandLights.length; gli++) {
+      var gl = globeGarlandLights[gli];
+      var gtw = 0.5 + 0.5 * Math.sin(t * gl.speed + gl.phase);
+      ctx.globalAlpha = 0.58 * gtw + 0.16;
+      ctx.drawImage(getBulbSprite(gl.idx, warmOnly), gl.x - 16, gl.y - 16, 32, 32);
+      ctx.fillStyle = getBulbColor(gl.idx, warmOnly);
+      ctx.beginPath();
+      ctx.arc(gl.x, gl.y, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 4. Slowly turning antique brass music-box winding key on right side of pedestal
+    ctx.save();
+    var kx = g.keyX;
+    var ky = g.keyY;
+    var ks = clamp(g.r / 180, 0.65, 1.3);
+    var bowTurn = Math.max(0.18, Math.abs(Math.cos(t * 0.9)));
+    ctx.fillStyle = '#c89b4b';
+    ctx.fillRect(kx - 14 * ks, ky - 2.5 * ks, 18 * ks, 5 * ks);
+    ctx.fillStyle = '#fae2a2';
+    ctx.fillRect(kx - 14 * ks, ky - 2.5 * ks, 18 * ks, 1.6 * ks);
+    ctx.strokeStyle = '#d9ae5f';
+    ctx.lineWidth = Math.max(2.2, 3 * ks);
+    ctx.beginPath();
+    ctx.ellipse(kx + 9 * ks, ky - 6 * ks * bowTurn, 7 * ks, 5.5 * ks * bowTurn, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(kx + 9 * ks, ky + 6 * ks * bowTurn, 7 * ks, 5.5 * ks * bowTurn, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // 5. Animated world inside the crystal dome
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(g.cx, g.cy, g.r - 1.5, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Subtle aurora shimmer & twinkling micro-stars in upper dome
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (var ai = 0; ai < 5; ai++) {
+      var af = ai / 4;
+      var ax = g.cx + (af - 0.5) * g.r * 1.25;
+      var ay = g.cy - g.r * (0.48 + Math.sin(t * 0.35 + ai) * 0.06);
+      var ar = g.r * 0.36;
+      ctx.globalAlpha = (0.08 + 0.03 * Math.sin(t * 0.7 + ai)) * Math.sin((af * 0.8 + 0.1) * Math.PI);
+      ctx.drawImage(ai % 2 === 0 ? SPRITES.emerald : SPRITES.bokehGreen, ax - ar, ay - ar * 0.65, ar * 2, ar * 1.3);
+    }
+    ctx.restore();
+
+    for (var si = 0; si < globeStars.length; si++) {
+      var st = globeStars[si];
+      var sx = g.cx + st.nx * g.r;
+      var sy = g.cy + st.ny * g.r;
+      if (sy > g.cy + g.r * 0.05) continue;
+      ctx.globalAlpha = 0.35 + 0.6 * (0.5 + 0.5 * Math.sin(t * st.speed + st.phase));
+      ctx.fillStyle = '#fff9e8';
+      ctx.beginPath();
+      ctx.arc(sx, sy, st.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Warm flickering cottage windows & pond reflection
+    for (var wi = 0; wi < globeWindows.length; wi++) {
+      var w = globeWindows[wi];
+      var flk = 0.86 + 0.14 * Math.sin(t * 2.6 + w.phase);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.46 * flk;
+      ctx.drawImage(SPRITES.amber, w.x + w.w * 0.5 - w.w * 1.7, w.y + w.h * 0.5 - w.w * 1.7, w.w * 3.4, w.w * 3.4);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = flk > 0.9 ? '#ffe7a3' : '#f7c66c';
+      roundRectPath(ctx, w.x, w.y, w.w, w.h, 1.8);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(65, 35, 18, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(w.x + w.w * 0.5, w.y);
+      ctx.lineTo(w.x + w.w * 0.5, w.y + w.h);
+      ctx.moveTo(w.x, w.y + w.h * 0.5);
+      ctx.lineTo(w.x + w.w, w.y + w.h * 0.5);
+      ctx.stroke();
+    }
+
+    // Vintage streetlamp golden lantern glow + warm ice reflection
+    if (g.lamp) {
+      var lf = 0.9 + 0.1 * Math.sin(t * 4.1);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.55 * lf;
+      ctx.drawImage(SPRITES.warm, g.lamp.x - g.lamp.r * 5, g.lamp.y - g.lamp.r * 5, g.lamp.r * 10, g.lamp.r * 10);
+      ctx.globalAlpha = 0.22 * lf;
+      ctx.drawImage(SPRITES.amber, g.pondX - g.pondRX * 0.7, g.pondY - g.pondRY * 0.8, g.pondRX * 1.4, g.pondRY * 1.6);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#fff3c4';
+      ctx.beginPath();
+      ctx.arc(g.lamp.x, g.lamp.y, g.lamp.r * 0.75, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Rising miniature cottage chimney smoke wisps
+    if (g.chimney && Math.random() < dt * (isLiteMode() ? 2.2 : 3.8)) {
+      globeSmoke.push({
+        x: g.chimney.x,
+        y: g.chimney.y,
+        r: Math.max(3, g.r * 0.024),
+        vx: rand(4, 11),
+        vy: rand(-16, -9),
+        life: 0,
+        maxLife: rand(2.4, 3.8)
+      });
+    }
+    for (var smi = globeSmoke.length - 1; smi >= 0; smi--) {
+      var sp = globeSmoke[smi];
+      sp.life += dt;
+      if (sp.life >= sp.maxLife) {
+        globeSmoke.splice(smi, 1);
+        continue;
+      }
+      var sf = sp.life / sp.maxLife;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      var sr = sp.r + sf * g.r * 0.09;
+      ctx.globalAlpha = (1 - sf) * 0.45;
+      ctx.drawImage(SPRITES.smoke, sp.x - sr, sp.y - sr, sr * 2, sr * 2);
+    }
+    ctx.globalAlpha = 1;
+
+    // Miniature tree ornaments, twinkling fairy lights & star topper
+    for (var goi = 0; goi < globeTreeOrnaments.length; goi++) {
+      var go = globeTreeOrnaments[goi];
+      ctx.fillStyle = go.col;
+      ctx.beginPath();
+      ctx.arc(go.x, go.y, go.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'lighter';
+    for (var gli2 = 0; gli2 < globeTreeLights.length; gli2++) {
+      var gtl = globeTreeLights[gli2];
+      var ltw = 0.48 + 0.52 * Math.sin(t * gtl.speed + gtl.phase);
+      ctx.globalAlpha = 0.6 * ltw + 0.15;
+      var br = Math.max(8, g.r * 0.055);
+      ctx.drawImage(getBulbSprite(gtl.idx, warmOnly), gtl.x - br, gtl.y - br, br * 2, br * 2);
+      ctx.fillStyle = getBulbColor(gtl.idx, warmOnly);
+      ctx.beginPath();
+      ctx.arc(gtl.x, gtl.y, Math.max(1.5, g.r * 0.011), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    drawStar(ctx, globeTreeStar.x, globeTreeStar.y, globeTreeStar.r, 0.5 + 0.5 * Math.sin(t * 2.3));
+    ctx.globalCompositeOperation = 'source-over';
+
+    // Charming miniature Holiday Express toy train chugging along the curved snow embankment
+    globeTrainU += dt * 0.21;
+    if (globeTrainU > 1.55) globeTrainU = -1.25;
+    var ts = clamp(g.r / 195, 0.55, 1.35);
+    var cars = [
+      { off: 0, len: 24, h: 13, engine: true, col: '#9e2222' },
+      { off: -0.15, len: 15, h: 10, tender: true, col: '#243a2c' },
+      { off: -0.32, len: 23, h: 12, coach: true, col: '#1c4d2e' },
+      { off: -0.51, len: 23, h: 12, coach: true, col: '#8f2020' }
+    ];
+    for (var ci = cars.length - 1; ci >= 0; ci--) {
+      var car = cars[ci];
+      var cu = globeTrainU + car.off;
+      if (cu < -1.08 || cu > 1.08) continue;
+      var cx = g.cx + cu * g.r * 0.94;
+      var cy = g.trackY + (1 - cu * cu) * g.r * 0.042;
+      var slope = -2 * cu * 0.045;
+      var cw = car.len * ts;
+      var ch = car.h * ts;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(slope);
+
+      // Tiny wheels
+      ctx.fillStyle = '#181a20';
+      ctx.beginPath();
+      ctx.arc(-cw * 0.28, -1.5 * ts, 2.6 * ts, 0, Math.PI * 2);
+      ctx.arc(cw * 0.28, -1.5 * ts, 2.6 * ts, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (car.engine) {
+        // Warm headlamp cone cutting through the snow
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.34;
+        var beam = ctx.createLinearGradient(cw * 0.45, -ch * 0.55, cw * 2.1, -ch * 0.2);
+        beam.addColorStop(0, 'rgba(255, 232, 160, 0.85)');
+        beam.addColorStop(1, 'rgba(255, 200, 100, 0)');
+        ctx.fillStyle = beam;
+        ctx.beginPath();
+        ctx.moveTo(cw * 0.45, -ch * 0.58);
+        ctx.lineTo(cw * 2.1, -ch * 1.1);
+        ctx.lineTo(cw * 2.1, ch * 0.15);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Cab & boiler
+        ctx.fillStyle = car.col;
+        roundRectPath(ctx, -cw * 0.48, -ch - 2 * ts, cw * 0.44, ch, 2 * ts);
+        ctx.fill();
+        ctx.fillStyle = '#222630';
+        roundRectPath(ctx, -cw * 0.08, -ch * 0.78 - 2 * ts, cw * 0.54, ch * 0.78, 2 * ts);
+        ctx.fill();
+        // Brass boiler band & smokestack
+        ctx.fillStyle = '#e0b35a';
+        ctx.fillRect(cw * 0.1, -ch * 0.78 - 2 * ts, 2 * ts, ch * 0.78);
+        ctx.fillStyle = '#222630';
+        ctx.fillRect(cw * 0.24, -ch * 1.18 - 2 * ts, 4.2 * ts, ch * 0.44);
+        ctx.fillStyle = '#e0b35a';
+        ctx.fillRect(cw * 0.21, -ch * 1.22 - 2 * ts, 6 * ts, 2 * ts);
+        // Glowing cab window & headlamp dot
+        ctx.fillStyle = '#ffe59c';
+        ctx.fillRect(-cw * 0.34, -ch * 0.82 - 2 * ts, cw * 0.18, ch * 0.34);
+        ctx.beginPath();
+        ctx.arc(cw * 0.46, -ch * 0.58 - 2 * ts, 2 * ts, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (Math.random() < dt * (isLiteMode() ? 5 : 9)) {
+          globeTrainSteam.push({
+            x: cx + cw * 0.26,
+            y: cy - ch * 1.25,
+            r: 2.5 * ts,
+            vx: rand(-8, -2),
+            vy: rand(-18, -10),
+            life: 0,
+            maxLife: rand(0.9, 1.6)
+          });
+        }
+      } else {
+        // Tender or Passenger coach
+        ctx.fillStyle = car.col;
+        roundRectPath(ctx, -cw * 0.48, -ch - 2 * ts, cw * 0.96, ch, 2.2 * ts);
+        ctx.fill();
+        // Snow-dusted coach roof
+        ctx.fillStyle = '#e4effc';
+        roundRectPath(ctx, -cw * 0.5, -ch - 3.2 * ts, cw, 2.4 * ts, 1.2 * ts);
+        ctx.fill();
+        if (car.coach) {
+          ctx.fillStyle = '#ffe396';
+          for (var wj = -1; wj <= 1; wj++) {
+            ctx.fillRect(wj * cw * 0.27 - 2.2 * ts, -ch * 0.72 - 2 * ts, 4.4 * ts, ch * 0.38);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    // Train steam puffs
+    for (var tsi = globeTrainSteam.length - 1; tsi >= 0; tsi--) {
+      var tsp = globeTrainSteam[tsi];
+      tsp.life += dt;
+      if (tsp.life >= tsp.maxLife) {
+        globeTrainSteam.splice(tsi, 1);
+        continue;
+      }
+      var tf = tsp.life / tsp.maxLife;
+      tsp.x += tsp.vx * dt;
+      tsp.y += tsp.vy * dt;
+      var tr = tsp.r + tf * 9 * ts;
+      ctx.globalAlpha = (1 - tf) * 0.55;
+      ctx.drawImage(SPRITES.snow, tsp.x - tr, tsp.y - tr, tr * 2, tr * 2);
+    }
+    ctx.globalAlpha = 1;
+
+    // Swirling captive snow-globe flakes (calm convection + interactive shake vortex)
+    var swirl = globeSwirl;
+    for (var gi = 0; gi < globeSnow.length; gi++) {
+      var sn = globeSnow[gi];
+      // Shaken: one big slow turn plus a rise in the middle that falls back along the glass. Both
+      // follow the glass instead of pushing into it, so the flakes never pile up in one spot.
+      var r2 = sn.nx * sn.nx + sn.ny * sn.ny;
+      var room = Math.max(0, 1 - r2);
+      var turn = 1.5 * Math.sin(t * 0.55) * swirl;
+      var rise = 1.1 * swirl;
+      var stir = (0.25 + 0.35 * room) * swirl;
+      var flowX = -sn.ny * turn - 2 * sn.nx * sn.ny * rise + Math.sin(t * 1.7 + sn.phase) * stir;
+      var flowY = sn.nx * turn - (room - 2 * sn.nx * sn.nx) * rise + Math.cos(t * 2.1 + sn.phase * 1.7) * stir;
+      var calmDriftX = Math.sin(t * 0.8 + sn.phase) * 0.075 + sn.vx * 0.4;
+
+      sn.nx += (calmDriftX + flowX) * dt;
+      sn.ny += (sn.vy + flowY) * dt;
+
+      // Each flake turns back at its own distance from the glass, so they don't line up along it
+      var edge = 0.86 + 0.09 * sn.depth;
+      var dist = Math.sqrt(sn.nx * sn.nx + sn.ny * sn.ny);
+      if (dist > edge) {
+        sn.nx *= edge / dist;
+        sn.ny *= edge / dist;
+      }
+
+      // Landed: tossed up again from anywhere on the ground while swirling, else falls anew from the top
+      if (sn.ny > 0.77) {
+        if (swirl > 0.18) {
+          sn.ny = rand(0.6, 0.76);
+          sn.nx = rand(-0.56, 0.56);
+        } else {
+          sn.nx = rand(-0.68, 0.68);
+          sn.ny = -Math.sqrt(Math.max(0.04, 0.88 - sn.nx * sn.nx)) * rand(0.65, 0.98);
+        }
+      }
+
+      var px = g.cx + sn.nx * g.r;
+      var py = g.cy + sn.ny * g.r;
+      if (py > g.chordY + 2) continue;
+
+      ctx.globalAlpha = 0.45 + sn.depth * 0.48;
+      if (sn.depth > 0.68) {
+        var sr2 = sn.r * (0.85 + swirl * 0.25);
+        ctx.drawImage(SPRITES.snow, px - sr2, py - sr2, sr2 * 2, sr2 * 2);
+      } else {
+        ctx.fillStyle = '#f0f7ff';
+        ctx.beginPath();
+        ctx.arc(px, py, sn.r * 0.58, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    // 6. Composite foreground crystal glass reflections & walnut/brass pedestal over globe interior
+    ctx.drawImage(treeLayer, 0, 0, W, H);
+  }
+
   function renderSparkles(dt) {
     if (!sparkles.length) return;
     ctx.save();
@@ -2204,147 +3181,755 @@
   /* -----------------------------------------------------------
    * Clock & Christmas countdown (subtle drift avoids burn-in)
    * ----------------------------------------------------------- */
+  // Only write what changed: any write makes an old iPad redraw the clock and its blurred shadow,
+  // which showed up as a hitch once a second.
+  function setIfNew(obj, key, val) {
+    if (obj[key] !== val) obj[key] = val;
+  }
+
   function updateClock() {
     if (state.clock === 'off') {
-      clockWrap.className = '';
+      setIfNew(clockWrap, 'className', '');
       return;
     }
     var now = new Date();
     var h = pad2(now.getHours());
     var m = pad2(now.getMinutes());
-    clockTimeEl.textContent = h + ':' + m;
-    clockDateEl.textContent = DAYS[now.getDay()] + ' ' + now.getDate() + ' ' + MONTHS[now.getMonth()];
+    setIfNew(clockTimeEl, 'textContent', h + ':' + m);
+    setIfNew(clockDateEl, 'textContent', DAYS[now.getDay()] + ' ' + now.getDate() + ' ' + MONTHS[now.getMonth()]);
 
     if (state.clock === 'countdown') {
       var year = now.getFullYear();
       var xmas = new Date(year, 11, 25, 0, 0, 0);
       if (now.getMonth() === 11 && now.getDate() === 25) {
-        clockCdEl.textContent = 'Merry Christmas';
+        setIfNew(clockCdEl, 'textContent', 'Merry Christmas');
       } else {
         if (now.getTime() > xmas.getTime()) {
           xmas = new Date(year + 1, 11, 25, 0, 0, 0);
         }
         var diffMs = xmas.getTime() - now.getTime();
         var daysLeft = Math.ceil(diffMs / 86400000);
-        clockCdEl.textContent = daysLeft === 1 ? '1 day until Christmas' : (daysLeft + ' days until Christmas');
+        setIfNew(clockCdEl, 'textContent', daysLeft === 1 ? '1 day until Christmas' : (daysLeft + ' days until Christmas'));
       }
-      clockCdEl.style.display = 'block';
+      setIfNew(clockCdEl.style, 'display', 'block');
     } else {
-      clockCdEl.style.display = 'none';
+      setIfNew(clockCdEl.style, 'display', 'none');
     }
 
     var cls = 'visible';
     if (state.scene === 'village') cls += ' pos-center';
-    clockWrap.className = cls;
+    setIfNew(clockWrap, 'className', cls);
 
     // Gentle periodic drift (max +-4px), safe on iOS 12
     var mins = now.getMinutes();
     var dx = Math.round(Math.sin(mins * 0.5) * 4);
     var dy = Math.round(Math.cos(mins * 0.35) * 3);
     if (state.scene === 'village') {
-      clockWrap.style.marginLeft = dx + 'px';
-      clockWrap.style.marginTop = dy + 'px';
-      clockWrap.style.webkitTransform = 'translateX(-50%)';
-      clockWrap.style.transform = 'translateX(-50%)';
+      setIfNew(clockWrap.style, 'marginLeft', dx + 'px');
+      setIfNew(clockWrap.style, 'marginTop', dy + 'px');
+      setIfNew(clockWrap.style, 'webkitTransform', 'translateX(-50%)');
+      setIfNew(clockWrap.style, 'transform', 'translateX(-50%)');
     } else {
-      clockWrap.style.marginLeft = '0px';
-      clockWrap.style.marginTop = dy + 'px';
-      clockWrap.style.webkitTransform = 'translateX(' + dx + 'px)';
-      clockWrap.style.transform = 'translateX(' + dx + 'px)';
+      setIfNew(clockWrap.style, 'marginLeft', '0px');
+      setIfNew(clockWrap.style, 'marginTop', dy + 'px');
+      setIfNew(clockWrap.style, 'webkitTransform', 'translateX(' + dx + 'px)');
+      setIfNew(clockWrap.style, 'transform', 'translateX(' + dx + 'px)');
     }
   }
 
   /* -----------------------------------------------------------
-   * Procedural Web Audio ambient sound (zero external files)
+   * Procedural Web Audio soundscapes & antique music-box carols
+   * (100% offline, zero external files, iOS 12 webkitAudioContext safe)
    * ----------------------------------------------------------- */
   var audioCtx = null;
-  var audioOn = false;
-  var audioNodes = [];
-  var crackleTimer = null;
+  var audioMode = 'off'; // 'off' | 'ambient' | 'carols'
+  var pinkBuf = null;
+  var whiteBuf = null;
+  var echoInput = null;
+  var sceneGroup = null;
+  var carolTimer = null;
+  var carolSongIdx = 0;
+  var carolNoteIdx = 0;
+  var carolNextTime = 0;
 
-  function stopAudio() {
-    audioOn = false;
-    if (crackleTimer) {
-      clearInterval(crackleTimer);
-      crackleTimer = null;
+  // Classic public-domain Christmas carols: [midiNote, beats, optionalBassMidi]
+  var CAROLS = [
+    {
+      name: 'Silent Night',
+      beat: 0.68,
+      notes: [
+        [79, 1.5, 60], [81, 0.5], [79, 1.0, 64], [76, 3.0, 67],
+        [79, 1.5, 60], [81, 0.5], [79, 1.0, 64], [76, 3.0, 67],
+        [86, 2.0, 67], [86, 1.0], [83, 3.0, 71],
+        [84, 2.0, 60], [84, 1.0], [79, 3.0, 64],
+        [81, 2.0, 65], [81, 1.0], [84, 1.5, 69], [83, 0.5], [81, 1.0],
+        [79, 1.5, 60], [81, 0.5], [79, 1.0, 64], [76, 3.0, 67],
+        [81, 2.0, 65], [81, 1.0], [84, 1.5, 69], [83, 0.5], [81, 1.0],
+        [79, 1.5, 60], [81, 0.5], [79, 1.0, 64], [76, 3.0, 67],
+        [86, 2.0, 67], [86, 1.0], [89, 1.5, 71], [86, 0.5], [83, 1.0],
+        [84, 3.0, 60], [88, 3.0, 64],
+        [84, 1.5, 60], [79, 0.5], [76, 1.0, 64], [79, 1.5, 67], [77, 0.5], [74, 1.0, 71], [72, 4.0, 60]
+      ]
+    },
+    {
+      name: 'O Christmas Tree',
+      beat: 0.62,
+      notes: [
+        [72, 1.0], [77, 1.5, 65], [77, 0.5], [77, 1.0, 69], [79, 1.0, 60],
+        [81, 1.5, 65], [81, 0.5], [81, 1.5, 69], [81, 0.5],
+        [79, 0.5, 70], [81, 0.5], [82, 1.0, 67], [76, 1.0, 60], [79, 1.0, 64], [77, 2.5, 65],
+        [84, 0.5], [84, 1.0, 60], [81, 0.5], [86, 1.5, 70], [84, 0.5], [84, 1.0, 69], [82, 0.5], [82, 1.5, 67],
+        [82, 0.5], [82, 1.0, 67], [79, 0.5], [84, 1.5, 60], [82, 0.5], [82, 1.0, 64], [81, 0.5], [81, 2.0, 65],
+        [72, 1.0], [77, 1.5, 65], [77, 0.5], [77, 1.0, 69], [79, 1.0, 60],
+        [81, 1.5, 65], [81, 0.5], [81, 1.5, 69], [81, 0.5],
+        [79, 0.5, 70], [81, 0.5], [82, 1.0, 67], [76, 1.0, 60], [79, 1.0, 64], [77, 3.5, 65]
+      ]
+    },
+    {
+      name: 'Carol of the Bells',
+      beat: 0.45,
+      notes: [
+        [82, 1.0, 67], [81, 0.5], [82, 0.5], [79, 1.0],
+        [82, 1.0, 65], [81, 0.5], [82, 0.5], [79, 1.0],
+        [82, 1.0, 63], [81, 0.5], [82, 0.5], [79, 1.0],
+        [82, 1.0, 62], [81, 0.5], [82, 0.5], [79, 1.0],
+        [86, 1.0, 67], [84, 0.5], [86, 0.5], [82, 1.0],
+        [86, 1.0, 65], [84, 0.5], [86, 0.5], [82, 1.0],
+        [86, 1.0, 63], [84, 0.5], [86, 0.5], [82, 1.0],
+        [86, 1.0, 62], [84, 0.5], [86, 0.5], [82, 1.0],
+        [91, 1.0, 67], [91, 0.5], [91, 0.5], [89, 0.5], [87, 0.5],
+        [86, 1.0, 62], [86, 0.5], [86, 0.5], [84, 0.5], [82, 0.5],
+        [81, 1.0, 63], [81, 0.5], [81, 0.5], [82, 0.5], [81, 0.5],
+        [79, 1.0, 67], [82, 1.0, 62], [79, 3.0, 67]
+      ]
+    },
+    {
+      name: 'Deck the Halls',
+      beat: 0.54,
+      notes: [
+        [84, 1.5, 65], [82, 0.5], [81, 1.0, 69], [79, 1.0, 60],
+        [77, 1.0, 65], [79, 1.0, 67], [81, 1.0, 69], [77, 1.0, 65],
+        [79, 0.5, 67], [81, 0.5], [82, 0.5], [79, 0.5], [81, 1.5, 65], [79, 0.5], [77, 1.0, 60], [76, 1.0, 64], [77, 2.0, 65],
+        [84, 1.5, 65], [82, 0.5], [81, 1.0, 69], [79, 1.0, 60],
+        [77, 1.0, 65], [79, 1.0, 67], [81, 1.0, 69], [77, 1.0, 65],
+        [79, 0.5, 67], [81, 0.5], [82, 0.5], [79, 0.5], [81, 1.5, 65], [79, 0.5], [77, 1.0, 60], [76, 1.0, 64], [77, 2.0, 65],
+        [79, 1.5, 60], [81, 0.5], [82, 1.0, 67], [79, 1.0, 60],
+        [81, 1.5, 65], [82, 0.5], [84, 1.0, 69], [79, 1.0, 60],
+        [81, 0.5, 65], [83, 0.5], [84, 1.0, 69], [86, 0.5, 71], [88, 0.5], [89, 1.0, 72], [88, 1.0, 67], [86, 1.0, 71], [84, 2.0, 60],
+        [84, 1.5, 65], [82, 0.5], [81, 1.0, 69], [79, 1.0, 60],
+        [77, 1.0, 65], [79, 1.0, 67], [81, 1.0, 69], [77, 1.0, 65],
+        [86, 0.5, 70], [86, 0.5], [86, 0.5], [86, 0.5], [84, 1.5, 65], [82, 0.5], [81, 1.0, 60], [79, 1.0, 64], [77, 3.2, 65]
+      ]
+    },
+    {
+      name: 'We Wish You a Merry Christmas',
+      beat: 0.56,
+      notes: [
+        [72, 1.0],
+        [77, 1.0, 65], [77, 0.5], [79, 0.5], [77, 0.5], [76, 0.5],
+        [74, 1.0, 62], [74, 1.0], [74, 1.0],
+        [79, 1.0, 67], [79, 0.5], [81, 0.5], [79, 0.5], [77, 0.5],
+        [76, 1.0, 60], [72, 1.0], [72, 1.0],
+        [81, 1.0, 69], [81, 0.5], [82, 0.5], [81, 0.5], [79, 0.5],
+        [77, 1.0, 62], [74, 1.0], [72, 0.5], [72, 0.5],
+        [74, 1.0, 67], [79, 1.0], [76, 1.0, 60],
+        [77, 3.2, 65]
+      ]
+    },
+    {
+      name: 'Joy to the World',
+      beat: 0.62,
+      notes: [
+        [84, 2.0, 60], [83, 1.5, 67], [81, 0.5], [79, 3.0, 60], [77, 1.0, 65],
+        [76, 2.0, 60], [74, 2.0, 67], [72, 3.0, 60],
+        [79, 1.0], [81, 3.0, 65], [81, 1.0], [83, 3.0, 67], [83, 1.0], [84, 3.0, 60],
+        [84, 1.0], [84, 1.0, 60], [83, 1.0], [81, 1.0], [79, 1.0, 64], [79, 1.5], [77, 0.5], [76, 1.0, 60],
+        [84, 1.0], [84, 1.0, 60], [83, 1.0], [81, 1.0], [79, 1.0, 64], [79, 1.5], [77, 0.5], [76, 1.0, 60],
+        [76, 1.0], [76, 1.0, 64], [76, 1.0], [76, 1.0], [76, 0.5], [77, 0.5], [79, 3.0, 67],
+        [77, 0.5], [76, 0.5], [74, 1.0, 67], [74, 1.0], [74, 1.0], [74, 0.5], [76, 0.5], [77, 3.0, 65],
+        [76, 0.5], [74, 0.5], [72, 1.0, 60], [84, 2.0, 64], [81, 1.0, 65], [79, 1.5, 67], [77, 0.5], [76, 1.0, 64], [77, 1.0, 65], [76, 2.0, 60], [74, 2.0, 67], [72, 3.5, 60]
+      ]
     }
-    for (var i = 0; i < audioNodes.length; i++) {
-      try { audioNodes[i].stop(); } catch (e) {}
-      try { audioNodes[i].disconnect(); } catch (e) {}
-    }
-    audioNodes = [];
-    if (audioCtx) {
-      try { audioCtx.close(); } catch (e) {}
-      audioCtx = null;
-    }
-    updateHUD();
+  ];
+
+  function midiToHz(m) {
+    return 440 * Math.pow(2, (m - 69) / 12);
   }
 
-  function startAudio() {
+  function ensureAudioCtx() {
     var AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) {
+    if (!AC) return false;
+    if (!audioCtx) {
+      audioCtx = new AC();
+      var sr = audioCtx.sampleRate;
+
+      // Seamless crossfaded 4-second Paul-Kellet pink noise buffer
+      var pLen = sr * 4;
+      var fade = Math.floor(sr * 0.25);
+      pinkBuf = audioCtx.createBuffer(1, pLen, sr);
+      var pd = pinkBuf.getChannelData(0);
+      var b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      var raw = new Float32Array(pLen + fade);
+      for (var i = 0; i < pLen + fade; i++) {
+        var w = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + w * 0.0555179;
+        b1 = 0.99332 * b1 + w * 0.0750759;
+        b2 = 0.96900 * b2 + w * 0.1538520;
+        b3 = 0.86650 * b3 + w * 0.3104856;
+        b4 = 0.55000 * b4 + w * 0.5329522;
+        b5 = -0.7616 * b5 - w * 0.0168980;
+        raw[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+        b6 = w * 0.115926;
+      }
+      for (var j = 0; j < pLen; j++) {
+        if (j < fade) {
+          var a = j / fade;
+          pd[j] = raw[j + fade] * a + raw[pLen + j] * (1 - a);
+        } else {
+          pd[j] = raw[j + fade];
+        }
+      }
+
+      // 2-second crisp white noise buffer for transient wood snaps, bells & clockwork
+      var wLen = sr * 2;
+      whiteBuf = audioCtx.createBuffer(1, wLen, sr);
+      var wd = whiteBuf.getChannelData(0);
+      for (var k = 0; k < wLen; k++) {
+        wd[k] = Math.random() * 2 - 1;
+      }
+
+      // Warm damped room echo send shared by chimes, bells & music-box carols
+      echoInput = audioCtx.createGain();
+      echoInput.gain.value = 1.0;
+
+      var dryG = audioCtx.createGain();
+      dryG.gain.value = 0.85;
+
+      var dly = audioCtx.createDelay(1.0);
+      dly.delayTime.value = 0.22;
+      var fb = audioCtx.createGain();
+      fb.gain.value = 0.28;
+      var damp = audioCtx.createBiquadFilter();
+      damp.type = 'lowpass';
+      damp.frequency.value = 1450;
+      var wetG = audioCtx.createGain();
+      wetG.gain.value = 0.32;
+
+      echoInput.connect(dryG);
+      dryG.connect(audioCtx.destination);
+      echoInput.connect(dly);
+      dly.connect(damp);
+      damp.connect(wetG);
+      wetG.connect(audioCtx.destination);
+      damp.connect(fb);
+      fb.connect(dly);
+    }
+    resumeAudioCtx();
+    return true;
+  }
+
+  // iOS pauses Web Audio on a screen lock, call or Siri (state 'interrupted' or 'suspended')
+  function resumeAudioCtx() {
+    if (audioCtx && audioCtx.state !== 'running' && audioCtx.resume) {
+      try { audioCtx.resume(); } catch (e) {}
+    }
+  }
+
+  function teardownSceneGroup(grp, fast) {
+    if (!grp) return;
+    for (var ti = 0; ti < grp.timers.length; ti++) {
+      clearInterval(grp.timers[ti]);
+    }
+    grp.timers = [];
+    grp.alive = false;
+    try {
+      var now = audioCtx ? audioCtx.currentTime : 0;
+      var fadeSec = fast ? 0.08 : 0.32;
+      grp.bus.gain.cancelScheduledValues(now);
+      grp.bus.gain.setValueAtTime(Math.max(0.0001, grp.bus.gain.value), now);
+      grp.bus.gain.exponentialRampToValueAtTime(0.0001, now + fadeSec);
+      setTimeout(function () {
+        for (var ni = 0; ni < grp.nodes.length; ni++) {
+          try { if (grp.nodes[ni].stop) grp.nodes[ni].stop(); } catch (e) {}
+          try { grp.nodes[ni].disconnect(); } catch (e) {}
+        }
+        try { grp.bus.disconnect(); } catch (e) {}
+      }, Math.round(fadeSec * 1000) + 60);
+    } catch (e) {}
+  }
+
+  function makeLoopedPink(offsetSec) {
+    var src = audioCtx.createBufferSource();
+    src.buffer = pinkBuf;
+    src.loop = true;
+    src.start(0, offsetSec || 0);
+    return src;
+  }
+
+  function triggerNoiseBurst(dest, when, dur, filterType, freq, q, peakGain, decaySec) {
+    try {
+      var src = audioCtx.createBufferSource();
+      src.buffer = whiteBuf;
+      var flt = audioCtx.createBiquadFilter();
+      flt.type = filterType;
+      flt.frequency.setValueAtTime(freq, when);
+      flt.Q.setValueAtTime(q, when);
+      var g = audioCtx.createGain();
+      g.gain.setValueAtTime(0.0001, when);
+      g.gain.linearRampToValueAtTime(peakGain, when + 0.0018);
+      g.gain.exponentialRampToValueAtTime(0.0001, when + decaySec);
+      src.connect(flt);
+      flt.connect(g);
+      g.connect(dest);
+      var maxOff = Math.max(0.05, 1.85 - dur - decaySec);
+      src.start(when, Math.random() * maxOff, Math.min(1.9, decaySec + 0.02));
+    } catch (e) {}
+  }
+
+  function playGlassChime(dest, when, freq, amp, decay) {
+    try {
+      var partials = [1, 2.756];
+      var weights = [1, 0.22];
+      for (var p = 0; p < partials.length; p++) {
+        var osc = audioCtx.createOscillator();
+        var g = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq * partials[p], when);
+        var pk = amp * weights[p];
+        var d = p === 0 ? decay : decay * 0.35;
+        g.gain.setValueAtTime(0.0001, when);
+        g.gain.linearRampToValueAtTime(pk, when + 0.016);
+        g.gain.exponentialRampToValueAtTime(0.0001, when + d);
+        osc.connect(g);
+        g.connect(dest);
+        osc.start(when);
+        osc.stop(when + d + 0.03);
+      }
+    } catch (e) {}
+  }
+
+  function playChapelBell(when, f0, amp) {
+    try {
+      var flt = audioCtx.createBiquadFilter();
+      flt.type = 'lowpass';
+      flt.frequency.setValueAtTime(1450, when);
+      flt.connect(echoInput);
+      var ratios = [0.5, 1.0, 1.2, 2.0, 2.98];
+      var amps = [0.35, 1.0, 0.48, 0.38, 0.16];
+      var decs = [3.6, 3.1, 2.2, 1.5, 0.85];
+      for (var i = 0; i < ratios.length; i++) {
+        var osc = audioCtx.createOscillator();
+        var g = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f0 * ratios[i], when);
+        g.gain.setValueAtTime(0.0001, when);
+        g.gain.linearRampToValueAtTime(amp * amps[i], when + 0.018);
+        g.gain.exponentialRampToValueAtTime(0.0001, when + decs[i]);
+        osc.connect(g);
+        g.connect(flt);
+        osc.start(when);
+        osc.stop(when + decs[i] + 0.05);
+      }
+    } catch (e) {}
+  }
+
+  function playSleighJingle(dest, when, amp) {
+    try {
+      var freqs = [3320 + rand(-80, 80), 4460 + rand(-110, 110), 5840 + rand(-140, 140)];
+      for (var i = 0; i < freqs.length; i++) {
+        var osc = audioCtx.createOscillator();
+        var g = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freqs[i], when);
+        g.gain.setValueAtTime(0.0001, when);
+        g.gain.linearRampToValueAtTime(amp * (i === 0 ? 0.55 : 0.32), when + 0.005);
+        g.gain.exponentialRampToValueAtTime(0.0001, when + 0.17);
+        osc.connect(g);
+        g.connect(dest);
+        osc.start(when);
+        osc.stop(when + 0.19);
+      }
+      triggerNoiseBurst(dest, when, 0.025, 'bandpass', 4900, 3.5, amp * 0.45, 0.055);
+    } catch (e) {}
+  }
+
+  // The same soft hearth as the fireplace scene, further away. Noise only: steady tones (even quiet
+  // ones) sound like mains hum on a tablet speaker.
+  function addDistantHearth(bus, grp) {
+    var src = makeLoopedPink(0.7);
+    var flt = audioCtx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.value = 190;
+    flt.Q.value = 0.6;
+    var lfo = audioCtx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 0.17;
+    var lfoG = audioCtx.createGain();
+    lfoG.gain.value = 35;
+    lfo.connect(lfoG);
+    lfoG.connect(flt.frequency);
+    lfo.start(0);
+    var g = audioCtx.createGain();
+    g.gain.value = 0.2;
+    src.connect(flt);
+    flt.connect(g);
+    g.connect(bus);
+    grp.nodes.push(src, flt, lfo, lfoG, g);
+    grp.timers.push(setInterval(function () {
+      if (!grp.alive || !audioCtx || Math.random() > 0.3) return;
+      triggerNoiseBurst(bus, audioCtx.currentTime + 0.01, 0.01, 'bandpass', rand(900, 2300), 2.2, rand(0.02, 0.06), rand(0.018, 0.036));
+    }, 190));
+  }
+
+  function startSceneAmbience() {
+    if (!audioCtx || audioMode === 'off') return;
+    teardownSceneGroup(sceneGroup, false);
+
+    var bus = audioCtx.createGain();
+    var targetBus = audioMode === 'carols' ? 0.62 : 0.92;
+    var now = audioCtx.currentTime;
+    bus.gain.setValueAtTime(0.0001, now);
+    bus.gain.linearRampToValueAtTime(targetBus, now + 0.45);
+    bus.connect(audioCtx.destination);
+
+    var grp = { bus: bus, nodes: [], timers: [], alive: true };
+    sceneGroup = grp;
+
+    if (state.scene === 'fireplace') {
+      // 1. Deep flue draft & hearth roar with organic slow flame-draft LFO
+      var roarSrc = makeLoopedPink(0);
+      var roarFlt = audioCtx.createBiquadFilter();
+      roarFlt.type = 'lowpass';
+      roarFlt.frequency.value = 175;
+      roarFlt.Q.value = 0.75;
+      var roarLfo = audioCtx.createOscillator();
+      roarLfo.type = 'sine';
+      roarLfo.frequency.value = 0.21;
+      var roarLfoG = audioCtx.createGain();
+      roarLfoG.gain.value = 38;
+      roarLfo.connect(roarLfoG);
+      roarLfoG.connect(roarFlt.frequency);
+      roarLfo.start(0);
+      var roarG = audioCtx.createGain();
+      roarG.gain.value = 0.34;
+      roarSrc.connect(roarFlt);
+      roarFlt.connect(roarG);
+      roarG.connect(bus);
+
+      // 2. Warm mid-flame body & gentle sap/ember sizzle
+      var hissSrc = makeLoopedPink(1.3);
+      var midFlt = audioCtx.createBiquadFilter();
+      midFlt.type = 'bandpass';
+      midFlt.frequency.value = 520;
+      midFlt.Q.value = 0.85;
+      var midG = audioCtx.createGain();
+      midG.gain.value = 0.055;
+      var sizFlt = audioCtx.createBiquadFilter();
+      sizFlt.type = 'bandpass';
+      sizFlt.frequency.value = 2250;
+      sizFlt.Q.value = 1.6;
+      var sizG = audioCtx.createGain();
+      sizG.gain.value = 0.015;
+      var sizLfo = audioCtx.createOscillator();
+      sizLfo.type = 'sine';
+      sizLfo.frequency.value = 0.13;
+      var sizLfoG = audioCtx.createGain();
+      sizLfoG.gain.value = 0.008;
+      sizLfo.connect(sizLfoG);
+      sizLfoG.connect(sizG.gain);
+      sizLfo.start(0);
+
+      hissSrc.connect(midFlt);
+      midFlt.connect(midG);
+      midG.connect(bus);
+      hissSrc.connect(sizFlt);
+      sizFlt.connect(sizG);
+      sizG.connect(bus);
+
+      grp.nodes.push(roarSrc, roarLfo, roarFlt, roarG, hissSrc, sizLfo, midFlt, midG, sizFlt, sizG);
+
+      // 3. Authentic broadband wood snaps, micro-crackle clusters & occasional log settles
+      var fireTimer = setInterval(function () {
+        if (!grp.alive || !audioCtx) return;
+        var t0 = audioCtx.currentTime + 0.01;
+        var roll = Math.random();
+        if (roll < 0.34) {
+          // Crisp bark/ember snap + natural micro-afterpops
+          var mainAmp = rand(0.06, 0.16);
+          triggerNoiseBurst(bus, t0, 0.008, 'bandpass', rand(1950, 4100), rand(2.2, 4.0), mainAmp, rand(0.014, 0.032));
+          var extras = Math.random() < 0.55 ? Math.floor(rand(1, 3.6)) : 0;
+          for (var c = 0; c < extras; c++) {
+            var dtPop = rand(0.02, 0.095) * (c + 1);
+            triggerNoiseBurst(bus, t0 + dtPop, 0.005, 'bandpass', rand(2400, 4800), 3.2, mainAmp * rand(0.28, 0.65), rand(0.01, 0.022));
+          }
+        } else if (roll < 0.46) {
+          // Resonant mid-wood crack
+          triggerNoiseBurst(bus, t0, 0.014, 'bandpass', rand(760, 1480), 2.5, rand(0.05, 0.11), rand(0.026, 0.045));
+        } else if (roll < 0.50) {
+          // Deep glowing coal/log settle thud
+          triggerNoiseBurst(bus, t0, 0.025, 'bandpass', rand(195, 340), 2.8, rand(0.07, 0.13), rand(0.055, 0.09));
+        }
+      }, 135);
+      grp.timers.push(fireTimer);
+
+    } else if (state.scene === 'village') {
+      // 1. Deep sweeping valley wind
+      var wSrc1 = makeLoopedPink(0.2);
+      var wFlt1 = audioCtx.createBiquadFilter();
+      wFlt1.type = 'bandpass';
+      wFlt1.frequency.value = 235;
+      wFlt1.Q.value = 2.4;
+      var wLfo1 = audioCtx.createOscillator();
+      wLfo1.type = 'sine';
+      wLfo1.frequency.value = 0.085;
+      var wLfoG1 = audioCtx.createGain();
+      wLfoG1.gain.value = 85;
+      wLfo1.connect(wLfoG1);
+      wLfoG1.connect(wFlt1.frequency);
+      wLfo1.start(0);
+      var wG1 = audioCtx.createGain();
+      wG1.gain.value = 0.22;
+      wSrc1.connect(wFlt1);
+      wFlt1.connect(wG1);
+      wG1.connect(bus);
+
+      // 2. Airy snow-ridge winter breeze swell
+      var wSrc2 = makeLoopedPink(2.1);
+      var wFlt2 = audioCtx.createBiquadFilter();
+      wFlt2.type = 'bandpass';
+      wFlt2.frequency.value = 620;
+      wFlt2.Q.value = 3.8;
+      var wLfo2 = audioCtx.createOscillator();
+      wLfo2.type = 'sine';
+      wLfo2.frequency.value = 0.125;
+      var wLfoG2 = audioCtx.createGain();
+      wLfoG2.gain.value = 195;
+      wLfo2.connect(wLfoG2);
+      wLfoG2.connect(wFlt2.frequency);
+      wLfo2.start(0);
+      var wG2 = audioCtx.createGain();
+      wG2.gain.value = 0.055;
+      wSrc2.connect(wFlt2);
+      wFlt2.connect(wG2);
+      wG2.connect(bus);
+
+      grp.nodes.push(wSrc1, wFlt1, wLfo1, wG1, wSrc2, wFlt2, wLfo2, wG2);
+
+      // 3. Distant village chapel bell + Santa sleigh bells synced to sky flyover
+      var nextBellAt = audioCtx.currentTime + rand(3.5, 8.0);
+      var bellNotes = [293.66, 246.94, 220.0, 329.63];
+      var vilTimer = setInterval(function () {
+        if (!grp.alive || !audioCtx) return;
+        var tNow = audioCtx.currentTime;
+        if (tNow >= nextBellAt) {
+          var bf = bellNotes[Math.floor(Math.random() * bellNotes.length)];
+          playChapelBell(tNow + 0.05, bf, audioMode === 'carols' ? 0.018 : 0.032);
+          nextBellAt = tNow + rand(13, 22);
+        }
+        if (santa.active && W > 0) {
+          var prog = clamp((santa.x + 120) / (W + 240), 0, 1);
+          var env = Math.sin(prog * Math.PI);
+          if (env > 0.06) {
+            playSleighJingle(bus, tNow + 0.02, 0.022 * env);
+            if (Math.random() < 0.65) {
+              playSleighJingle(bus, tNow + 0.14, 0.014 * env);
+            }
+          }
+        }
+      }, 280);
+      grp.timers.push(vilTimer);
+
+    } else if (state.scene === 'tree') {
+      // 1. A hearth somewhere across the room
+      addDistantHearth(bus, grp);
+
+      // 2. Delicate glass-ornament & tinsel chimes
+      var chimeScale = [1046.5, 1174.66, 1318.51, 1567.98, 1760.0, 2093.0];
+      var treeTimer = setInterval(function () {
+        if (!grp.alive || !audioCtx) return;
+        // not during carols: random notes clash with the tune
+        if (audioMode === 'carols' || Math.random() > 0.28) return;
+        var t0 = audioCtx.currentTime + 0.03;
+        var f1 = chimeScale[Math.floor(Math.random() * chimeScale.length)];
+        playGlassChime(echoInput, t0, f1, rand(0.008, 0.018), rand(1.3, 2.0));
+        if (Math.random() < 0.4) {
+          var f2 = chimeScale[Math.floor(Math.random() * chimeScale.length)];
+          playGlassChime(echoInput, t0 + rand(0.11, 0.24), f2, rand(0.006, 0.014), rand(1.2, 1.8));
+        }
+      }, 680);
+      grp.timers.push(treeTimer);
+
+    } else if (state.scene === 'globe') {
+      // 1. A hearth somewhere across the parlor
+      addDistantHearth(bus, grp);
+
+      // 2. Antique wooden music-box escapement pulse, miniature steam whisper & snow crystal chimes
+      var globeScale = [1046.5, 1318.51, 1567.98, 1975.53, 2349.32];
+      var tickStep = 0;
+      var globeTimer = setInterval(function () {
+        if (!grp.alive || !audioCtx) return;
+        var t0 = audioCtx.currentTime + 0.02;
+        if (audioMode === 'carols') return; // ticks and random notes would clash with the tune
+        tickStep++;
+        // Soft muffled antique brass escapement tick
+        triggerNoiseBurst(bus, t0, 0.008, 'bandpass', tickStep % 2 === 0 ? 1120 : 940, 6.0, 0.014, 0.018);
+
+        // Soft miniature toy-train chuff whisper while crossing inside the globe
+        if (globeTrainU > -0.95 && globeTrainU < 0.95) {
+          var chuffEnv = Math.sin(clamp((globeTrainU + 1) * 0.5, 0, 1) * Math.PI);
+          triggerNoiseBurst(bus, t0 + 0.08, 0.045, 'bandpass', 1350, 1.5, 0.013 * chuffEnv, 0.065);
+        }
+
+        // Sparkling snow-crystal droplets (more frequent right after swirling the globe)
+        var chimeProb = 0.28 + globeSwirl * 0.35;
+        if (Math.random() < chimeProb) {
+          var cf = globeScale[Math.floor(Math.random() * globeScale.length)];
+          playGlassChime(echoInput, t0 + rand(0.04, 0.22), cf, rand(0.008, 0.017), rand(1.1, 1.7));
+        }
+      }, 360);
+      grp.timers.push(globeTimer);
+    }
+  }
+
+  function playMusicBoxNote(when, midi, durSec, vel, isBass) {
+    if (!audioCtx || !echoInput) return;
+    try {
+      var f = midiToHz(midi);
+      var flt = audioCtx.createBiquadFilter();
+      flt.type = 'lowpass';
+      flt.frequency.setValueAtTime(isBass ? 900 : 1900, when);
+      flt.connect(echoInput);
+
+      // Warm celesta / steel-comb fundamental
+      var o1 = audioCtx.createOscillator();
+      var g1 = audioCtx.createGain();
+      o1.type = isBass ? 'triangle' : 'sine';
+      o1.frequency.setValueAtTime(f, when);
+      var decay1 = isBass ? Math.max(1.8, durSec * 1.4) : Math.max(1.25, durSec * 1.35);
+      g1.gain.setValueAtTime(0.0001, when);
+      g1.gain.linearRampToValueAtTime(vel, when + (isBass ? 0.03 : 0.02));
+      g1.gain.exponentialRampToValueAtTime(0.0001, when + decay1);
+      o1.connect(g1);
+      g1.connect(flt);
+      o1.start(when);
+      o1.stop(when + decay1 + 0.04);
+
+      if (!isBass) {
+        // Octave warmth + delicate music-box tine ping
+        var o2 = audioCtx.createOscillator();
+        var g2 = audioCtx.createGain();
+        o2.type = 'sine';
+        o2.frequency.setValueAtTime(f * 2, when);
+        g2.gain.setValueAtTime(0.0001, when);
+        g2.gain.linearRampToValueAtTime(vel * 0.12, when + 0.008);
+        g2.gain.exponentialRampToValueAtTime(0.0001, when + 0.55);
+        o2.connect(g2);
+        g2.connect(flt);
+        o2.start(when);
+        o2.stop(when + 0.58);
+
+        var o3 = audioCtx.createOscillator();
+        var g3 = audioCtx.createGain();
+        o3.type = 'sine';
+        o3.frequency.setValueAtTime(f * 4, when);
+        g3.gain.setValueAtTime(0.0001, when);
+        g3.gain.linearRampToValueAtTime(vel * 0.015, when + 0.004);
+        g3.gain.exponentialRampToValueAtTime(0.0001, when + 0.14);
+        o3.connect(g3);
+        g3.connect(flt);
+        o3.start(when);
+        o3.stop(when + 0.16);
+      }
+    } catch (e) {}
+  }
+
+  function stopCarols() {
+    if (carolTimer) {
+      clearInterval(carolTimer);
+      carolTimer = null;
+    }
+  }
+
+  function startCarols() {
+    stopCarols();
+    if (!audioCtx || audioMode !== 'carols') return;
+    carolNextTime = audioCtx.currentTime + 0.35;
+    carolNoteIdx = 0;
+
+    carolTimer = setInterval(function () {
+      if (!audioCtx || audioMode !== 'carols') return;
+      var horizon = audioCtx.currentTime + 0.45;
+      while (carolNextTime < horizon) {
+        var song = CAROLS[carolSongIdx % CAROLS.length];
+        var ev = song.notes[carolNoteIdx];
+        var durSec = ev[1] * song.beat;
+        var jitter = rand(-0.007, 0.007);
+        var when = Math.max(audioCtx.currentTime + 0.01, carolNextTime + jitter);
+        var vel = rand(0.033, 0.042);
+        playMusicBoxNote(when, ev[0], durSec, vel, false);
+        if (ev.length > 2 && ev[2]) {
+          playMusicBoxNote(when + 0.012, ev[2], durSec * 1.3, vel * 0.42, true);
+        }
+        carolNextTime += durSec;
+        carolNoteIdx++;
+        if (carolNoteIdx >= song.notes.length) {
+          carolNoteIdx = 0;
+          carolSongIdx = (carolSongIdx + 1) % CAROLS.length;
+          carolNextTime += 2.8; // Peaceful pause between carols
+        }
+      }
+    }, 150);
+  }
+
+  function playTapSparkleAudio(swirledGlobe) {
+    if (audioMode === 'off' || !audioCtx || !echoInput) return;
+    try {
+      var now = audioCtx.currentTime + 0.01;
+      if (swirledGlobe) {
+        var arp = [1046.5, 1318.51, 1567.98, 1975.53, 2349.32, 2637.02];
+        for (var i = 0; i < arp.length; i++) {
+          playGlassChime(echoInput, now + i * 0.048, arp[i], 0.016, 1.35);
+        }
+      } else {
+        var notes = [1567.98, 2093.0, 2637.02];
+        for (var j = 0; j < notes.length; j++) {
+          playGlassChime(echoInput, now + j * 0.055, notes[j], 0.011, 0.95);
+        }
+      }
+    } catch (e) {}
+  }
+
+  function applyAudioMode(nextMode, announce) {
+    if (nextMode === 'off') {
+      audioMode = 'off';
+      stopCarols();
+      teardownSceneGroup(sceneGroup, true);
+      sceneGroup = null;
+      updateHUD();
+      if (announce) showToast('Sound off');
+      return;
+    }
+    if (!ensureAudioCtx()) {
+      audioMode = 'off';
+      updateHUD();
       showToast('Audio not supported');
       return;
     }
-    stopAudio();
-    try {
-      audioCtx = new AC();
-      if (audioCtx.state === 'suspended' && audioCtx.resume) {
-        audioCtx.resume();
+    audioMode = nextMode;
+    startSceneAmbience();
+    if (audioMode === 'carols') {
+      startCarols();
+      if (announce) showToast('Cozy ambience + music-box carols');
+    } else {
+      stopCarols();
+      if (announce) {
+        var desc = state.scene === 'fireplace' ? 'Crackling hearth fire'
+          : (state.scene === 'village' ? 'Winter wind & distant bells'
+          : (state.scene === 'globe' ? 'Crystal snow globe & clockwork' : 'Cozy midnight chimes'));
+        showToast(desc);
       }
-      var bufSize = audioCtx.sampleRate * 3;
-      var buf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
-      var data = buf.getChannelData(0);
-      var last = 0;
-      for (var i = 0; i < bufSize; i++) {
-        var white = Math.random() * 2 - 1;
-        last = (last + 0.024 * white) / 1.024;
-        data[i] = last * 2.2;
-      }
-
-      var src = audioCtx.createBufferSource();
-      src.buffer = buf;
-      src.loop = true;
-
-      var filter = audioCtx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = state.scene === 'village' ? 420 : 280;
-
-      var gain = audioCtx.createGain();
-      gain.gain.value = state.scene === 'village' ? 0.14 : 0.24;
-
-      src.connect(filter);
-      filter.connect(gain);
-      gain.connect(audioCtx.destination);
-      src.start(0);
-      audioNodes.push(src, filter, gain);
-
-      if (state.scene !== 'village') {
-        crackleTimer = setInterval(function () {
-          if (!audioOn || !audioCtx) return;
-          if (Math.random() > 0.36) return;
-          try {
-            var osc = audioCtx.createOscillator();
-            var cg = audioCtx.createGain();
-            osc.type = 'triangle';
-            var f0 = 700 + Math.random() * 1400;
-            osc.frequency.setValueAtTime(f0, audioCtx.currentTime);
-            osc.frequency.exponentialRampToValueAtTime(90, audioCtx.currentTime + 0.025 + Math.random() * 0.02);
-            cg.gain.setValueAtTime(0.025 + Math.random() * 0.055, audioCtx.currentTime);
-            cg.gain.exponentialRampToValueAtTime(0.0008, audioCtx.currentTime + 0.045);
-            osc.connect(cg);
-            cg.connect(audioCtx.destination);
-            osc.start();
-            osc.stop(audioCtx.currentTime + 0.05);
-          } catch (e) {}
-        }, 210);
-      }
-
-      audioOn = true;
-      updateHUD();
-    } catch (e) {
-      showToast('Could not start audio');
     }
+    updateHUD();
   }
 
   /* -----------------------------------------------------------
@@ -2432,8 +4017,9 @@
     btnClock.textContent = CLOCK_LABELS[cIdx >= 0 ? cIdx : 0];
     btnClock.className = state.clock !== 'off' ? 'btn active' : 'btn';
 
-    btnAudio.textContent = audioOn ? 'Sound: On' : 'Sound: Off';
-    btnAudio.className = audioOn ? 'btn active' : 'btn';
+    var aIdx = AUDIO_MODES.indexOf(audioMode);
+    btnAudio.textContent = AUDIO_LABELS[aIdx >= 0 ? aIdx : 0];
+    btnAudio.className = audioMode !== 'off' ? 'btn active' : 'btn';
 
     btnDim.textContent = DIM_LABELS[state.dimIdx];
     btnDim.className = state.dimIdx > 0 ? 'btn active' : 'btn';
@@ -2448,17 +4034,20 @@
     updateClock();
   }
 
+  function selectScene(next) {
+    if (SCENES.indexOf(next) === -1 || next === state.scene) return;
+    state.scene = next;
+    if (next === 'globe') globeSwirl = 0.42;
+    bgDirty = true;
+    saveSettings();
+    if (audioMode !== 'off') startSceneAmbience();
+    updateHUD();
+  }
+
   for (var si = 0; si < sceneBtns.length; si++) {
     sceneBtns[si].addEventListener('click', function (ev) {
       ev.stopPropagation();
-      var next = this.getAttribute('data-scene');
-      if (next !== state.scene) {
-        state.scene = next;
-        bgDirty = true;
-        saveSettings();
-        if (audioOn) startAudio();
-        updateHUD();
-      }
+      selectScene(this.getAttribute('data-scene'));
       showHUD();
     });
   }
@@ -2483,8 +4072,8 @@
 
   btnAudio.addEventListener('click', function (ev) {
     ev.stopPropagation();
-    if (audioOn) stopAudio();
-    else startAudio();
+    var nextIdx = (AUDIO_MODES.indexOf(audioMode) + 1) % AUDIO_MODES.length;
+    applyAudioMode(AUDIO_MODES[nextIdx], true);
     showHUD();
   });
 
@@ -2514,7 +4103,9 @@
   });
 
   // Tap/click canvas to reveal controls + spawn gentle festive sparkles
+  var lastTouchTs = 0;
   document.addEventListener('click', function (ev) {
+    if (Date.now() - lastTouchTs < 450) return;
     var tgt = ev.target || ev.srcElement;
     if (tgt && tgt.id === 'scene') {
       spawnTapSparkles(ev.clientX, ev.clientY);
@@ -2525,17 +4116,25 @@
   document.addEventListener('mousemove', showHUD);
   document.addEventListener('touchstart', function (ev) {
     if (ev.target && ev.target.id === 'scene' && ev.touches && ev.touches[0]) {
+      lastTouchTs = Date.now();
       spawnTapSparkles(ev.touches[0].clientX, ev.touches[0].clientY);
       showHUD();
       requestWakeLock();
     }
   }, { passive: true });
 
+  // Bring the sound back after an interruption (iOS 12 only accepts this from the end of a tap)
+  document.addEventListener('touchend', function () {
+    if (audioMode !== 'off') resumeAudioCtx();
+  }, { passive: true });
+
   // Keyboard shortcuts for desktop testing
   document.addEventListener('keydown', function (ev) {
-    if (ev.key === '1') { state.scene = 'fireplace'; bgDirty = true; saveSettings(); updateHUD(); }
-    else if (ev.key === '2') { state.scene = 'village'; bgDirty = true; saveSettings(); updateHUD(); }
-    else if (ev.key === '3') { state.scene = 'tree'; bgDirty = true; saveSettings(); updateHUD(); }
+    if (ev.key === '1') selectScene('fireplace');
+    else if (ev.key === '2') selectScene('village');
+    else if (ev.key === '3') selectScene('tree');
+    else if (ev.key === '4') selectScene('globe');
+    else if (ev.key === 's' || ev.key === 'S' || ev.key === 'm' || ev.key === 'M') { btnAudio.click(); }
     else if (ev.key === 'c' || ev.key === 'C') { btnClock.click(); }
     else if (ev.key === 'f' || ev.key === 'F') { if (fsSupported) toggleFullscreen(); }
     else if (ev.key === 'Escape' && isEmbed) { closeEmbed(); return; }
@@ -2546,6 +4145,7 @@
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden) {
       requestWakeLock();
+      if (audioMode !== 'off') resumeAudioCtx();
       lastTs = 0;
     }
   });
@@ -2561,6 +4161,7 @@
     bgCtx.clearRect(0, 0, W, H);
     if (state.scene === 'fireplace') buildFireplaceBG(bgCtx);
     else if (state.scene === 'village') buildVillageBG(bgCtx);
+    else if (state.scene === 'globe') buildGlobeBG(bgCtx, treeCtx);
     else buildTreeBG(bgCtx, treeCtx);
     bgDirty = false;
   }
@@ -2573,7 +4174,9 @@
       return;
     }
 
-    var minFrame = isLiteMode() ? 33 : 16; // ~30 fps in lite mode saves CPU/heat
+    // ~30 fps in lite mode saves CPU/heat. A little under 2 (or 1) screen refreshes, so a frame that
+    // arrives a fraction of a millisecond early isn't skipped (a visible hitch).
+    var minFrame = isLiteMode() ? 28 : 12;
     var elapsed = ts - lastTs;
     if (elapsed < minFrame) return;
 
@@ -2585,6 +4188,7 @@
 
     if (state.scene === 'fireplace') renderFireplace(simTime, dt);
     else if (state.scene === 'village') renderVillage(simTime, dt);
+    else if (state.scene === 'globe') renderGlobe(simTime, dt);
     else renderTree(simTime, dt);
 
     renderSparkles(dt);

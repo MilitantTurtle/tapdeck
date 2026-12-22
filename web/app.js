@@ -661,6 +661,7 @@
     return out;
   }
   function showLive() { // after a poll: wait for a swipe to finish before touching the page
+    if (saverOpen) return; // redrawing the hidden deck makes the screensaver hitch; closeSaver catches up
     if (pendingRender && deck.clientWidth > 0) { render(); return; }
     if (sliding()) { liveDue = true; return; }
     updateLive();
@@ -1079,7 +1080,7 @@
       } else if (a.type === 'screensaver') {
         add(actionBox, [
           row('Starts with', select([
-            ['', 'Last used scene'], ['fireplace', 'Cozy fireplace'], ['village', 'Snowy village'], ['tree', 'Festive tree']
+            ['', 'Last used scene'], ['fireplace', 'Cozy fireplace'], ['village', 'Snowy village'], ['tree', 'Festive tree'], ['globe', 'Snow globe']
           ], a.scene || '', function (v) { if (v) a.scene = v; else delete a.scene; })),
           h('div', { class: 'note', text: 'Opens the offline Christmas screensaver right inside TapDeck (works on iPad iOS 12, Fire tablets, and even when the PC is off). Tap the screensaver and press ← Back to return.' })
         ]);
@@ -1679,7 +1680,7 @@
     saverOpen = false;
     saverEl.className = 'hidden';
     saverEl.src = 'about:blank';
-    if (cfg) applyTheme();
+    if (cfg) { applyTheme(); showLive(); }
     resetSleepTimer(true);
   }
   window.addEventListener('message', function (e) {
