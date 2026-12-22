@@ -1,2 +1,2 @@
 """TapDeck version (shown by the installer and in the tray tooltip)."""
-VERSION = "1.1.16"
+VERSION = "1.1.17"
