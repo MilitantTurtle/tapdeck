@@ -21,6 +21,8 @@ import urllib.request
 import zipfile
 from ctypes import HRESULT, POINTER, byref, wintypes
 
+import nettls
+
 log = logging.getLogger("tapdeck")
 
 PAGE = "https://vb-audio.com/Cable/"
@@ -355,7 +357,7 @@ def _run_elevated_and_wait(exe, folder, timeout=1800):
 
 def _get(url, limit=30 * 1024 * 1024):
     req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with nettls.urlopen(req, timeout=30) as r:
         data = r.read(limit + 1)
     if len(data) > limit:
         raise RuntimeError("The download was bigger than expected")

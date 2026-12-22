@@ -11,6 +11,7 @@ import time
 import urllib.error
 import urllib.request
 
+import nettls
 import paths
 import version
 
@@ -91,7 +92,7 @@ class Updater:
                 "User-Agent": UA,
                 "Accept": "application/vnd.github+json",
             })
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with nettls.urlopen(req, timeout=15) as r:
                 rel = json.loads(r.read(2 * 1024 * 1024).decode("utf-8", "replace"))
             tag = str(rel.get("tag_name") or "").strip()
             latest = tag.lstrip("vV")
@@ -164,7 +165,7 @@ class Updater:
                 req = urllib.request.Request(url, headers={"User-Agent": UA})
                 h = hashlib.sha256()
                 got = 0
-                with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as fh:
+                with nettls.urlopen(req, timeout=60) as r, open(part, "wb") as fh:
                     total = int(r.headers.get("Content-Length") or total_hint or 0)
                     while True:
                         chunk = r.read(65536)
