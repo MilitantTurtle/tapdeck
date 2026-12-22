@@ -53,6 +53,7 @@ DEFAULTS = {
     "enabled": False,       # TapDeck Mic running (your voice + sounds into the cable)
     "input": "",            # microphone name; "" = the Windows default
     "output": "",           # the cable's playback side; "" = find "TapDeck" / "CABLE-A Input"
+    "cableExclusive": True, # WASAPI Exclusive on virtual cables: bypasses Windows' shared mixer (fixes Discord Entire Screen double voice)
     "bypass": False,        # effects off (the clean-up filters stay on)
     # clean-up filters, before everything else: low cut (rumble), notches (whine/hum tones), high cut (hiss)
     "clean": {"lowCut": True, "lowCutHz": 80.0, "notch": False, "notches": [], "notchWidth": 40.0,
@@ -599,6 +600,7 @@ class MicEngine:
         self.lock = threading.RLock()
         self.cache, self.cache_order = {}, []
         self.in_stream = self.cable = self.local = None
+        self.cable_exclusive = False
         self.in_name = self.out_name = self.local_name = ""
         self.err, self.local_err = "", ""
         self.next_try, self.local_idle = 0.0, 0.0
@@ -668,7 +670,7 @@ class MicEngine:
                             self.s[k][kk] = self._clean((k, kk), DEFAULTS[k][kk], vv)
                 else:
                     new = self._clean((k,), DEFAULTS[k], v)
-                    if k in ("input", "output", "enabled") and new != self.s[k]:
+                    if k in ("input", "output", "enabled", "cableExclusive") and new != self.s[k]:
                         restart = True
                     if k == "trimSilence" and new != self.s[k]:
                         self.cache.clear()
@@ -812,6 +814,34 @@ class MicEngine:
             self.next_try = 0
         self._call(job)
 
+    def _open_cable(self, oi, ch, want_excl):
+        """Open the virtual cable output stream. Prefer WASAPI Exclusive Mode so Windows' shared-mode
+        process loopback (Discord Entire Screen share) can't capture TapDeck's feed; fall back to Shared."""
+        if want_excl:
+            ws_ex = sd.WasapiSettings(exclusive=True)
+            for dtype in ("float32", "int16"):
+                st = None
+                try:
+                    st = sd.OutputStream(device=oi, samplerate=RATE, channels=ch, dtype=dtype,
+                                         blocksize=BLOCK, latency="low", extra_settings=ws_ex,
+                                         callback=self._cable_cb)
+                    st.start()
+                    return st, True
+                except Exception as e:
+                    if st is not None:
+                        try:
+                            st.abort()
+                            st.close()
+                        except Exception:
+                            pass
+                    log.info("Cable exclusive mode (%s) unavailable, falling back: %s", dtype, e)
+        ws = sd.WasapiSettings(auto_convert=True)
+        st = sd.OutputStream(device=oi, samplerate=RATE, channels=ch, dtype="float32",
+                             blocksize=BLOCK, latency="low", extra_settings=ws,
+                             callback=self._cable_cb)
+        st.start()
+        return st, False
+
     # ---- the mic path (input + cable)
     def start_mic(self):
         with self.lock:
@@ -839,22 +869,21 @@ class MicEngine:
             self.ring_cable.clear()
             self.ring_mon.clear()
             ich = 1 if idev["max_input_channels"] == 1 else 2
+            och = 1 if od["max_output_channels"] < 2 else 2
+            want_excl = bool(self.s.get("cableExclusive", True)) and self.is_cable(od["name"])
             try:
-                self.cable = sd.OutputStream(device=oi, samplerate=RATE, channels=1 if od["max_output_channels"] < 2 else 2,
-                                             dtype="float32",
-                                             blocksize=BLOCK, latency="low", extra_settings=ws,
-                                             callback=self._cable_cb)
+                self.cable, self.cable_exclusive = self._open_cable(oi, och, want_excl)
                 self.in_stream = sd.InputStream(device=ii, samplerate=RATE, channels=ich, dtype="float32",
                                                 blocksize=BLOCK, latency="low", extra_settings=ws,
                                                 callback=self._in_cb)
-                self.cable.start()
                 self.in_stream.start()
             except Exception:
                 self.stop_mic()
                 raise
             self.in_name, self.out_name = idev["name"], od["name"]
             self.err = ""
-            log.info("TapDeck Mic on: %s -> %s", self.in_name, self.out_name)
+            log.info("TapDeck Mic on: %s -> %s%s", self.in_name, self.out_name,
+                     " (exclusive)" if self.cable_exclusive else "")
         self._open_local_if_needed()
 
     def stop_mic(self):
@@ -869,6 +898,7 @@ class MicEngine:
             if self.in_stream or self.cable:
                 log.info("TapDeck Mic stopped")
             self.in_stream = self.cable = None
+            self.cable_exclusive = False
             self.in_name = self.out_name = ""
             if HAVE:
                 self.mix_cable.stop()
@@ -923,8 +953,12 @@ class MicEngine:
             self.mix_cable.mix(y)
             lim = self.s["limiter"]
             y = self.lim.process(y, lim["ceiling"], lim["on"])
-            outdata[:] = y if outdata.shape[1] == 2 else y.mean(axis=1, keepdims=True)
-            self.out_pk = peak_db(outdata)
+            out = y if outdata.shape[1] == 2 else y.mean(axis=1, keepdims=True)
+            self.out_pk = peak_db(out)
+            if outdata.dtype == np.int16:
+                outdata[:] = np.clip(out * 32767.0, -32768.0, 32767.0).astype(np.int16)
+            else:
+                outdata[:] = out
         except Exception as e:
             outdata.fill(0)
             self.err = "Mic output: %s" % e
@@ -1689,8 +1723,8 @@ class MicEngine:
                       "silent while you talk, check the mic isn't muted (on the headset or in Windows Sound settings), "
                       "or pick another mic." % (self.in_name or "the microphone"))
         return {"available": HAVE, "on": on, "enabled": bool(self.s["enabled"]), "error": self.err, "silent": silent,
-                "input": self.in_name, "output": self.out_name, "speakers": self.local_name,
-                "speakersError": self.local_err}
+                "input": self.in_name, "output": self.out_name, "cableExclusive": bool(self.cable_exclusive),
+                "speakers": self.local_name, "speakersError": self.local_err}
 
     def levels(self):
         if not HAVE:
