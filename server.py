@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import dictate
 import micfx
 import paths
+import stream
 import winactions as wa
 from defaults import DEFAULT_CONFIG, DEFAULT_SETTINGS
 from stats import Stats
@@ -607,6 +608,26 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
+    def stream_frame(self, q):
+        """The next picture of a camera key's stream (see stream.py). Asked for by key, so the address stays out of URLs."""
+        key = q.get("key", [""])[0]
+        a = next((b["action"] for p in config["pages"] for b in p["buttons"]
+                  if b and b.get("id") == key and (b.get("action") or {}).get("type") == "stream"), None)
+        if not a:
+            return self.err(404, "That camera key isn't on the deck any more")
+        try:
+            got = stream.get(a).next(int(q.get("after", ["0"])[0]), 5)
+        except Exception as e:
+            msg = stream.clean(str(e), str(a.get("url") or ""))
+            log.warning("stream for key %s: %s", key[:40], msg)
+            return self.err(502, msg)
+        if not got:
+            return self.send(204, b"")
+        try:
+            self.send(200, got[1], "image/jpeg", {"X-Seq": str(got[0])})
+        except OSError:
+            self.close_connection = True  # the tablet closed the camera mid-picture
+
     def api(self, method, ep, q):
         global config_rev
         if ep == "config" and method == "GET":
@@ -630,6 +651,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"ok": True, "rev": config_rev})
         if ep == "run" and method == "POST":
             a = self.body().get("action") or {}
+            if a.get("type") == "stream":  # shown by the tablet; kept out of the log below, as its address can hold a login
+                return self.send(200, {"ok": False, "error": "Cameras open on the tablet"})
             t0 = time.time()
             try:
                 msg = run_action(a)
@@ -717,6 +740,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_mic(method, ep, q)
         if ep == "dictate" or ep.startswith("dictate/"):
             return self.api_dictate(method, ep)
+        if ep == "stream/frame" and method == "GET":
+            return self.stream_frame(q)
         if ep == "aida" and method == "GET":
             r = stats.raw_aida()
             return self.send(200, {"source": r["source"], "items": [

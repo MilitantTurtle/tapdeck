@@ -26,6 +26,8 @@ tablet. Home Assistant support is there if you want it, and stays out of the way
   normaliser and limiter. A mixer window (tray > Mic & Soundboard) has meters, sliders and presets
 - **Voice typing** (optional): click into any text box on the PC, tap a key and talk; Whisper turns it into
   text on the PC itself (offline, on the graphics card if there is one) and types it where the cursor is
+- **Camera keys**: show an RTSP stream (an IP camera) full screen on the tablet; the PC converts it with ffmpeg
+  while you watch
 - Multiple pages, swipe left/right between them
 - Everything is edited on the tablet: long-press a key, pick an action, an icon (built-in symbols,
   emoji, a photo, or the app's icon) and colours
@@ -153,6 +155,13 @@ memory (10 idle minutes by default). Whisper runs in its own process (`dictate_w
 slows the deck and freeing it gives all its memory back. Text can't be typed into windows running as
 administrator, and some games ignore typed text.
 
+### Camera keys
+Long-press a key > *Camera (RTSP stream)* and paste the camera's `rtsp://` address. Tapping the key shows the camera
+full screen on the tablet, without sound; *Back* returns to the deck. Browsers can't play RTSP, so ffmpeg on the PC turns
+it into pictures, once per camera however many tablets watch, and stops a few seconds after the last one closes it.
+Windows may ask once to let ffmpeg through the firewall. The address, with any login in it, is saved in
+`data/config.json` and any device on the `allow` list can read it.
+
 ### PC-off mode (optional)
 Normally the tablet loads TapDeck from the PC, so when the PC is off there's nothing to show. PC-off
 mode hosts the page on Home Assistant instead: the tablet loads the full deck from the PC as usual,
@@ -214,7 +223,7 @@ keep `allow` narrow.
 
 ## Files
 `tray.py` (tray icon; runs the server), `server.py` (HTTP server and API), `winactions.py` (audio, keys, windows, app list),
-`micfx.py` (TapDeck Mic: mic effects, voice changer, soundboard mixing), `dictate.py` + `dictate_worker.py` (voice typing), `discordcache.py` (sounds from Discord's cache), `vbcable.py` (VB-CABLE installer), `paths.py` (where files live, source or exe), `netinfo.py`, `startup.py`,
+`micfx.py` (TapDeck Mic: mic effects, voice changer, soundboard mixing), `dictate.py` + `dictate_worker.py` (voice typing), `stream.py` (camera keys), `discordcache.py` (sounds from Discord's cache), `vbcable.py` (VB-CABLE installer), `paths.py` (where files live, source or exe), `netinfo.py`, `startup.py`,
 `web/setup.html` + `web/setup.js` (setup wizard), `build.ps1` + `packaging/` (exe and installer), `web/mixer.html` + `web/mixer.js` (the mixer),
 `stats.py` (AIDA64 shared memory/registry, fallback psutil + NVML), `appicons.py` (shell icons to
 PNG), `defaults.py` (first-run pages and settings), `web/index.html` + `web/shell.js` (the shell),

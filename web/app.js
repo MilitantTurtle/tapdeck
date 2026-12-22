@@ -16,7 +16,7 @@
   ];
   var ACTION_TYPES = [
     ['builtin', 'PC action'], ['sound', 'Play a sound (soundboard)'], ['voice', 'Voice changer'], ['micpreset', 'Mic preset'], ['dictate', 'Voice typing (dictation)'], ['ha', 'Home Assistant'], ['launch', 'Open an app or file'], ['hotkey', 'Keyboard shortcut'],
-    ['url', 'Open a website on the PC'], ['command', 'PowerShell command'], ['screensaver', 'Christmas screensaver'], ['page', 'Go to a page'], ['none', 'Nothing (label only)']
+    ['url', 'Open a website on the PC'], ['command', 'PowerShell command'], ['stream', 'Camera (RTSP stream)'], ['screensaver', 'Christmas screensaver'], ['page', 'Go to a page'], ['none', 'Nothing (label only)']
   ];
   var LIVE = [
     ['auto', 'Automatic'], ['none', 'Nothing'], ['vram', 'VRAM used'], ['ram', 'RAM used'], ['cpu', 'CPU load'], ['gpu', 'GPU load'],
@@ -283,7 +283,12 @@
   }
   // A shell hosted on Home Assistant keeps a copy of the layout for when the PC is off.
   var haBlock = [];
-  function shareLayout() { if (REMOTE_SHELL && MODE === 'pc' && cfg) toShell({ td: 'layout', cfg: cfg, blocklist: haBlock }); }
+  function shareLayout() {
+    if (!REMOTE_SHELL || MODE !== 'pc' || !cfg) return;
+    var c = clone(cfg); // camera addresses can hold a login, and cameras need the PC anyway
+    c.pages.forEach(function (p) { p.buttons.forEach(function (b) { if (b && b.action && b.action.type === 'stream') delete b.action.url; }); });
+    toShell({ td: 'layout', cfg: c, blocklist: haBlock });
+  }
   function busyEditing() {
     return saving > 0 || editing || moving || $('#sheet-wrap').className.indexOf('hidden') < 0;
   }
@@ -661,7 +666,7 @@
     return out;
   }
   function showLive() { // after a poll: wait for a swipe to finish before touching the page
-    if (saverOpen) return; // redrawing the hidden deck makes the screensaver hitch; closeSaver catches up
+    if (saverOpen || cam) return; // redrawing the hidden deck makes the screensaver hitch; closeSaver catches up
     if (pendingRender && deck.clientWidth > 0) { render(); return; }
     if (sliding()) { liveDue = true; return; }
     updateLive();
@@ -741,6 +746,11 @@
       return;
     }
     if (a.type === 'screensaver') { openSaver(a.scene || ''); return; }
+    if (a.type === 'stream') {
+      if (MODE === 'ha') toast('The camera needs the PC on', true);
+      else openCam(b);
+      return;
+    }
     if (a.type === 'none' || !a.type) return;
     if (isInfo(b)) {
       var ist = (live.ha || {})[a.entity];
@@ -1026,6 +1036,11 @@
           if (!labelIn.value || isNew) { labelIn.value = 'Dictate'; b.label = 'Dictate'; }
         }
         if (v === 'sound') { b.action.file = ''; if (!b.icon || b.icon.type === 'svg') b.icon = { type: 'svg', value: 'wave' }; }
+        if (v === 'stream') {
+          b.action.url = '';
+          if (!b.icon || b.icon.type === 'svg') b.icon = { type: 'svg', value: 'camera' };
+          if (!labelIn.value || isNew) { labelIn.value = 'Camera'; b.label = 'Camera'; }
+        }
         if (v === 'screensaver') {
           b.action.scene = 'fireplace';
           if (!b.icon || b.icon.type === 'svg') b.icon = { type: 'svg', value: 'tree' };
@@ -1077,6 +1092,12 @@
         add(actionBox, [cIn, h('div', { class: 'row', style: 'margin-top:10px' }, h('label', { text: 'Wait & show result' }),
           seg([['no', 'No'], ['yes', 'Yes']], a.wait ? 'yes' : 'no', function (v) { a.wait = v === 'yes'; })),
           h('div', { class: 'note', text: 'Runs hidden on the PC as you, in Windows PowerShell 5.1.' })]);
+      } else if (a.type === 'stream') {
+        var sIn = h('input', { type: 'url', value: a.url || '', placeholder: 'rtsp://user:password@camera/stream', autocapitalize: 'off', autocorrect: 'off',
+          oninput: function () { a.url = sIn.value.trim(); } });
+        add(actionBox, [row('Address', sIn),
+          row('Picture', select([['standard', 'Standard (1280 wide)'], ['small', 'Smaller (smoother on old tablets)']], a.size || 'standard', function (v) { a.size = v; })),
+          h('div', { class: 'note', text: 'Shows the stream full screen on this tablet, without sound. The PC converts it, only while someone is watching, so it needs the PC on. The first time, Windows may ask on the PC to let ffmpeg through the firewall.' })]);
       } else if (a.type === 'screensaver') {
         add(actionBox, [
           row('Starts with', select([
@@ -1369,12 +1390,15 @@
       h('span', { class: 'sp' }),
       h('button', { class: 'btn', text: 'Test', onclick: function () {
         if (b.action.type === 'screensaver') { closeSheet(); openSaver(b.action.scene || ''); return; }
+        if (b.action.type === 'stream') { toast('Save the key, then tap it to see the camera'); return; }
         if (b.action.type === 'page' || b.action.type === 'none') return;
         api('POST', 'run', { action: b.action }, 200000).then(function (r) { toast(r.ok ? (r.msg || 'Done') : r.error, !r.ok); }, function (e) { toast(e.message, true); });
       } }),
       h('button', { class: 'btn primary', html: tdSvg('check') + 'Save', onclick: function () {
         if (b.action.type === 'ha' && !b.action.entity) { toast('Pick an entity first', true); return; }
         if (b.action.type === 'launch' && !b.action.target) { toast('Pick an app or enter a path', true); return; }
+        if (b.action.type === 'stream' && !/^rtsps?:\/\/[^\s\/]+/i.test(b.action.url || '')) { toast('Enter an address that starts with rtsp://', true); return; }
+        if (b.action.type === 'stream' && !b.id) b.id = uid();
         cfg.pages[pi].buttons[i] = b; save(); closeSheet(); render();
       } })
     ];
@@ -1690,6 +1714,69 @@
     if (saverOpen && e.key === 'Escape') closeSaver();
   });
 
+  // ------------------------------------------------------------------ camera (RTSP) full screen
+  // The PC turns the stream into JPEGs (stream.py). Each picture is asked for once the last one is on screen,
+  // so a slow tablet skips pictures instead of falling behind.
+  var camEl = $('#cam'), cam = null;
+  function openCam(b) {
+    closeCam();
+    var me = { url: null, x: null, t: null, seq: 0 };
+    var img = h('img', { alt: '' }), msg = h('div', { class: 'cmsg', text: 'Connecting to the camera…' });
+    cam = me;
+    camEl.innerHTML = '';
+    add(camEl, [img, msg, h('div', { class: 'cbar' }, h('button', { text: '← Back', onclick: closeCam }), h('span', { text: b.label || '' }))]);
+    camEl.className = '';
+    toShell({ td: 'bg', color: '#000000' });
+    function later(ms) { clearTimeout(me.t); me.t = setTimeout(next, ms); }
+    function problem(text) { if (cam !== me) return; msg.textContent = text + ' Trying again…'; later(3000); }
+    function next() {
+      if (cam !== me) return;
+      if (document.hidden) { later(500); return; }
+      var x = me.x = new XMLHttpRequest();
+      x.open('GET', '/api/stream/frame?key=' + encodeURIComponent(b.id) + '&after=' + me.seq);
+      x.responseType = 'blob';
+      x.timeout = 12000;
+      x.onload = function () {
+        if (cam !== me) return;
+        if (x.status === 204) { later(0); return; }
+        if (x.status !== 200) {
+          var rd = new FileReader();
+          rd.onload = function () {
+            var d = null;
+            try { d = JSON.parse(rd.result); } catch (e) { d = null; }
+            me.seq = 0;
+            problem(((d && d.error) || 'The camera isn\'t working') + '.');
+          };
+          rd.readAsText(x.response);
+          return;
+        }
+        me.seq = +x.getResponseHeader('X-Seq') || 0;
+        var old = me.url;
+        me.url = URL.createObjectURL(x.response);
+        img.onload = function () { if (old) URL.revokeObjectURL(old); old = null; if (msg.textContent) msg.textContent = ''; later(0); };
+        img.onerror = function () { if (old) URL.revokeObjectURL(old); old = null; later(200); };
+        img.src = me.url;
+      };
+      x.onerror = function () { problem('Can\'t reach the PC.'); };
+      x.ontimeout = function () { problem('The PC took too long to answer.'); };
+      x.send();
+    }
+    next();
+  }
+  function closeCam() {
+    var c = cam;
+    if (!c) return;
+    cam = null;
+    clearTimeout(c.t);
+    if (c.x) c.x.abort();
+    camEl.className = 'hidden';
+    camEl.innerHTML = '';
+    if (c.url) URL.revokeObjectURL(c.url);
+    if (cfg) { applyTheme(); showLive(); }
+    resetSleepTimer(true);
+  }
+  document.addEventListener('keydown', function (e) { if (cam && e.key === 'Escape') closeCam(); });
+
   // ------------------------------------------------------------------ idle black screen (per-device, off by default)
   var sleepEl = $('#sleep'), sleepT = null, sleepHideT = null, asleep = false, lastAct = 0, lastMonitorsOn = null;
   function syncMonitorSleep(monOn) {
@@ -1704,7 +1791,7 @@
     }
   }
   function canSleepNow() {
-    if (editing || moving || saverOpen || document.hidden) return false;
+    if (editing || moving || saverOpen || cam || document.hidden) return false;
     var sw = $('#sheet-wrap'), tr = $('#tour');
     if (sw && sw.className.indexOf('hidden') < 0) return false;
     if (tr && tr.className.indexOf('hidden') < 0) return false;
