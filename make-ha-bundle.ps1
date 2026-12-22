@@ -20,7 +20,7 @@ if ($PcUrl -notmatch '^https?://[^/]+$') { throw 'PcUrl should look like http://
 $web = Join-Path $root 'web'
 New-Item -ItemType Directory -Force $Out | Out-Null
 Get-ChildItem $Out -File | Remove-Item
-foreach ($f in 'index.html', 'shell.js', 'app.js', 'icons.js', 'style.css', 'icon-180.png', 'icon-512.png', 'manifest.webmanifest') {
+foreach ($f in 'index.html', 'shell.js', 'app.js', 'icons.js', 'style.css', 'christmas.html', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest') {
     Copy-Item (Join-Path $web $f) $Out
 }
 $utf8 = New-Object Text.UTF8Encoding $false

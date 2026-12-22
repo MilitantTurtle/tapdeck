@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import dictate
 import micfx
 import paths
 import winactions as wa
@@ -83,6 +84,7 @@ HA_BLOCKLIST = set(settings.get("haBlocklist") or [])
 # TapDeck Mic + soundboard (micfx.py); settings in data/mic.json, sounds in data/sounds
 mic = micfx.MicEngine(DATA)
 mic.default_out = wa.default_output_name  # so the soundboard follows Windows' default speakers
+dictation = dictate.Dictation(mic, DATA)  # voice typing (optional, see dictate.py)
 
 
 # ---------------------------------------------------------------- Home Assistant
@@ -462,6 +464,8 @@ def run_action(a):
         if not micfx.HAVE:
             raise RuntimeError(micfx.WHY)
         return mic.set_voice(a.get("preset") or "off")
+    if t == "dictate":  # the key's own settings ride along in the action
+        return dictation.toggle({k: a[k] for k in dictate.PER_USE if k in a})
     if t == "page":
         return None
     raise ValueError("Unknown action type '%s'" % t)
@@ -513,6 +517,19 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def body(self, limit=8 * 1024 * 1024):
+        if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():  # e.g. BetterDiscord's fetch
+            raw = b""
+            while True:
+                size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                if not size:
+                    while self.rfile.readline().strip():  # trailers, then the blank line
+                        pass
+                    break
+                raw += self.rfile.read(size)
+                self.rfile.readline()
+                if len(raw) > limit:
+                    raise ValueError("Too big")
+            return json.loads(raw or b"{}")
         n = int(self.headers.get("Content-Length") or 0)
         if n > limit:
             raise ValueError("Too big")
@@ -607,10 +624,10 @@ class Handler(BaseHTTPRequestHandler):
             t0 = time.time()
             try:
                 msg = run_action(a)
-                log.info("run %s -> %s (%.0f ms)", json.dumps(a)[:120], msg, (time.time() - t0) * 1000)
+                log.info("run [%s] %s -> %s (%.0f ms)", self.client_address[0], json.dumps(a)[:120], msg, (time.time() - t0) * 1000)
                 return self.send(200, {"ok": True, "msg": msg})
             except Exception as e:
-                log.warning("run %s failed: %s", json.dumps(a)[:120], e)
+                log.warning("run [%s] %s failed: %s", self.client_address[0], json.dumps(a)[:120], e)
                 return self.send(200, {"ok": False, "error": str(e)})
         if ep == "state" and method == "GET":
             return self.send(200, get_state(q))
@@ -689,6 +706,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_update(method, ep)
         if ep.startswith("mic") or ep.startswith("sounds"):
             return self.api_mic(method, ep, q)
+        if ep == "dictate" or ep.startswith("dictate/"):
+            return self.api_dictate(method, ep)
         if ep == "aida" and method == "GET":
             r = stats.raw_aida()
             return self.send(200, {"source": r["source"], "items": [
@@ -1138,6 +1157,31 @@ def _api_update(self, method, ep):
 Handler.api_update = _api_update
 
 
+def _api_dictate(self, method, ep):
+    if ep == "dictate" and method == "GET":
+        return self.send(200, dictation.info())
+    try:
+        if ep == "dictate" and method == "PUT":
+            return self.send(200, dict(dictation.update(self.body()), ok=True))
+        if ep == "dictate/toggle" and method == "POST":  # body: settings for this recording (the Discord button's)
+            b = self.body()
+            return self.send(200, {"ok": True, "msg": dictation.toggle(b if isinstance(b, dict) else {})})
+        if ep == "dictate/prepare" and method == "POST":  # load (and the first time download) the model now
+            if not dictate.HAVE:
+                raise RuntimeError(dictate.WHY)
+            dictation.ensure_model()
+            return self.send(200, dict(dictation.info(), ok=True))
+        if ep == "dictate/unload" and method == "POST":
+            dictation.unload()
+            return self.send(200, dict(dictation.info(), ok=True))
+    except Exception as e:
+        return self.send(400, {"ok": False, "error": str(e)})
+    return self.err(404, "Unknown API")
+
+
+Handler.api_dictate = _api_dictate
+
+
 def save_icon(png):
     name = hashlib.sha1(png).hexdigest()[:16] + ".png"
     p = os.path.join(ICONS, name)
@@ -1192,6 +1236,7 @@ def get_state(q):
     except Exception as e:
         out["fg"] = {"error": str(e)}
     out["mic"] = mic.brief()
+    out["dictate"] = dictation.brief()
     want = [e for e in (q.get("ha", [""])[0]).split(",") if e]
     if want:
         try:

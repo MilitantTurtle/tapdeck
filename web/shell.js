@@ -13,6 +13,8 @@
   var SELF = location.protocol + '//' + location.host;
   var PC_ORIGIN = PC ? originOf(PC) : SELF;
   var SA = window.navigator.standalone ? '1' : '0';
+  var PWA = (window.matchMedia && (window.matchMedia('(display-mode: standalone)').matches ||
+    window.matchMedia('(display-mode: fullscreen)').matches)) ? '1' : '0';
   var msg = document.getElementById('msg'), frame = null, current = null, ready = false, timer = null;
 
   function originOf(u) { var m = /^(https?:\/\/[^\/]+)/i.exec(u); return m ? m[1].toLowerCase() : ''; }
@@ -22,7 +24,7 @@
 
   var wantTour = /[?&]tour=1\b/.test(location.search);
   function deckUrl(which) {
-    var q = '?sa=' + SA + '&shell=' + encodeURIComponent(SELF) + '&t=' + Date.now();
+    var q = '?sa=' + SA + '&pwa=' + PWA + '&shell=' + encodeURIComponent(SELF) + '&t=' + Date.now();
     if (wantTour && which !== 'ha') { q += '&tour=1'; wantTour = false; }
     if (which === 'ha') return 'app.html' + q + '&mode=ha';
     return (PC ? PC + '/' : '') + 'app.html' + q;
@@ -35,6 +37,8 @@
     f.id = 'deck';
     f.title = 'TapDeck';
     f.setAttribute('scrolling', 'no');
+    f.setAttribute('allow', 'fullscreen');
+    f.setAttribute('allowfullscreen', '');
     f.src = deckUrl(which);
     if (frame) frame.parentNode.replaceChild(f, frame);
     else document.body.insertBefore(f, document.body.firstChild);
@@ -68,7 +72,11 @@
     if (!fromPc && !fromSelf) return;
     if (d.td === 'ready') { ready = true; clearTimeout(timer); msg.style.display = 'none'; }
     else if (d.td === 'reloading') { ready = false; watch(); }
-    else if (d.td === 'bg' && d.color) document.body.style.background = d.color;
+    else if (d.td === 'bg' && d.color) {
+      document.body.style.background = d.color;
+      var tc = document.querySelector('meta[name="theme-color"]');
+      if (tc) tc.setAttribute('content', d.color);
+    }
     else if (d.td === 'offline' && current === 'pc' && canFallback()) show('ha');
     // only the PC's deck may hand over the layout and the Home Assistant token
     else if (PC && fromPc && d.td === 'layout' && d.cfg) {

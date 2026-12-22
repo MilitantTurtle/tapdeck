@@ -67,7 +67,7 @@ def draw(S):
 
 
 if __name__ == "__main__":
-    for S in (180, 512):
+    for S in (180, 192, 512):
         with open(os.path.join(OUT, "icon-%d.png" % S), "wb") as f:
             f.write(png(S, S, draw(S)))
         print("wrote icon-%d.png" % S)

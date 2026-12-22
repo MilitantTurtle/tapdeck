@@ -184,6 +184,39 @@ def send_combo(combo):
         time.sleep(0.03)
 
 
+KEYEVENTF_UNICODE = 0x4
+
+
+def _unicode_input(unit, up):
+    i = INPUT(type=1)
+    i.u.ki = KEYBDINPUT(wVk=0, wScan=unit, dwFlags=KEYEVENTF_UNICODE | (KEYEVENTF_KEYUP if up else 0), time=0,
+                        dwExtraInfo=0)
+    return i
+
+
+def type_text(text):
+    """Type text into whatever has keyboard focus, as Unicode key presses (any language, no clipboard).
+    New lines press Enter, tabs press Tab."""
+    seq = []
+    for ch in str(text).replace("\r\n", "\n"):
+        if ch == "\n":
+            seq += [_key_input(0x0D, False), _key_input(0x0D, True)]
+        elif ch == "\t":
+            seq += [_key_input(0x09, False), _key_input(0x09, True)]
+        else:
+            b = ch.encode("utf-16-le")
+            for k in range(0, len(b), 2):  # characters past U+FFFF go as two surrogate halves
+                unit = b[k] | (b[k + 1] << 8)
+                seq += [_unicode_input(unit, False), _unicode_input(unit, True)]
+    # in pieces: some apps drop keys from one huge burst
+    for k in range(0, len(seq), 120):
+        part = seq[k:k + 120]
+        arr = (INPUT * len(part))(*part)
+        if u32.SendInput(len(part), arr, ctypes.sizeof(INPUT)) != len(part):
+            raise OSError("Typing was blocked (an elevated window may be in front)")
+        time.sleep(0.01)
+
+
 # ---------------------------------------------------------------- windows
 HWND_TOPMOST = wintypes.HWND(-1)
 HWND_NOTOPMOST = wintypes.HWND(-2)

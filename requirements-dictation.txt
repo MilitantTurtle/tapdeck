@@ -1,0 +1,7 @@
+# Voice typing (optional): Whisper speech-to-text, offline on this PC.
+#   .venv\Scripts\python.exe -m pip install -r requirements-dictation.txt
+# The two nvidia packages let it run on an NVIDIA graphics card (about 1 GB of downloads); without a card it
+# runs on the CPU (pick the Small or Base model then).
+faster-whisper>=1.1
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*

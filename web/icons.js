@@ -64,6 +64,7 @@
     tv: '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21l4-4 4 4"/>',
     film: '<rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M7.5 3.5v17M16.5 3.5v17M3.5 8h4M3.5 12h17M3.5 16h4M16.5 8h4M16.5 16h4"/>',
     cloud: '<path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.5A3.8 3.8 0 0 1 17.5 18.5z"/>',
+    tree: '<path d="M12 3l-5 6.5h2.4L5.5 15h3L6 18.5h12L15.5 15h3l-3.9-5.5H17z"/><path d="M12 18.5V21"/>',
     door: '<path d="M6 21V4h12v17"/><path d="M3.5 21h17M14.5 12.5h.01"/>',
     // UI glyphs
     pencil: '<path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.5z"/><path d="M14 6.5l3 3"/>',
@@ -75,9 +76,11 @@
     up: '<path d="M5.5 14.5L12 8l6.5 6.5"/>',
     down: '<path d="M5.5 9.5L12 16l6.5-6.5"/>',
     trash: '<path d="M4 6.5h16M9.5 6.5V4h5v2.5M6.5 6.5l1 14h9l1-14"/>',
-    move: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>'
+    move: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
+    fullscreen: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+    exitfullscreen: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'
   };
-  window.TD_UI_ONLY = ['pencil', 'plus', 'x', 'check', 'left', 'right', 'up', 'down', 'trash', 'move'];
+  window.TD_UI_ONLY = ['pencil', 'plus', 'x', 'check', 'left', 'right', 'up', 'down', 'trash', 'move', 'fullscreen', 'exitfullscreen'];
   window.tdSvg = function (name, cls) {
     var inner = window.TD_ICONS[name] || window.TD_ICONS.star;
     return '<svg class="' + (cls || 'svg') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + inner + '</svg>';

@@ -608,6 +608,7 @@ class MicEngine:
         self.stopping = False
         self.probe = None
         self.zero_run = 0
+        self.ext_streams = set()  # other code's open streams (voice typing): PortAudio mustn't restart under them
         self.jobs, self.wake = [], threading.Event()  # work for the audio thread
         if not HAVE:
             self.err = WHY
@@ -791,7 +792,7 @@ class MicEngine:
 
     def _rescan(self):
         """PortAudio only sees devices (and default changes) from when it started: restart it while idle."""
-        if self.in_stream or self.cable or self.local:
+        if self.in_stream or self.cable or self.local or self.ext_streams:
             return
         try:
             sd._terminate()

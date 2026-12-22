@@ -15,8 +15,8 @@
     ['mic_fx', 'Mic effects on/off (toggle)', 'sparkle']
   ];
   var ACTION_TYPES = [
-    ['builtin', 'PC action'], ['sound', 'Play a sound (soundboard)'], ['voice', 'Voice changer'], ['micpreset', 'Mic preset'], ['ha', 'Home Assistant'], ['launch', 'Open an app or file'], ['hotkey', 'Keyboard shortcut'],
-    ['url', 'Open a website on the PC'], ['command', 'PowerShell command'], ['page', 'Go to a page'], ['none', 'Nothing (label only)']
+    ['builtin', 'PC action'], ['sound', 'Play a sound (soundboard)'], ['voice', 'Voice changer'], ['micpreset', 'Mic preset'], ['dictate', 'Voice typing (dictation)'], ['ha', 'Home Assistant'], ['launch', 'Open an app or file'], ['hotkey', 'Keyboard shortcut'],
+    ['url', 'Open a website on the PC'], ['command', 'PowerShell command'], ['screensaver', 'Christmas screensaver'], ['page', 'Go to a page'], ['none', 'Nothing (label only)']
   ];
   var LIVE = [
     ['auto', 'Automatic'], ['none', 'Nothing'], ['vram', 'VRAM used'], ['ram', 'RAM used'], ['cpu', 'CPU load'], ['gpu', 'GPU load'],
@@ -63,11 +63,99 @@
   // 'ha' = the Home Assistant-only deck the shell shows while the PC is off (talks to HA directly)
   var MODE = Q.mode === 'ha' ? 'ha' : 'pc';
   var STANDALONE = !!(window.navigator.standalone || Q.sa === '1');
+  var ANDROID = /\bAndroid\b/i.test(navigator.userAgent || '');
+  var PWA_APP = !!(Q.pwa === '1' || (window.matchMedia &&
+    (window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches)));
+  var IN_LAUNCHER = false;
+  if (IN_FRAME && !REMOTE_SHELL) {
+    try { IN_LAUNCHER = /launcher\.html/i.test(window.parent.location.pathname || ''); } catch (e) { IN_LAUNCHER = false; }
+  }
   // Lighter look: plain shadows, no glows, for tablets too slow to draw soft ones. Saved per device;
   // 'auto' turns it on for iOS 12 and older (iPadOS 13+ says it is a Mac, so newer iPads stay off).
   var OLD_IOS = (function () { var m = / OS (\d+)_/.exec(navigator.userAgent); return /iP(ad|hone|od)/.test(navigator.userAgent) && !!m && +m[1] < 13; })();
   function litePref() { try { return localStorage.getItem('td-lite') || 'auto'; } catch (e) { return 'auto'; } }
   function liteOn() { var p = litePref(); return p === 'on' || (p === 'auto' && OLD_IOS); }
+
+  // Full-screen helper for Android tablets (Firefox/Chrome over plain HTTP open in a browser tab;
+  // Fullscreen API hides the tab/address/system bars on a single tap without needing HTTPS).
+  var fsDismissed = false, wasFs = false;
+  function fsDoc() {
+    if (IN_FRAME && !REMOTE_SHELL && !IN_LAUNCHER) {
+      try { if (window.parent && window.parent.document) return window.parent.document; } catch (e) { /* cross-origin */ }
+    }
+    return document;
+  }
+  function fsReqFn(el) {
+    return el && (el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen || el.msRequestFullscreen);
+  }
+  function canFullscreen() {
+    if (IN_LAUNCHER || OLD_IOS) return false;
+    var d = fsDoc();
+    var ok = !!(d.fullscreenEnabled || d.webkitFullscreenEnabled || d.mozFullScreenEnabled);
+    if (!ok && d !== document) ok = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled || document.mozFullScreenEnabled);
+    return ok && !!(fsReqFn(d.documentElement) || fsReqFn(document.documentElement));
+  }
+  function isFullscreen() {
+    var d = fsDoc();
+    return !!(d.fullscreenElement || d.webkitFullscreenElement || d.mozFullScreenElement ||
+      document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement);
+  }
+  function autoFsPref() { try { return localStorage.getItem('td-autofs') || 'auto'; } catch (e) { return 'auto'; } }
+  function autoFsOn() {
+    if (!canFullscreen()) return false;
+    var p = autoFsPref();
+    return p === 'on' || (p === 'auto' && ANDROID && !PWA_APP);
+  }
+  function tryLockLandscape() {
+    if (!ANDROID) return;
+    try {
+      if (screen.orientation && screen.orientation.lock) {
+        var r = screen.orientation.lock('landscape');
+        if (r && r.then) r.then(null, function () {});
+      }
+    } catch (e) { /* unsupported */ }
+  }
+  function enterFullscreen() {
+    if (!canFullscreen() || isFullscreen()) return;
+    fsDismissed = false;
+    var el = fsDoc().documentElement;
+    var fn = fsReqFn(el);
+    if (!fn) { el = document.documentElement; fn = fsReqFn(el); }
+    if (!fn) return;
+    try {
+      var res = fn === el.requestFullscreen ? fn.call(el, { navigationUI: 'hide' }) : fn.call(el);
+      if (res && res.then) {
+        res.then(tryLockLandscape, function () {
+          try { fn.call(el); } catch (e2) { /* ignored */ }
+        });
+      } else {
+        tryLockLandscape();
+      }
+    } catch (e) {
+      try { fn.call(el); } catch (e2) { /* ignored */ }
+    }
+  }
+  function exitFullscreen() {
+    fsDismissed = true;
+    var d = (fsDoc().fullscreenElement || fsDoc().webkitFullscreenElement || fsDoc().mozFullScreenElement) ? fsDoc() : document;
+    var fn = d.exitFullscreen || d.webkitExitFullscreen || d.mozCancelFullScreen;
+    if (fn) { try { var r = fn.call(d); if (r && r.then) r.then(null, function () {}); } catch (e) { /* ignored */ } }
+  }
+  function maybeAutoFs() {
+    if (autoFsOn() && !fsDismissed && !isFullscreen()) enterFullscreen();
+  }
+  function syncFsBtn() {
+    var b = $('#btn-fs');
+    if (!b) return;
+    if (!canFullscreen()) { b.className = 'hbtn hidden'; return; }
+    var on = isFullscreen();
+    if (wasFs && !on) fsDismissed = true;
+    wasFs = on;
+    b.className = 'hbtn' + (on ? ' active' : '');
+    b.innerHTML = tdSvg(on ? 'exitfullscreen' : 'fullscreen');
+    b.setAttribute('aria-label', on ? 'Exit full screen' : 'Full screen');
+    b.title = on ? 'Exit full screen' : 'Full screen';
+  }
   var SLEEP_OPTS = [
     ['0', 'Off'], ['30', '30 seconds'], ['60', '1 minute'], ['120', '2 minutes'],
     ['300', '5 minutes'], ['600', '10 minutes'], ['900', '15 minutes'], ['1800', '30 minutes'], ['3600', '1 hour']
@@ -377,6 +465,11 @@
       case 'mic': return au.mic ? (au.mic.muted ? 'Muted' : 'Live') : '';
       case 'fg': return fg.app ? (fg.topmost ? 'On top: ' : '') + fg.app : '—';
       case 'tdmic': var tm = live.mic || {}; return tm.on ? 'On' : tm.enabled ? 'Not running' : 'Off';
+      case 'dictate':
+        var dc = live.dictate || {};
+        if (dc.state === 'recording') return 'Listening ' + Math.round(dc.secs || 0) + 's';
+        if (dc.state === 'transcribing') return dc.model === 'loading' ? 'Loading model…' : 'Writing…';
+        return dc.model === 'loading' ? 'Loading model…' : '';
       case 'ha':
         var st = (live.ha || {})[a.entity];
         if (!st) return haReady ? '' : 'Set up HA';
@@ -449,6 +542,7 @@
   }
   function autoLive(b) {
     var a = b.action || {};
+    if (a.type === 'dictate') return 'dictate';
     if (a.type === 'builtin') {
       if (a.name === 'mute' || a.name === 'vol_up' || a.name === 'vol_down') return 'vol';
       if (a.name === 'mic') return 'mic';
@@ -472,6 +566,7 @@
     }
     if (a.type === 'sound') return ((live.mic || {}).playing || []).indexOf(a.file) >= 0 ? 'on' : '';
     if (a.type === 'micpreset') return (live.mic || {}).micPreset === a.preset ? 'on' : '';
+    if (a.type === 'dictate') { var ds = (live.dictate || {}).state; return ds === 'recording' ? 'alert' : ds === 'transcribing' ? 'on' : ''; }
     if (a.type === 'voice') { var vc = (live.mic || {}).voice || ''; return vc === a.preset || (a.preset === 'off' && live.mic && !vc) ? 'on' : ''; }
     if (a.type === 'ha') {
       var st = (live.ha || {})[a.entity];
@@ -583,11 +678,19 @@
       // TapDeck itself was updated: load the new code (an iPad home-screen app never reloads by itself)
       if (s.web && WEB_V && s.web !== WEB_V && !busyEditing()) offerUpdate(s.web);
       if (s.rev && cfgRev && s.rev !== cfgRev && !busyEditing() && !sliding()) return reloadConfig();
+      dictateNews(s.dictate);
       showLive();
     }, function () {
       setOnline(false);
       if (++pollFails >= 3) toShell({ td: 'offline' }); // a shell on Home Assistant switches to the HA-only deck
-    }).then(function () { polling = false; pollSoon(online ? 2000 : 4000); });
+    }).then(function () { polling = false; pollSoon(!online ? 4000 : dictateBusy() ? 600 : 2000); });
+  }
+  var dictSeq = null;
+  function dictateBusy() { var d = live.dictate; return !!d && (d.state !== 'idle' || d.model === 'loading'); }
+  function dictateNews(d) {
+    if (!d) return;
+    if (dictSeq !== null && d.seq !== dictSeq && (d.error || d.msg)) toast(d.error || d.msg, !!d.error);
+    dictSeq = d.seq;
   }
   // Loading new code. Inside the shell, only the frame reloads, so it's safe to do by itself. Without the
   // shell, an iOS 12 home-screen app can end up on a blank page after a reload, so there it waits for a
@@ -632,6 +735,7 @@
       if (idx >= 0) goPage(idx);
       return;
     }
+    if (a.type === 'screensaver') { openSaver(a.scene || ''); return; }
     if (a.type === 'none' || !a.type) return;
     if (isInfo(b)) {
       var ist = (live.ha || {})[a.entity];
@@ -728,17 +832,19 @@
       if (dx < 0 && (dx < -W * 0.15 || v > 0.35)) goPage(page + 1);
       else if (dx > 0 && (dx > W * 0.15 || v > 0.35)) goPage(page - 1);
       else setTrack(0, true);
-    } else if (s.key && !s.moved && !s.long) {
-      press(s.key);
+    } else if (!s.moved && !s.long) {
+      maybeAutoFs();
+      if (s.key) press(s.key);
     }
     if (e.cancelable) e.preventDefault();
   }
-  deck.addEventListener('touchstart', onDown, { passive: true });
+  var lastTouch = 0;
+  deck.addEventListener('touchstart', function (e) { lastTouch = Date.now(); onDown(e); }, { passive: true });
   deck.addEventListener('touchmove', onMove, { passive: false });
-  deck.addEventListener('touchend', onUp, { passive: false });
-  deck.addEventListener('touchcancel', function () { if (tStart) { cancelKey(); tStart = null; setTrack(0, true); } });
-  var mouseDown = false; // desktop testing
-  deck.addEventListener('mousedown', function (e) { if (e.button === 0) { mouseDown = true; onDown(e); } });
+  deck.addEventListener('touchend', function (e) { lastTouch = Date.now(); onUp(e); }, { passive: false });
+  deck.addEventListener('touchcancel', function () { lastTouch = Date.now(); if (tStart) { cancelKey(); tStart = null; setTrack(0, true); } });
+  var mouseDown = false; // desktop testing (ignore Android/mobile synthetic mouse events after touch)
+  deck.addEventListener('mousedown', function (e) { if (e.button === 0 && Date.now() - lastTouch > 700) { mouseDown = true; onDown(e); } });
   window.addEventListener('mousemove', function (e) { if (mouseDown) onMove(e); });
   window.addEventListener('mouseup', function (e) { if (mouseDown) { mouseDown = false; onUp(e); } });
   document.addEventListener('keydown', function (e) {
@@ -910,7 +1016,16 @@
         if (v === 'page') b.action.page = cfg.pages[0].id;
         if (v === 'voice') { b.action.preset = 'deep'; }
         if (v === 'micpreset') { b.action.preset = ''; }
+        if (v === 'dictate') {
+          if (!b.icon || b.icon.type === 'svg') b.icon = { type: 'svg', value: 'mic' };
+          if (!labelIn.value || isNew) { labelIn.value = 'Dictate'; b.label = 'Dictate'; }
+        }
         if (v === 'sound') { b.action.file = ''; if (!b.icon || b.icon.type === 'svg') b.icon = { type: 'svg', value: 'wave' }; }
+        if (v === 'screensaver') {
+          b.action.scene = 'fireplace';
+          if (!b.icon || b.icon.type === 'svg') b.icon = { type: 'svg', value: 'tree' };
+          if (!labelIn.value || isNew) { labelIn.value = 'Christmas'; b.label = 'Christmas'; }
+        }
         buildAction(); refreshPreview();
       });
       add(actionBox, row('Does', typeSel));
@@ -929,6 +1044,8 @@
         buildVoice(a);
       } else if (a.type === 'micpreset') {
         buildMicPreset(a);
+      } else if (a.type === 'dictate') {
+        buildDictate(a);
       } else if (a.type === 'ha') {
         buildHa(a);
       } else if (a.type === 'launch') {
@@ -955,6 +1072,13 @@
         add(actionBox, [cIn, h('div', { class: 'row', style: 'margin-top:10px' }, h('label', { text: 'Wait & show result' }),
           seg([['no', 'No'], ['yes', 'Yes']], a.wait ? 'yes' : 'no', function (v) { a.wait = v === 'yes'; })),
           h('div', { class: 'note', text: 'Runs hidden on the PC as you, in Windows PowerShell 5.1.' })]);
+      } else if (a.type === 'screensaver') {
+        add(actionBox, [
+          row('Starts with', select([
+            ['', 'Last used scene'], ['fireplace', 'Cozy fireplace'], ['village', 'Snowy village'], ['tree', 'Festive tree']
+          ], a.scene || '', function (v) { if (v) a.scene = v; else delete a.scene; })),
+          h('div', { class: 'note', text: 'Opens the offline Christmas screensaver right inside TapDeck (works on iPad iOS 12, Fire tablets, and even when the PC is off). Tap the screensaver and press ← Back to return.' })
+        ]);
       } else if (a.type === 'page') {
         add(actionBox, row('Page', select(cfg.pages.map(function (p) { return [p.id, p.name]; }), a.page, function (v) { a.page = v; })));
       }
@@ -1022,6 +1146,68 @@
         add(holder, row('Preset', select(ps.map(function (p) { return [p.id, (p.emoji ? p.emoji + '  ' : '') + p.name]; }), a.preset || ps[0].id, pick)));
         if (isNew || !a.preset) pick(a.preset || ps[0].id);
       }, function (e) { holder.innerHTML = ''; add(holder, h('div', { class: 'empty', text: e.message })); });
+    }
+    function buildDictate(a) {
+      var holder = h('div', null, h('div', { class: 'empty', text: 'Loading voice typing…' }));
+      add(actionBox, [holder, h('div', { class: 'note', text: 'Click into a text box on the PC, tap this key and talk. Tap again when you\'re done (or just stop talking) and the words are typed where the cursor is. It listens with the PC\'s mic and runs Whisper on the PC itself: nothing goes online. "As I talk" types words a second or two behind you, but they can\'t be corrected once typed, so it\'s a little less accurate.' })]);
+      var KEYS = ['live', 'autoStop', 'maxSec', 'after', 'language', 'prompt'];
+      function saveShared(patch) {
+        api('PUT', 'dictate', patch).then(function (r) { draw(r); }, function (e) { toast(e.message, true); });
+      }
+      function draw(r) {
+        var st = r.settings, stat = r.status || {};
+        // this key's own settings (saved with the key); a key made before they existed starts from the shared ones
+        KEYS.forEach(function (k) { if (a[k] === undefined) a[k] = st[k]; });
+        holder.innerHTML = '';
+        if (!r.available) add(holder, h('div', { class: 'note', html: '<b>Voice typing isn\'t installed on the PC.</b> ' + (r.why || '') }));
+        var size = '';
+        r.models.forEach(function (m) { if (m.id === st.model) size = m.size; });
+        var pIn = h('input', { type: 'text', value: a.prompt || '', placeholder: 'Names or words it should know (optional)', autocapitalize: 'off',
+          oninput: function () { a.prompt = pIn.value; } });
+        add(holder, [
+          h('div', { class: 'note', html: '<b>This key</b> (saved with the key)' }),
+          row('Typing', select([['end', 'When I stop (most accurate)'], ['live', 'As I talk (test)']], a.live ? 'live' : 'end',
+            function (v) { a.live = v === 'live'; })),
+          row('Stops', select([['0', 'When I tap again'], ['1.5', 'After 1.5 s of quiet'], ['2', 'After 2 s of quiet'], ['3', 'After 3 s of quiet'],
+            ['5', 'After 5 s of quiet'], ['8', 'After 8 s of quiet'], ['10', 'After 10 s of quiet'], ['15', 'After 15 s of quiet'], ['20', 'After 20 s of quiet'], ['30', 'After 30 s of quiet'], ['60', 'After 1 minute of quiet']], String(+a.autoStop), function (v) { a.autoStop = parseFloat(v); })),
+          row('Longest', select([['120', '2 minutes'], ['300', '5 minutes'], ['600', '10 minutes'], ['1200', '20 minutes'], ['1800', '30 minutes']],
+            String(+a.maxSec), function (v) { a.maxSec = parseFloat(v); })),
+          row('Then type', select([['space', 'A space'], ['none', 'Nothing'], ['enter', 'Enter (sends a chat message)']], a.after, function (v) { a.after = v; })),
+          row('Language', select([['en', 'English'], ['', 'Detect it'], ['de', 'German'], ['fr', 'French'], ['es', 'Spanish'], ['it', 'Italian'],
+            ['nl', 'Dutch'], ['pl', 'Polish'], ['pt', 'Portuguese'], ['ja', 'Japanese']], a.language, function (v) { a.language = v; })),
+          row('Expect', pIn),
+          h('div', { class: 'note', html: '<b>All voice typing</b> (keys and the Discord button share one model)' }),
+          row('Model', select(r.models.map(function (m) { return [m.id, m.name]; }), st.model, function (v) { saveShared({ model: v }); })),
+          row('Free memory', select([['0', 'Never (stays loaded)'], ['5', 'After 5 idle minutes'], ['10', 'After 10 idle minutes'], ['30', 'After 30 idle minutes'],
+            ['60', 'After an hour idle']], String(+st.unloadMin), function (v) { saveShared({ unloadMin: parseFloat(v) }); }))
+        ]);
+        var eng = r.engine && r.engine.device ? ' on the ' + (r.engine.device === 'cuda' ? 'GPU' : 'CPU') : '';
+        var what = stat.model === 'ready' ? 'Model loaded' + eng + '.' : stat.model === 'loading' ? (r.downloaded ? 'Loading the model…' : 'Downloading the model (' + size + ')…')
+          : r.downloaded ? 'Model downloaded, loads on first use.' : 'Model not downloaded yet (' + size + ').';
+        var line = h('div', { class: 'note', text: what + (stat.error ? ' ' + stat.error : '') });
+        var btns = h('div', { class: 'chips', style: 'margin-top:8px' });
+        if (r.available && stat.model !== 'ready' && stat.model !== 'loading') {
+          btns.appendChild(h('button', { class: 'btn small', text: r.downloaded ? 'Load it now' : 'Download it now', onclick: function () {
+            api('POST', 'dictate/prepare').then(function (x) { draw(x); poll2(); }, function (e) { toast(e.message, true); });
+          } }));
+        }
+        if (stat.model === 'ready') {
+          btns.appendChild(h('button', { class: 'btn small', text: 'Free its memory now', onclick: function () {
+            api('POST', 'dictate/unload').then(draw, function (e) { toast(e.message, true); });
+          } }));
+        }
+        add(holder, [line, btns]);
+      }
+      var p2 = null;
+      function poll2() { // follow a download / load while the editor is open
+        clearTimeout(p2);
+        p2 = setTimeout(function () {
+          if (!holder.parentNode || !document.body.contains(holder)) return;
+          api('GET', 'dictate').then(function (r) { draw(r); if ((r.status || {}).model === 'loading') poll2(); });
+        }, 1500);
+      }
+      api('GET', 'dictate').then(function (r) { draw(r); if ((r.status || {}).model === 'loading') poll2(); },
+        function (e) { holder.innerHTML = ''; add(holder, h('div', { class: 'empty', text: e.message })); });
     }
     function buildVoice(a) {
       var holder = h('div', null, h('div', { class: 'empty', text: 'Loading voices…' }));
@@ -1177,6 +1363,7 @@
       !isNew ? h('button', { class: 'btn', html: tdSvg('move') + 'Move', onclick: function () { startMove(pi, i); } }) : null,
       h('span', { class: 'sp' }),
       h('button', { class: 'btn', text: 'Test', onclick: function () {
+        if (b.action.type === 'screensaver') { closeSheet(); openSaver(b.action.scene || ''); return; }
         if (b.action.type === 'page' || b.action.type === 'none') return;
         api('POST', 'run', { action: b.action }, 200000).then(function (r) { toast(r.ok ? (r.msg || 'Done') : r.error, !r.ok); }, function (e) { toast(e.message, true); });
       } }),
@@ -1334,6 +1521,17 @@
         }),
         h('div', { class: 'note', text: 'Plainer shadows and no soft glows, so swiping and pressing keys are smoother on older tablets. ' +
           'Saved on this device only. Auto turns it on for iPads on iOS 12 or older' + (OLD_IOS ? ' (like this one).' : '.') })),
+      canFullscreen() ? sec('Full screen (Android / browser)',
+        row('On first tap', seg([['auto', 'Auto (Android)'], ['on', 'On'], ['off', 'Off']], autoFsPref(), function (v) {
+          try { localStorage.setItem('td-autofs', v); } catch (e) { /* private mode */ }
+          fsDismissed = false;
+        })),
+        h('div', { class: 'chips' },
+          h('button', { class: 'btn small', text: isFullscreen() ? 'Exit full screen' : 'Enter full screen now', onclick: function () {
+            closeSheet();
+            if (isFullscreen()) exitFullscreen(); else enterFullscreen();
+          } })),
+        h('div', { class: 'note', text: 'Hides the browser tabs, address bar and Android bars on tap (saved on this device only). You can also toggle it anytime with the full-screen icon in the top-right bar.' })) : null,
       sec('Black screen (idle sleep)',
         row('Go black after', select(SLEEP_OPTS, String(sleepSec()), function (v) {
           setSleepSec(v);
@@ -1453,10 +1651,40 @@
     window.open('/mixer.html', '_blank');
   }
 
+  // ------------------------------------------------------------------ embedded screensaver (works in PC-on & HA mode)
+  var saverEl = $('#saver-frame'), saverOpen = false;
+  function openSaver(scene) {
+    if (!saverEl) return;
+    saverOpen = true;
+    var verM = /[?&]v=([^&]+)/.exec(location.search || '');
+    var q = 'embed=1';
+    if (scene) q += '&scene=' + encodeURIComponent(scene);
+    if (verM) q += '&v=' + verM[1];
+    saverEl.src = 'christmas.html?' + q;
+    saverEl.className = '';
+    document.documentElement.style.setProperty('--bgend', '#0b0809');
+    toShell({ td: 'bg', color: '#0b0809' });
+    clearTimeout(sleepT); sleepT = null;
+  }
+  function closeSaver() {
+    if (!saverEl || !saverOpen) return;
+    saverOpen = false;
+    saverEl.className = 'hidden';
+    saverEl.src = 'about:blank';
+    if (cfg) applyTheme();
+    resetSleepTimer(true);
+  }
+  window.addEventListener('message', function (e) {
+    if (e.data && e.data.td === 'saver-close') closeSaver();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (saverOpen && e.key === 'Escape') closeSaver();
+  });
+
   // ------------------------------------------------------------------ idle black screen (per-device, off by default)
   var sleepEl = $('#sleep'), sleepT = null, sleepHideT = null, asleep = false, lastAct = 0;
   function canSleepNow() {
-    if (editing || moving || document.hidden) return false;
+    if (editing || moving || saverOpen || document.hidden) return false;
     var sw = $('#sheet-wrap'), tr = $('#tour');
     if (sw && sw.className.indexOf('hidden') < 0) return false;
     if (tr && tr.className.indexOf('hidden') < 0) return false;
@@ -1513,13 +1741,51 @@
   });
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && !asleep) resetSleepTimer(true);
+    if (!document.hidden) syncXmasBtn();
   });
+
+  function isChristmasSeason() {
+    var d = new Date();
+    return d.getMonth() === 11 && d.getDate() <= 26;
+  }
+  function syncXmasBtn() {
+    var b = $('#btn-xmas');
+    if (!b) return;
+    if (isChristmasSeason()) {
+      if (!b.innerHTML) b.innerHTML = tdSvg('tree');
+      b.className = 'hbtn';
+    } else {
+      b.className = 'hbtn hidden';
+    }
+  }
 
   // ------------------------------------------------------------------ boot
   $('#btn-edit').innerHTML = tdSvg('pencil');
   $('#btn-settings').innerHTML = tdSvg('gear');
   $('#btn-edit').addEventListener('click', function () { setEditing(!editing); });
   $('#btn-settings').addEventListener('click', openSettings);
+  if ($('#btn-xmas')) {
+    syncXmasBtn();
+    $('#btn-xmas').addEventListener('click', function () { maybeAutoFs(); openSaver(''); });
+    setInterval(syncXmasBtn, 3600000);
+  }
+  if ($('#btn-fs')) {
+    syncFsBtn();
+    $('#btn-fs').addEventListener('click', function () {
+      if (isFullscreen()) exitFullscreen(); else enterFullscreen();
+    });
+    var onFsChange = function () {
+      syncFsBtn();
+      setTimeout(function () { if (cfg) render(); }, 60);
+    };
+    var fsDocs = [document];
+    if (fsDoc() !== document) fsDocs.push(fsDoc());
+    fsDocs.forEach(function (d) {
+      ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange'].forEach(function (ev) {
+        try { d.addEventListener(ev, onFsChange); } catch (e) { /* ignored */ }
+      });
+    });
+  }
 
   // ------------------------------------------------------------------ Home Assistant-only mode (PC off)
   // The shell (hosted on Home Assistant) shows this deck while the PC doesn't answer. It runs from HA's own

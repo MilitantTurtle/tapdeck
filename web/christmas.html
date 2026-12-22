@@ -1,0 +1,2609 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Christmas">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0d090a">
+<title>Christmas Screensaver</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #0b0809;
+    color: #f6e9d5;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: manipulation;
+  }
+
+  #scene {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  /* Subtle brightness dimmer overlay for nightstand/wall-panel use */
+  #dimmer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    background: #000000;
+    opacity: 0;
+    pointer-events: none;
+    -webkit-transition: opacity 0.45s ease;
+    transition: opacity 0.45s ease;
+    z-index: 4;
+  }
+
+  /* Soft vignette for depth */
+  #vignette {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 56%, rgba(0, 0, 0, 0.52) 100%);
+    z-index: 3;
+  }
+
+  /* Optional Clock & Countdown overlay */
+  #clock-wrap {
+    position: fixed;
+    top: 6%;
+    right: 6%;
+    z-index: 6;
+    text-align: right;
+    pointer-events: none;
+    opacity: 0;
+    -webkit-transition: opacity 0.5s ease;
+    transition: opacity 0.5s ease;
+    text-shadow: 0 2px 18px rgba(0, 0, 0, 0.85), 0 0 28px rgba(255, 190, 110, 0.28);
+  }
+
+  #clock-wrap.visible {
+    opacity: 1;
+  }
+
+  #clock-wrap.pos-center {
+    top: 8%;
+    left: 50%;
+    right: auto;
+    -webkit-transform: translateX(-50%);
+    transform: translateX(-50%);
+    text-align: center;
+  }
+
+  #clock-time {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 56px;
+    font-weight: 400;
+    line-height: 1;
+    letter-spacing: 2px;
+    color: rgba(255, 244, 224, 0.94);
+  }
+
+  #clock-date {
+    margin-top: 6px;
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: rgba(246, 222, 185, 0.78);
+  }
+
+  #clock-countdown {
+    margin-top: 5px;
+    font-size: 13px;
+    letter-spacing: 1.5px;
+    color: rgba(255, 206, 138, 0.85);
+  }
+
+  /* Auto-hiding bottom control pill */
+  #hud {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 18px;
+    z-index: 10;
+    text-align: center;
+    padding: 0 12px;
+    opacity: 1;
+    -webkit-transition: opacity 0.45s ease, -webkit-transform 0.45s ease;
+    transition: opacity 0.45s ease, transform 0.45s ease;
+    pointer-events: none;
+  }
+
+  #hud.hidden {
+    opacity: 0;
+    -webkit-transform: translateY(10px);
+    transform: translateY(10px);
+  }
+
+  .hud-bar {
+    display: inline-block;
+    max-width: 100%;
+    background: rgba(20, 14, 15, 0.78);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 220, 175, 0.22);
+    border-radius: 999px;
+    padding: 6px 8px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+    pointer-events: auto;
+    white-space: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .hud-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  #hud.hidden .hud-bar {
+    pointer-events: none;
+  }
+
+  .btn {
+    display: inline-block;
+    vertical-align: middle;
+    min-height: 38px;
+    padding: 0 13px;
+    margin: 0 2px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: transparent;
+    color: rgba(248, 232, 206, 0.86);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.2px;
+    cursor: pointer;
+    outline: none;
+    -webkit-transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+    transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+  }
+
+  .btn:hover,
+  .btn:active {
+    background: rgba(255, 215, 165, 0.14);
+    color: #fff6e6;
+  }
+
+  .btn.active {
+    background: rgba(235, 158, 72, 0.28);
+    border-color: rgba(255, 198, 122, 0.55);
+    color: #fff5e0;
+  }
+
+  .sep {
+    display: inline-block;
+    vertical-align: middle;
+    width: 1px;
+    height: 20px;
+    margin: 0 5px;
+    background: rgba(255, 224, 180, 0.2);
+  }
+
+  /* Brief subtle scene/mode toast */
+  #toast {
+    position: fixed;
+    top: 20px;
+    left: 50%;
+    -webkit-transform: translateX(-50%);
+    transform: translateX(-50%);
+    z-index: 12;
+    padding: 7px 16px;
+    border-radius: 999px;
+    background: rgba(20, 14, 15, 0.72);
+    border: 1px solid rgba(255, 220, 175, 0.22);
+    color: rgba(255, 240, 216, 0.92);
+    font-size: 13px;
+    letter-spacing: 0.4px;
+    opacity: 0;
+    pointer-events: none;
+    -webkit-transition: opacity 0.35s ease;
+    transition: opacity 0.35s ease;
+  }
+
+  #toast.show {
+    opacity: 1;
+  }
+
+  @media (max-width: 820px) {
+    .btn {
+      padding: 0 9px;
+      font-size: 12px;
+      margin: 0 1px;
+    }
+    .sep {
+      margin: 0 3px;
+    }
+  }
+
+  @media (max-width: 680px) {
+    #clock-time {
+      font-size: 40px;
+    }
+    #clock-date {
+      font-size: 11px;
+    }
+    #clock-countdown {
+      font-size: 11px;
+    }
+    .btn {
+      padding: 0 8px;
+      font-size: 11px;
+      min-height: 36px;
+    }
+  }
+
+  @media (min-width: 960px) {
+    #clock-time {
+      font-size: 68px;
+    }
+  }
+</style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div id="vignette"></div>
+  <div id="dimmer"></div>
+
+  <div id="clock-wrap">
+    <div id="clock-time"></div>
+    <div id="clock-date"></div>
+    <div id="clock-countdown"></div>
+  </div>
+
+  <div id="toast"></div>
+
+  <div id="hud">
+    <div class="hud-bar" id="hud-bar">
+      <button class="btn" id="btn-back" style="display:none" title="Back">&larr; Back</button>
+      <span class="sep" id="sep-back" style="display:none"></span>
+      <button class="btn" data-scene="fireplace">Fireplace</button>
+      <button class="btn" data-scene="village">Village</button>
+      <button class="btn" data-scene="tree">Tree</button>
+      <span class="sep"></span>
+      <button class="btn" id="btn-lights">Warm</button>
+      <button class="btn" id="btn-clock">Clock</button>
+      <button class="btn" id="btn-audio">Sound: Off</button>
+      <button class="btn" id="btn-dim">Dim: Off</button>
+      <button class="btn" id="btn-perf">Auto</button>
+      <button class="btn" id="btn-fs" style="display:none">Fullscreen</button>
+    </div>
+  </div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* -----------------------------------------------------------
+   * ES2017 / iOS 12-safe helpers
+   * ----------------------------------------------------------- */
+  var canvas = document.getElementById('scene');
+  var ctx = canvas.getContext('2d', { alpha: false });
+  var dimmerEl = document.getElementById('dimmer');
+  var clockWrap = document.getElementById('clock-wrap');
+  var clockTimeEl = document.getElementById('clock-time');
+  var clockDateEl = document.getElementById('clock-date');
+  var clockCdEl = document.getElementById('clock-countdown');
+  var hudEl = document.getElementById('hud');
+  var toastEl = document.getElementById('toast');
+
+  var btnBack = document.getElementById('btn-back');
+  var sepBack = document.getElementById('sep-back');
+  var btnLights = document.getElementById('btn-lights');
+  var btnClock = document.getElementById('btn-clock');
+  var btnAudio = document.getElementById('btn-audio');
+  var btnDim = document.getElementById('btn-dim');
+  var btnPerf = document.getElementById('btn-perf');
+  var btnFs = document.getElementById('btn-fs');
+  var sceneBtns = document.querySelectorAll('[data-scene]');
+
+  var STORE_KEY = 'xmas-screensaver-v1';
+  var DIM_LEVELS = [0, 0.25, 0.5, 0.72];
+  var DIM_LABELS = ['Dim: Off', 'Dim: 75%', 'Dim: 50%', 'Dim: 28%'];
+  var CLOCK_MODES = ['off', 'clock', 'countdown'];
+  var CLOCK_LABELS = ['Clock: Off', 'Clock', 'Countdown'];
+  var PERF_MODES = ['auto', 'smooth', 'lite'];
+  var PERF_LABELS = ['Auto', 'Smooth', 'Lite'];
+  var SCENES = ['fireplace', 'village', 'tree'];
+
+  var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  var ua = navigator.userAgent || '';
+  var isOldIOS = /iPad|iPhone|iPod/.test(ua) && (/OS (9|10|11|12)_/.test(ua) || !/Version\/(1[4-9]|[2-9][0-9])/.test(ua));
+  var lowCores = (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) || false;
+
+  function loadSettings() {
+    var def = {
+      scene: 'fireplace',
+      lights: 'warm',
+      clock: 'countdown',
+      dimIdx: 0,
+      perf: 'auto'
+    };
+    try {
+      var raw = window.localStorage.getItem(STORE_KEY);
+      if (raw) {
+        var p = JSON.parse(raw);
+        if (p && SCENES.indexOf(p.scene) !== -1) def.scene = p.scene;
+        if (p && (p.lights === 'warm' || p.lights === 'color')) def.lights = p.lights;
+        if (p && CLOCK_MODES.indexOf(p.clock) !== -1) def.clock = p.clock;
+        if (p && typeof p.dimIdx === 'number' && p.dimIdx >= 0 && p.dimIdx < DIM_LEVELS.length) def.dimIdx = p.dimIdx;
+        if (p && PERF_MODES.indexOf(p.perf) !== -1) def.perf = p.perf;
+      }
+    } catch (e) {}
+    return def;
+  }
+
+  function saveSettings() {
+    try {
+      window.localStorage.setItem(STORE_KEY, JSON.stringify(state));
+    } catch (e) {}
+  }
+
+  function getQueryParam(name) {
+    var q = window.location.search || '';
+    if (!q || q.length < 2) return '';
+    var parts = q.substring(1).split('&');
+    for (var i = 0; i < parts.length; i++) {
+      var kv = parts[i].split('=');
+      if (decodeURIComponent(kv[0]) === name) {
+        return kv.length > 1 ? decodeURIComponent(kv[1].replace(/\+/g, ' ')) : '';
+      }
+    }
+    return '';
+  }
+
+  var state = loadSettings();
+  var qScene = getQueryParam('scene');
+  if (qScene && SCENES.indexOf(qScene) !== -1) state.scene = qScene;
+
+  var isEmbed = getQueryParam('embed') === '1' && window.parent && window.parent !== window;
+  var backUrl = getQueryParam('back');
+  function closeEmbed() {
+    if (isEmbed) {
+      try { window.parent.postMessage({ td: 'saver-close' }, '*'); } catch (e) {}
+      return;
+    }
+    if (backUrl && /^(https?:\/\/|\/)/i.test(backUrl)) {
+      window.location.href = backUrl;
+    }
+  }
+  if (isEmbed || (backUrl && /^(https?:\/\/|\/)/i.test(backUrl))) {
+    btnBack.style.display = 'inline-block';
+    sepBack.style.display = 'inline-block';
+    btnBack.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      closeEmbed();
+    });
+  }
+
+  function isLiteMode() {
+    if (state.perf === 'lite') return true;
+    if (state.perf === 'smooth') return false;
+    return isOldIOS || lowCores;
+  }
+
+  function rand(a, b) {
+    return a + Math.random() * (b - a);
+  }
+
+  function clamp(v, a, b) {
+    return v < a ? a : (v > b ? b : v);
+  }
+
+  function seeded(seed) {
+    var s = seed % 2147483647;
+    if (s <= 0) s += 2147483646;
+    return function () {
+      s = (s * 16807) % 2147483647;
+      return (s - 1) / 2147483646;
+    };
+  }
+
+  function roundRectPath(c, x, y, w, h, r) {
+    var rr = Math.min(r, w * 0.5, h * 0.5);
+    c.beginPath();
+    c.moveTo(x + rr, y);
+    c.lineTo(x + w - rr, y);
+    c.quadraticCurveTo(x + w, y, x + w, y + rr);
+    c.lineTo(x + w, y + h - rr);
+    c.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+    c.lineTo(x + rr, y + h);
+    c.quadraticCurveTo(x, y + h, x, y + h - rr);
+    c.lineTo(x, y + rr);
+    c.quadraticCurveTo(x, y, x + rr, y);
+    c.closePath();
+  }
+
+  function pad2(n) {
+    return n < 10 ? '0' + n : '' + n;
+  }
+
+  /* -----------------------------------------------------------
+   * Pre-rendered soft glow sprites (fast on iOS 12 & Fire 7)
+   * ----------------------------------------------------------- */
+  function makeGlowSprite(size, stops) {
+    var c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    var g = c.getContext('2d');
+    var h = size * 0.5;
+    var gr = g.createRadialGradient(h, h, 0, h, h, h);
+    for (var i = 0; i < stops.length; i++) {
+      gr.addColorStop(stops[i][0], stops[i][1]);
+    }
+    g.fillStyle = gr;
+    g.fillRect(0, 0, size, size);
+    return c;
+  }
+
+  var SPRITES = {
+    warm: makeGlowSprite(96, [
+      [0, 'rgba(255,248,220,1)'],
+      [0.2, 'rgba(255,204,110,0.78)'],
+      [0.5, 'rgba(255,140,40,0.22)'],
+      [1, 'rgba(255,100,0,0)']
+    ]),
+    flameCore: makeGlowSprite(96, [
+      [0, 'rgba(255,244,185,0.92)'],
+      [0.24, 'rgba(255,186,58,0.72)'],
+      [0.58, 'rgba(235,84,12,0.34)'],
+      [1, 'rgba(165,24,0,0)']
+    ]),
+    flameOuter: makeGlowSprite(96, [
+      [0, 'rgba(255,138,32,0.75)'],
+      [0.36, 'rgba(218,62,12,0.45)'],
+      [0.72, 'rgba(145,22,4,0.16)'],
+      [1, 'rgba(90,8,0,0)']
+    ]),
+    fireBounce: makeGlowSprite(160, [
+      [0, 'rgba(255,132,38,0.62)'],
+      [0.4, 'rgba(210,78,18,0.24)'],
+      [1, 'rgba(120,25,0,0)']
+    ]),
+    snow: makeGlowSprite(48, [
+      [0, 'rgba(255,255,255,0.98)'],
+      [0.35, 'rgba(232,242,255,0.75)'],
+      [0.7, 'rgba(210,228,255,0.18)'],
+      [1, 'rgba(200,220,255,0)']
+    ]),
+    bokehGold: makeGlowSprite(96, [
+      [0, 'rgba(255,226,155,0.46)'],
+      [0.55, 'rgba(255,186,88,0.22)'],
+      [0.85, 'rgba(255,165,65,0.08)'],
+      [1, 'rgba(255,150,40,0)']
+    ]),
+    bokehRed: makeGlowSprite(96, [
+      [0, 'rgba(255,95,95,0.42)'],
+      [0.6, 'rgba(215,45,45,0.16)'],
+      [1, 'rgba(180,20,20,0)']
+    ]),
+    bokehGreen: makeGlowSprite(96, [
+      [0, 'rgba(110,235,165,0.36)'],
+      [0.6, 'rgba(40,170,95,0.12)'],
+      [1, 'rgba(10,120,60,0)']
+    ]),
+    ruby: makeGlowSprite(64, [
+      [0, 'rgba(255,215,215,1)'],
+      [0.25, 'rgba(255,78,78,0.85)'],
+      [0.6, 'rgba(200,20,28,0.25)'],
+      [1, 'rgba(150,0,0,0)']
+    ]),
+    emerald: makeGlowSprite(64, [
+      [0, 'rgba(225,255,232,1)'],
+      [0.25, 'rgba(72,226,120,0.85)'],
+      [0.6, 'rgba(24,158,68,0.25)'],
+      [1, 'rgba(0,110,40,0)']
+    ]),
+    sapphire: makeGlowSprite(64, [
+      [0, 'rgba(225,244,255,1)'],
+      [0.25, 'rgba(84,178,255,0.85)'],
+      [0.6, 'rgba(24,104,225,0.25)'],
+      [1, 'rgba(0,60,180,0)']
+    ]),
+    amber: makeGlowSprite(64, [
+      [0, 'rgba(255,248,215,1)'],
+      [0.28, 'rgba(255,196,74,0.88)'],
+      [0.62, 'rgba(235,126,24,0.26)'],
+      [1, 'rgba(180,60,0,0)']
+    ]),
+    moonGlow: makeGlowSprite(160, [
+      [0, 'rgba(255,250,232,0.52)'],
+      [0.35, 'rgba(198,218,255,0.18)'],
+      [0.7, 'rgba(120,160,235,0.06)'],
+      [1, 'rgba(80,120,220,0)']
+    ]),
+    smoke: makeGlowSprite(80, [
+      [0, 'rgba(210,220,238,0.28)'],
+      [0.5, 'rgba(185,198,220,0.13)'],
+      [1, 'rgba(160,175,205,0)']
+    ])
+  };
+
+  function getBulbSprite(idx, warmOnly) {
+    if (warmOnly) {
+      return idx % 3 === 0 ? SPRITES.amber : SPRITES.warm;
+    }
+    var arr = [SPRITES.ruby, SPRITES.amber, SPRITES.emerald, SPRITES.sapphire, SPRITES.warm];
+    return arr[idx % arr.length];
+  }
+
+  function getBulbColor(idx, warmOnly) {
+    if (warmOnly) {
+      return idx % 3 === 0 ? '#ffd07d' : '#fff0c4';
+    }
+    var cols = ['#ff5b5b', '#ffd166', '#4ce080', '#63b8ff', '#fff0c4'];
+    return cols[idx % cols.length];
+  }
+
+  /* -----------------------------------------------------------
+   * Viewport & offscreen background cache
+   * ----------------------------------------------------------- */
+  var W = 0;
+  var H = 0;
+  var DPR = 1;
+  var bgCache = document.createElement('canvas');
+  var bgCtx = bgCache.getContext('2d');
+  var treeLayer = document.createElement('canvas');
+  var treeCtx = treeLayer.getContext('2d');
+  var bgDirty = true;
+
+  var layout = {};
+  var embers = [];
+  var windowSnow = [];
+  var roomDust = [];
+  var villageSnow = [];
+  var chimneySmoke = [];
+  var villageStars = [];
+  var bokehOrbs = [];
+  var treeDust = [];
+  var sparkles = [];
+  var santa = { active: false, x: -200, y: 120, speed: 50, nextAt: 6 };
+
+  var fpLights = [];
+  var fpTreeLights = [];
+  var fpTreeOrnaments = [];
+  var villageWindows = [];
+  var villageChimneys = [];
+  var heroTreeLights = [];
+  var heroTreeOrnaments = [];
+  var heroTreeStar = { x: 0, y: 0, r: 22 };
+
+  function resize() {
+    var rawW = window.innerWidth || document.documentElement.clientWidth || 800;
+    var rawH = window.innerHeight || document.documentElement.clientHeight || 600;
+    W = rawW;
+    H = rawH;
+    DPR = isLiteMode() ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+    bgCache.width = canvas.width;
+    bgCache.height = canvas.height;
+    bgCtx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    treeLayer.width = canvas.width;
+    treeLayer.height = canvas.height;
+    treeCtx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    bgDirty = true;
+    initParticles();
+  }
+
+  /* -----------------------------------------------------------
+   * Helper to draw detailed evergreen pine fan layer
+   * ----------------------------------------------------------- */
+  function drawPineTreeStatic(c, cx, baseY, height, maxW, seedVal, tintDark, tintMid, tintLight) {
+    var r = seeded(seedVal);
+    var tiers = Math.max(7, Math.round(height / 34));
+    var topY = baseY - height;
+
+    // Trunk
+    c.fillStyle = '#2b1910';
+    c.fillRect(cx - maxW * 0.06, baseY - height * 0.14, maxW * 0.12, height * 0.14);
+
+    for (var t = tiers - 1; t >= 0; t--) {
+      var frac = t / (tiers - 1); // 0 top -> 1 bottom
+      var ty = topY + frac * (height * 0.86);
+      var tw = maxW * (0.14 + Math.pow(frac, 0.92) * 0.86);
+      var th = (height / tiers) * (1.55 + (1 - frac) * 0.25);
+
+      var gr = c.createLinearGradient(cx, ty, cx, ty + th);
+      gr.addColorStop(0, tintLight);
+      gr.addColorStop(0.55, tintMid);
+      gr.addColorStop(1, tintDark);
+      c.fillStyle = gr;
+
+      // Symmetric pine bough tier
+      c.beginPath();
+      c.moveTo(cx, ty - th * 0.2);
+      var half = 6;
+      for (var k = 1; k <= half; k++) {
+        var f = k / half;
+        var ex = cx + tw * 0.52 * f;
+        var ey = ty + th * (0.35 + f * 0.58);
+        c.quadraticCurveTo(
+          ex - tw * 0.05,
+          ey - th * 0.18,
+          ex + (k % 2 ? 3 : -2),
+          ey + (r() - 0.5) * 5
+        );
+      }
+      // Scalloped bottom
+      for (var m = half - 1; m >= -half; m--) {
+        var fm = m / half;
+        var bx = cx + tw * 0.52 * fm;
+        var droop = (1 - Math.abs(fm)) * th * 0.14;
+        var jag = (Math.abs(m) % 2 === 0 ? th * 0.11 : -th * 0.05) + (r() - 0.5) * 4;
+        c.lineTo(bx, ty + th * 0.88 + droop + jag);
+      }
+      for (var n = half - 1; n >= 0; n--) {
+        var fn = n / half;
+        var lx = cx - tw * 0.52 * fn;
+        var ly = ty + th * (0.35 + fn * 0.58);
+        c.quadraticCurveTo(
+          lx + tw * 0.05,
+          ly - th * 0.18,
+          lx,
+          ly - th * 0.06
+        );
+      }
+      c.closePath();
+      c.fill();
+
+      // Subtle rim highlight along left/top needles
+      c.strokeStyle = 'rgba(130, 185, 130, 0.12)';
+      c.lineWidth = 1.2;
+      c.stroke();
+    }
+  }
+
+  /* -----------------------------------------------------------
+   * Draw gift box helper
+   * ----------------------------------------------------------- */
+  function drawGift(c, x, y, w, h, boxCol, ribCol) {
+    c.save();
+    // Shadow
+    c.fillStyle = 'rgba(0,0,0,0.38)';
+    c.beginPath();
+    c.ellipse(x + w * 0.5, y + h, w * 0.62, Math.max(4, h * 0.14), 0, 0, Math.PI * 2);
+    c.fill();
+
+    // Body
+    c.fillStyle = boxCol;
+    roundRectPath(c, x, y + h * 0.18, w, h * 0.82, 3);
+    c.fill();
+
+    // Side shade
+    c.fillStyle = 'rgba(0,0,0,0.22)';
+    c.fillRect(x + w * 0.68, y + h * 0.18, w * 0.32, h * 0.82);
+
+    // Lid
+    c.fillStyle = boxCol;
+    roundRectPath(c, x - 3, y, w + 6, h * 0.24, 3);
+    c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.08)';
+    c.fillRect(x - 2, y + 1, w + 4, 3);
+
+    // Ribbons
+    c.fillStyle = ribCol;
+    c.fillRect(x + w * 0.5 - Math.max(3, w * 0.09), y, Math.max(6, w * 0.18), h);
+    c.fillRect(x, y + h * 0.55, w, Math.max(4, h * 0.12));
+
+    // Bow
+    var bx = x + w * 0.5;
+    c.strokeStyle = ribCol;
+    c.lineWidth = Math.max(2.5, w * 0.07);
+    c.beginPath();
+    c.ellipse(bx - w * 0.16, y - 3, w * 0.15, h * 0.1, -0.4, 0, Math.PI * 2);
+    c.stroke();
+    c.beginPath();
+    c.ellipse(bx + w * 0.16, y - 3, w * 0.15, h * 0.1, 0.4, 0, Math.PI * 2);
+    c.stroke();
+    c.restore();
+  }
+
+  /* -----------------------------------------------------------
+   * SCENE 1: Cozy Fireplace — static background cache
+   * ----------------------------------------------------------- */
+  function buildFireplaceBG(c) {
+    var r = seeded(20261225);
+    var portrait = H > W * 1.08;
+    var floorY = H * 0.87;
+
+    // Room wall gradient
+    var wg = c.createLinearGradient(0, 0, 0, floorY);
+    wg.addColorStop(0, '#120d10');
+    wg.addColorStop(0.5, '#1d1414');
+    wg.addColorStop(1, '#1a110f');
+    c.fillStyle = wg;
+    c.fillRect(0, 0, W, floorY);
+
+    // Subtle vertical wallpaper/paneling lines
+    c.strokeStyle = 'rgba(255, 210, 165, 0.025)';
+    c.lineWidth = 1;
+    var panelStep = Math.max(36, W / 24);
+    for (var px = 0; px < W; px += panelStep) {
+      c.beginPath();
+      c.moveTo(px, 0);
+      c.lineTo(px, floorY);
+      c.stroke();
+    }
+
+    // Wainscoting chair rail
+    var wainY = H * 0.62;
+    c.fillStyle = '#130d0c';
+    c.fillRect(0, wainY, W, floorY - wainY);
+    c.fillStyle = '#291b14';
+    c.fillRect(0, wainY - 6, W, 8);
+    c.fillStyle = 'rgba(255, 190, 120, 0.08)';
+    c.fillRect(0, wainY - 6, W, 2);
+
+    // Wooden floorboards
+    var fg = c.createLinearGradient(0, floorY, 0, H);
+    fg.addColorStop(0, '#271710');
+    fg.addColorStop(0.45, '#1b100b');
+    fg.addColorStop(1, '#0e0806');
+    c.fillStyle = fg;
+    c.fillRect(0, floorY, W, H - floorY);
+    c.strokeStyle = 'rgba(0,0,0,0.45)';
+    c.lineWidth = 1.5;
+    for (var ry = 1; ry <= 4; ry++) {
+      var yy = floorY + (H - floorY) * (ry / 4.2);
+      c.beginPath();
+      c.moveTo(0, yy);
+      c.lineTo(W, yy);
+      c.stroke();
+    }
+
+    // Fireplace dimensions (centered in landscape, lower-center in portrait)
+    var fpW = portrait ? Math.min(W * 0.84, 520) : clamp(W * 0.44, 340, 620);
+    var fpH = portrait ? Math.min(H * 0.46, 440) : clamp(H * 0.56, 300, 500);
+    var fpX = (W - fpW) * 0.5;
+    var fpY = floorY - fpH;
+    var openW = fpW * 0.62;
+    var openH = fpH * 0.62;
+    var openX = (W - openW) * 0.5;
+    var openY = floorY - openH;
+    var mantelH = Math.max(18, fpH * 0.068);
+    var mantelW = fpW * 1.14;
+    var mantelX = (W - mantelW) * 0.5;
+    var mantelY = fpY + mantelH * 0.25;
+
+    layout.fp = {
+      floorY: floorY,
+      fpX: fpX, fpY: fpY, fpW: fpW, fpH: fpH,
+      openX: openX, openY: openY, openW: openW, openH: openH,
+      mantelX: mantelX, mantelY: mantelY, mantelW: mantelW, mantelH: mantelH,
+      fireCX: W * 0.5,
+      fireBaseY: floorY - openH * 0.16,
+      portrait: portrait
+    };
+
+    // Chimney breast going up to ceiling
+    var breastW = fpW * 0.86;
+    var breastX = (W - breastW) * 0.5;
+    var bgBreast = c.createLinearGradient(breastX, 0, breastX + breastW, 0);
+    bgBreast.addColorStop(0, '#191110');
+    bgBreast.addColorStop(0.5, '#261816');
+    bgBreast.addColorStop(1, '#160f0e');
+    c.fillStyle = bgBreast;
+    c.fillRect(breastX, 0, breastW, fpY + 10);
+
+    // Subtle framed wreath above mantel (keep close above mantel in portrait)
+    var wrX = W * 0.5;
+    var wrR = clamp(Math.min(fpW * 0.17, fpY * 0.34), 28, 66);
+    var wrY = portrait ? (fpY - wrR * 2.1) : Math.max(54, fpY * 0.52);
+    if (wrY - wrR > 16) {
+      layout.fp.wreath = { x: wrX, y: wrY, r: wrR };
+      // Wreath drop shadow
+      c.fillStyle = 'rgba(0,0,0,0.32)';
+      c.beginPath();
+      c.arc(wrX, wrY + 5, wrR * 1.12, 0, Math.PI * 2);
+      c.fill();
+      // Fuller evergreen wreath ring (outer + inner needle layers)
+      for (var wi = 0; wi < 64; wi++) {
+        var ang = (wi / 64) * Math.PI * 2;
+        var radOff = (wi % 2 === 0 ? 1.04 : 0.92);
+        var lx = wrX + Math.cos(ang) * wrR * radOff;
+        var ly = wrY + Math.sin(ang) * wrR * radOff;
+        c.save();
+        c.translate(lx, ly);
+        c.rotate(ang + Math.PI * 0.5 + (r() - 0.5) * 0.55);
+        c.fillStyle = wi % 3 === 0 ? '#163d22' : (wi % 3 === 1 ? '#20522e' : '#2b6b3b');
+        c.beginPath();
+        c.ellipse(0, 0, wrR * 0.28, wrR * 0.13, 0, 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+      }
+      // Holly berries clustered on wreath
+      for (var hb = 0; hb < 10; hb++) {
+        var hang = (hb / 10) * Math.PI * 2 + 0.15;
+        if (Math.abs(hang - Math.PI * 0.5) < 0.35) continue;
+        var bx0 = wrX + Math.cos(hang) * wrR * 0.96;
+        var by0 = wrY + Math.sin(hang) * wrR * 0.96;
+        c.fillStyle = '#cc2f2f';
+        c.beginPath();
+        c.arc(bx0, by0, Math.max(2.6, wrR * 0.068), 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = 'rgba(255,215,215,0.45)';
+        c.beginPath();
+        c.arc(bx0 - 1, by0 - 1, Math.max(1, wrR * 0.022), 0, Math.PI * 2);
+        c.fill();
+      }
+      // Classic red ribbon bow with hanging tails at bottom of wreath
+      var bY = wrY + wrR * 0.94;
+      c.fillStyle = '#991b1b';
+      // Left tail
+      c.beginPath();
+      c.moveTo(wrX - wrR * 0.06, bY);
+      c.lineTo(wrX - wrR * 0.3, bY + wrR * 0.54);
+      c.lineTo(wrX - wrR * 0.18, bY + wrR * 0.44);
+      c.lineTo(wrX - wrR * 0.1, bY + wrR * 0.56);
+      c.lineTo(wrX + wrR * 0.02, bY + wrR * 0.06);
+      c.closePath();
+      c.fill();
+      // Right tail
+      c.beginPath();
+      c.moveTo(wrX + wrR * 0.06, bY);
+      c.lineTo(wrX + wrR * 0.3, bY + wrR * 0.54);
+      c.lineTo(wrX + wrR * 0.18, bY + wrR * 0.44);
+      c.lineTo(wrX + wrR * 0.1, bY + wrR * 0.56);
+      c.lineTo(wrX - wrR * 0.02, bY + wrR * 0.06);
+      c.closePath();
+      c.fill();
+      // Bow loops
+      c.fillStyle = '#c92a2a';
+      c.beginPath();
+      c.ellipse(wrX - wrR * 0.24, bY - wrR * 0.04, wrR * 0.24, wrR * 0.13, -0.28, 0, Math.PI * 2);
+      c.fill();
+      c.beginPath();
+      c.ellipse(wrX + wrR * 0.24, bY - wrR * 0.04, wrR * 0.24, wrR * 0.13, 0.28, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = '#a61f1f';
+      roundRectPath(c, wrX - wrR * 0.1, bY - wrR * 0.1, wrR * 0.2, wrR * 0.2, wrR * 0.06);
+      c.fill();
+    } else {
+      layout.fp.wreath = null;
+    }
+
+    // Window (left in landscape, upper-left in portrait)
+    var winW = portrait ? Math.min(W * 0.38, 175) : clamp((fpX - 40) * 0.72, 110, 230);
+    var winH = portrait ? Math.min(H * 0.22, 170) : clamp(H * 0.42, 170, 280);
+    var winX = portrait ? W * 0.07 : (fpX - winW) * 0.5;
+    var winY = portrait ? H * 0.07 : Math.max(46, fpY - 12);
+    if (winX > 10 && winW >= 90) {
+      layout.fp.win = { x: winX, y: winY, w: winW, h: winH };
+    } else {
+      layout.fp.win = null;
+    }
+
+    // Fireplace brick surround
+    c.save();
+    roundRectPath(c, fpX, mantelY + mantelH * 0.6, fpW, floorY - (mantelY + mantelH * 0.6), 4);
+    c.clip();
+
+    // Mortar base
+    c.fillStyle = '#1d1412';
+    c.fillRect(fpX, fpY, fpW, fpH);
+
+    // Hand-laid bricks
+    var brickH = Math.max(16, Math.round(fpH / 16));
+    var brickW = Math.round(brickH * 2.25);
+    var rows = Math.ceil(fpH / brickH) + 1;
+    var brickCols = ['#4d281e', '#583024', '#43221a', '#633526', '#3d1f18', '#522c20'];
+    for (var row = 0; row < rows; row++) {
+      var by = fpY + row * brickH;
+      var offset = (row % 2 === 0) ? 0 : brickW * 0.5;
+      for (var bx = fpX - offset; bx < fpX + fpW + brickW; bx += brickW) {
+        c.fillStyle = brickCols[Math.floor(r() * brickCols.length)];
+        roundRectPath(c, bx + 2, by + 2, brickW - 4, brickH - 4, 2);
+        c.fill();
+        // Slight top highlight on brick
+        c.fillStyle = 'rgba(255, 195, 145, 0.06)';
+        c.fillRect(bx + 3, by + 2, brickW - 6, 2);
+      }
+    }
+    c.restore();
+
+    // Raised stone hearth slab
+    var hearthW = fpW * 1.12;
+    var hearthH = Math.max(14, fpH * 0.045);
+    c.fillStyle = '#2d2320';
+    roundRectPath(c, (W - hearthW) * 0.5, floorY - hearthH * 0.45, hearthW, hearthH, 4);
+    c.fill();
+    c.fillStyle = 'rgba(255, 195, 130, 0.14)';
+    c.fillRect((W - hearthW) * 0.5 + 4, floorY - hearthH * 0.45, hearthW - 8, 2);
+
+    // Firebox opening (arch top)
+    c.save();
+    var archR = openW * 0.16;
+    c.beginPath();
+    c.moveTo(openX, floorY - hearthH * 0.35);
+    c.lineTo(openX, openY + archR);
+    c.quadraticCurveTo(openX, openY, openX + archR, openY);
+    c.quadraticCurveTo(W * 0.5, openY - openH * 0.09, openX + openW - archR, openY);
+    c.quadraticCurveTo(openX + openW, openY, openX + openW, openY + archR);
+    c.lineTo(openX + openW, floorY - hearthH * 0.35);
+    c.closePath();
+
+    // Dark recessed stone interior
+    var boxGr = c.createRadialGradient(W * 0.5, floorY - openH * 0.25, openW * 0.06, W * 0.5, openY + openH * 0.45, openW * 0.72);
+    boxGr.addColorStop(0, '#3a1b10');
+    boxGr.addColorStop(0.55, '#1a0c08');
+    boxGr.addColorStop(1, '#090403');
+    c.fillStyle = boxGr;
+    c.fill();
+    c.clip();
+
+    // Inner firebrick hints
+    c.strokeStyle = 'rgba(255, 130, 60, 0.07)';
+    c.lineWidth = 1;
+    for (var ir = 0; ir < 12; ir++) {
+      var iy = openY + ir * (openH / 10);
+      c.beginPath();
+      c.moveTo(openX, iy);
+      c.lineTo(openX + openW, iy);
+      c.stroke();
+    }
+    c.restore();
+
+    // Firebox stone frame border
+    c.save();
+    c.beginPath();
+    c.moveTo(openX, floorY - hearthH * 0.35);
+    c.lineTo(openX, openY + archR);
+    c.quadraticCurveTo(openX, openY, openX + archR, openY);
+    c.quadraticCurveTo(W * 0.5, openY - openH * 0.09, openX + openW - archR, openY);
+    c.quadraticCurveTo(openX + openW, openY, openX + openW, openY + archR);
+    c.lineTo(openX + openW, floorY - hearthH * 0.35);
+    c.strokeStyle = '#1b110f';
+    c.lineWidth = 9;
+    c.stroke();
+    c.strokeStyle = 'rgba(255, 160, 90, 0.14)';
+    c.lineWidth = 2;
+    c.stroke();
+    c.restore();
+
+    // Wooden mantel shelf
+    var mg = c.createLinearGradient(0, mantelY, 0, mantelY + mantelH);
+    mg.addColorStop(0, '#5a3622');
+    mg.addColorStop(0.35, '#412516');
+    mg.addColorStop(1, '#26140c');
+    c.fillStyle = mg;
+    roundRectPath(c, mantelX, mantelY, mantelW, mantelH, 4);
+    c.fill();
+    c.fillStyle = 'rgba(255, 220, 175, 0.16)';
+    c.fillRect(mantelX + 4, mantelY + 1, mantelW - 8, 2);
+
+    // Subtle draped garland on mantel
+    c.strokeStyle = '#1a4224';
+    c.lineWidth = Math.max(9, mantelH * 0.58);
+    c.lineCap = 'round';
+    c.beginPath();
+    var segs = 3;
+    for (var s = 0; s < segs; s++) {
+      var x0 = mantelX + (s / segs) * mantelW + 8;
+      var x1 = mantelX + ((s + 1) / segs) * mantelW - 8;
+      c.moveTo(x0, mantelY + mantelH * 0.55);
+      c.quadraticCurveTo((x0 + x1) * 0.5, mantelY + mantelH * 1.48, x1, mantelY + mantelH * 0.55);
+    }
+    c.stroke();
+    c.strokeStyle = '#296038';
+    c.lineWidth = Math.max(5, mantelH * 0.3);
+    c.stroke();
+
+    // Brass candlesticks on mantel
+    layout.fp.candles = [
+      { x: mantelX + mantelW * 0.11, y: mantelY, h: Math.max(26, mantelH * 1.55) },
+      { x: mantelX + mantelW * 0.89, y: mantelY, h: Math.max(30, mantelH * 1.75) }
+    ];
+    for (var ci = 0; ci < layout.fp.candles.length; ci++) {
+      var cd = layout.fp.candles[ci];
+      c.fillStyle = '#c49848';
+      c.fillRect(cd.x - 10, cd.y - 5, 20, 5);
+      c.fillRect(cd.x - 4, cd.y - 14, 8, 10);
+      c.fillStyle = '#f4ead8';
+      roundRectPath(c, cd.x - 5, cd.y - 14 - cd.h, 10, cd.h, 2);
+      c.fill();
+      c.fillStyle = '#d5c7af';
+      c.fillRect(cd.x + 1, cd.y - 14 - cd.h, 4, cd.h);
+    }
+
+    // Fairy light positions along mantel garland
+    fpLights = [];
+    for (var li = 0; li < 16; li++) {
+      var u = (li + 0.5) / 16;
+      var segU = (u * segs) % 1;
+      var lx2 = mantelX + u * mantelW;
+      var sag = Math.sin(segU * Math.PI) * mantelH * 0.82;
+      fpLights.push({
+        x: lx2,
+        y: mantelY + mantelH * 0.56 + sag,
+        phase: r() * Math.PI * 2,
+        speed: rand(1.1, 2.3),
+        idx: li
+      });
+    }
+
+    // Iron fireplace grate & layered logs (stored so flames sit naturally behind & around front log)
+    var logY = floorY - hearthH * 0.45 - 6;
+    layout.fp.logY = logY;
+    c.fillStyle = '#141110';
+    for (var gi = -2; gi <= 2; gi++) {
+      c.fillRect(W * 0.5 + gi * (openW * 0.14) - 2, logY - 14, 4, 20);
+    }
+    c.fillRect(W * 0.5 - openW * 0.34, logY - 6, openW * 0.68, 5);
+
+    // Back logs
+    c.save();
+    c.translate(W * 0.5 - openW * 0.06, logY - 18);
+    c.rotate(-0.18);
+    c.fillStyle = '#2a160e';
+    roundRectPath(c, -openW * 0.28, -11, openW * 0.52, 22, 9);
+    c.fill();
+    c.restore();
+
+    c.save();
+    c.translate(W * 0.5 + openW * 0.08, logY - 20);
+    c.rotate(0.2);
+    c.fillStyle = '#2e180f';
+    roundRectPath(c, -openW * 0.26, -10, openW * 0.5, 20, 9);
+    c.fill();
+    c.restore();
+
+    // Side Christmas tree (landscape right side)
+    fpTreeLights = [];
+    fpTreeOrnaments = [];
+    if (!portrait && W - (fpX + fpW) > 150) {
+      var rightSpace = W - (fpX + fpW);
+      var tCX = fpX + fpW + rightSpace * 0.52;
+      var tH = clamp(H * 0.64, 260, 460);
+      var tW = clamp(rightSpace * 0.78, 120, 260);
+      var tBase = floorY + 8;
+
+      // Tree stand
+      c.fillStyle = '#231610';
+      c.beginPath();
+      c.ellipse(tCX, tBase, tW * 0.16, 8, 0, 0, Math.PI * 2);
+      c.fill();
+
+      drawPineTreeStatic(c, tCX, tBase, tH, tW, 777, '#0d2616', '#153b22', '#205230');
+
+      // Gifts underneath
+      drawGift(c, tCX - tW * 0.38, tBase - 26, 36, 28, '#9e2626', '#e6b85c');
+      drawGift(c, tCX + tW * 0.06, tBase - 22, 32, 24, '#1e5b3a', '#e8d7b2');
+      drawGift(c, tCX - tW * 0.1, tBase - 18, 24, 20, '#2c4c7e', '#e6b85c');
+
+      layout.fp.treeStar = { x: tCX, y: tBase - tH - 2, r: Math.max(12, tW * 0.09) };
+
+      // Spiraling lights & ornaments on side tree
+      var lCount = 26;
+      for (var tl = 0; tl < lCount; tl++) {
+        var frac = 0.1 + (tl / (lCount - 1)) * 0.8;
+        var rowW = tW * 0.44 * frac;
+        var tx = tCX + Math.sin(tl * 1.45) * rowW;
+        var ty = (tBase - tH) + frac * tH * 0.86;
+        fpTreeLights.push({ x: tx, y: ty, phase: r() * Math.PI * 2, speed: rand(1.0, 2.2), idx: tl });
+      }
+      var oCols = ['#c93131', '#dfb14d', '#3a78c9', '#d9d4cc'];
+      for (var to = 0; to < 14; to++) {
+        var ofr = 0.16 + (to / 13) * 0.72;
+        var ow = tW * 0.38 * ofr;
+        var ox = tCX + Math.cos(to * 2.2) * ow;
+        var oy = (tBase - tH) + ofr * tH * 0.84;
+        fpTreeOrnaments.push({ x: ox, y: oy, r: rand(4.5, 6.8), col: oCols[to % oCols.length] });
+      }
+    } else {
+      layout.fp.treeStar = null;
+    }
+
+    // Small gift pair near hearth on floor for portrait
+    if (portrait) {
+      drawGift(c, fpX + 10, floorY - 20, 34, 24, '#9e2626', '#e6b85c');
+      drawGift(c, fpX + fpW - 44, floorY - 22, 32, 26, '#1e5b3a', '#e8d7b2');
+    }
+  }
+
+  /* -----------------------------------------------------------
+   * SCENE 2: Snowy Village — static background cache
+   * ----------------------------------------------------------- */
+  function buildVillageBG(c) {
+    var r = seeded(12252026);
+    var skyH = H * 0.7;
+
+    // Deep arctic twilight sky
+    var sg = c.createLinearGradient(0, 0, 0, skyH);
+    sg.addColorStop(0, '#070b18');
+    sg.addColorStop(0.5, '#111d38');
+    sg.addColorStop(1, '#203252');
+    c.fillStyle = sg;
+    c.fillRect(0, 0, W, H);
+
+    // Moon position
+    var mX = W * (H > W ? 0.72 : 0.76);
+    var mY = H * 0.2;
+    var mR = clamp(Math.min(W, H) * 0.068, 26, 54);
+    layout.vil = { moonX: mX, moonY: mY, moonR: mR };
+
+    c.drawImage(SPRITES.moonGlow, mX - mR * 3.8, mY - mR * 3.8, mR * 7.6, mR * 7.6);
+    c.fillStyle = '#fdf6df';
+    c.beginPath();
+    c.arc(mX, mY, mR, 0, Math.PI * 2);
+    c.fill();
+    // Subtle moon craters
+    c.fillStyle = 'rgba(205, 198, 175, 0.24)';
+    c.beginPath();
+    c.arc(mX - mR * 0.28, mY - mR * 0.14, mR * 0.22, 0, Math.PI * 2);
+    c.fill();
+    c.beginPath();
+    c.arc(mX + mR * 0.24, mY + mR * 0.22, mR * 0.16, 0, Math.PI * 2);
+    c.fill();
+
+    // Distant rolling hills
+    var h1Y = H * 0.64;
+    var h1 = c.createLinearGradient(0, h1Y - 40, 0, H);
+    h1.addColorStop(0, '#2e415e');
+    h1.addColorStop(1, '#1a273d');
+    c.fillStyle = h1;
+    c.beginPath();
+    c.moveTo(0, H);
+    c.lineTo(0, h1Y);
+    c.quadraticCurveTo(W * 0.22, h1Y - H * 0.1, W * 0.46, h1Y + 8);
+    c.quadraticCurveTo(W * 0.72, h1Y - H * 0.12, W, h1Y - H * 0.03);
+    c.lineTo(W, H);
+    c.closePath();
+    c.fill();
+
+    // Distant dark tree ridge
+    for (var dt = 0; dt < Math.round(W / 26); dt++) {
+      var tx = (dt / Math.round(W / 26)) * W + (r() - 0.5) * 20;
+      var ty = h1Y + Math.sin(tx / W * Math.PI * 2.2) * 14 - 4;
+      var th = rand(18, 40);
+      c.fillStyle = '#182538';
+      c.beginPath();
+      c.moveTo(tx, ty - th);
+      c.lineTo(tx + th * 0.34, ty + 16);
+      c.lineTo(tx - th * 0.34, ty + 16);
+      c.closePath();
+      c.fill();
+    }
+
+    // Mid hill
+    var h2Y = H * 0.73;
+    var h2 = c.createLinearGradient(0, h2Y - 30, 0, H);
+    h2.addColorStop(0, '#445978');
+    h2.addColorStop(0.55, '#2b3c57');
+    h2.addColorStop(1, '#192438');
+    c.fillStyle = h2;
+    c.beginPath();
+    c.moveTo(0, H);
+    c.lineTo(0, h2Y + 12);
+    c.quadraticCurveTo(W * 0.3, h2Y - H * 0.08, W * 0.58, h2Y + 6);
+    c.quadraticCurveTo(W * 0.84, h2Y - H * 0.06, W, h2Y + 10);
+    c.lineTo(W, H);
+    c.closePath();
+    c.fill();
+    // Moonlit snow rim
+    c.strokeStyle = 'rgba(220, 236, 255, 0.28)';
+    c.lineWidth = 2;
+    c.stroke();
+
+    // Village houses + chapel
+    villageWindows = [];
+    villageChimneys = [];
+    var houseSpecs = [
+      { xf: 0.14, w: 66, h: 42, roof: 30, ch: true },
+      { xf: 0.27, w: 54, h: 36, roof: 26, ch: false },
+      { xf: 0.41, w: 78, h: 48, roof: 36, ch: true },
+      { xf: 0.56, w: 46, h: 66, roof: 42, chapel: true },
+      { xf: 0.69, w: 72, h: 44, roof: 32, ch: true },
+      { xf: 0.84, w: 60, h: 38, roof: 28, ch: false }
+    ];
+    var scale = clamp(W / 960, 0.62, 1.2);
+    for (var i = 0; i < houseSpecs.length; i++) {
+      var sp = houseSpecs[i];
+      var hx = sp.xf * W;
+      var hw = sp.w * scale;
+      var hh = sp.h * scale;
+      var hr = sp.roof * scale;
+      var hy = h2Y + 18 + Math.sin(sp.xf * 5.2) * 14 * scale;
+
+      // Ground shadow
+      c.fillStyle = 'rgba(10, 18, 32, 0.42)';
+      c.beginPath();
+      c.ellipse(hx, hy + 2, hw * 0.62, 7 * scale, 0, 0, Math.PI * 2);
+      c.fill();
+
+      // Chimney
+      if (sp.ch) {
+        var chx = hx + hw * 0.24;
+        var chy = hy - hh - hr * 0.72;
+        c.fillStyle = '#2b222a';
+        c.fillRect(chx, chy, 11 * scale, hr * 0.68);
+        c.fillStyle = '#d7e5f8';
+        c.fillRect(chx - 2 * scale, chy - 2 * scale, 15 * scale, 4 * scale);
+        villageChimneys.push({ x: chx + 5.5 * scale, y: chy - 2 * scale });
+      }
+
+      // Wall body
+      c.fillStyle = sp.chapel ? '#3b3746' : (i % 2 === 0 ? '#3a2b29' : '#2d2d3a');
+      c.fillRect(hx - hw * 0.5, hy - hh, hw, hh);
+      c.fillStyle = 'rgba(0,0,0,0.22)';
+      c.fillRect(hx + hw * 0.14, hy - hh, hw * 0.36, hh);
+
+      // Roof + thick snow cap
+      c.fillStyle = '#1f2536';
+      c.beginPath();
+      c.moveTo(hx - hw * 0.62, hy - hh + 4);
+      c.lineTo(hx, hy - hh - hr);
+      c.lineTo(hx + hw * 0.62, hy - hh + 4);
+      c.closePath();
+      c.fill();
+
+      c.fillStyle = '#dde9fa';
+      c.beginPath();
+      c.moveTo(hx - hw * 0.66, hy - hh + 5);
+      c.quadraticCurveTo(hx - hw * 0.32, hy - hh - hr * 0.58, hx, hy - hh - hr - 3);
+      c.quadraticCurveTo(hx + hw * 0.32, hy - hh - hr * 0.58, hx + hw * 0.66, hy - hh + 5);
+      c.quadraticCurveTo(hx, hy - hh - hr * 0.72, hx - hw * 0.66, hy - hh + 5);
+      c.fill();
+
+      if (sp.chapel) {
+        // Little cross/star on steeple
+        c.fillStyle = '#ffe59c';
+        c.fillRect(hx - 1.5, hy - hh - hr - 16 * scale, 3, 14 * scale);
+        c.fillRect(hx - 5 * scale, hy - hh - hr - 12 * scale, 10 * scale, 2.5);
+        // Arched glowing window
+        villageWindows.push({
+          x: hx - 6 * scale, y: hy - hh * 0.76,
+          w: 12 * scale, h: 20 * scale, phase: r() * Math.PI * 2
+        });
+      } else {
+        // Cozy glowing windows
+        var ww = 12 * scale;
+        var wh = 13 * scale;
+        villageWindows.push({ x: hx - hw * 0.3, y: hy - hh * 0.66, w: ww, h: wh, phase: r() * Math.PI * 2 });
+        villageWindows.push({ x: hx + hw * 0.1, y: hy - hh * 0.66, w: ww, h: wh, phase: r() * Math.PI * 2 });
+        if (hw > 64 * scale) {
+          villageWindows.push({ x: hx - ww * 0.45, y: hy - hh - hr * 0.38, w: ww * 0.9, h: wh * 0.85, phase: r() * Math.PI * 2 });
+        }
+      }
+    }
+
+    // Foreground snowy ridge (smooth continuous wave)
+    var h3Y = H * 0.84;
+    var h3 = c.createLinearGradient(0, h3Y - 16, 0, H);
+    h3.addColorStop(0, '#c8d9f0');
+    h3.addColorStop(0.28, '#7a95ba');
+    h3.addColorStop(1, '#2a3c59');
+    c.fillStyle = h3;
+    c.beginPath();
+    c.moveTo(0, H);
+    for (var rx = 0; rx <= W + 24; rx += 24) {
+      var rf = rx / W;
+      var ry = h3Y + Math.sin(rf * Math.PI * 2.0 + 0.6) * 14 - Math.cos(rf * Math.PI * 1.1) * 8;
+      c.lineTo(rx, ry);
+    }
+    c.lineTo(W, H);
+    c.closePath();
+    c.fill();
+
+    // Foreground snow-dusted pines on left & right edges
+    drawPineTreeStatic(c, W * 0.06, H * 0.97, clamp(H * 0.34, 150, 260), clamp(W * 0.14, 90, 155), 31, '#0e1d26', '#162d38', '#254754');
+    drawPineTreeStatic(c, W * 0.94, H * 0.99, clamp(H * 0.38, 165, 290), clamp(W * 0.15, 95, 170), 43, '#0e1d26', '#162d38', '#254754');
+  }
+
+  /* -----------------------------------------------------------
+   * SCENE 3: Festive Tree — static background cache
+   * ----------------------------------------------------------- */
+  function buildTreeBG(c, tc) {
+    var r = seeded(998877);
+
+    // Rich cozy dark emerald-midnight backdrop (bokeh draws between bg & treeLayer)
+    var bg = c.createRadialGradient(W * 0.5, H * 0.44, Math.min(W, H) * 0.06, W * 0.5, H * 0.5, Math.max(W, H) * 0.78);
+    bg.addColorStop(0, '#173124');
+    bg.addColorStop(0.55, '#0d1d16');
+    bg.addColorStop(1, '#060c09');
+    c.fillStyle = bg;
+    c.fillRect(0, 0, W, H);
+
+    // Floor band
+    var floorY = H * 0.88;
+    var fg = c.createLinearGradient(0, floorY, 0, H);
+    fg.addColorStop(0, '#231610');
+    fg.addColorStop(1, '#0e0806');
+    c.fillStyle = fg;
+    c.fillRect(0, floorY, W, H - floorY);
+
+    // Hero centered tree drawn onto transparent foreground layer so bokeh sits behind it
+    tc.clearRect(0, 0, W, H);
+    var tCX = W * 0.5;
+    var tH = clamp(H * 0.74, 290, 620);
+    var tW = clamp(Math.min(W * 0.66, tH * 0.72), 210, 480);
+    var tBase = floorY + 12;
+
+    // Tree skirt
+    var sk = tc.createRadialGradient(tCX, tBase - 2, 10, tCX, tBase, tW * 0.42);
+    sk.addColorStop(0, '#8d2424');
+    sk.addColorStop(0.75, '#591414');
+    sk.addColorStop(1, 'rgba(60, 12, 12, 0)');
+    tc.fillStyle = sk;
+    tc.beginPath();
+    tc.ellipse(tCX, tBase, tW * 0.44, Math.max(16, H * 0.04), 0, 0, Math.PI * 2);
+    tc.fill();
+
+    drawPineTreeStatic(tc, tCX, tBase, tH, tW, 2026, '#092213', '#123e22', '#1f5e35');
+
+    // Warm golden garland swags
+    var rows = 5;
+    tc.strokeStyle = 'rgba(235, 192, 92, 0.42)';
+    tc.lineWidth = Math.max(2, tW * 0.009);
+    for (var gr = 1; gr <= rows; gr++) {
+      var fr = gr / (rows + 0.6);
+      var gy = (tBase - tH) + fr * tH * 0.85;
+      var gw = tW * 0.44 * fr;
+      tc.beginPath();
+      tc.moveTo(tCX - gw, gy - 8);
+      tc.quadraticCurveTo(tCX, gy + tH * 0.055, tCX + gw, gy - 4);
+      tc.stroke();
+    }
+
+    // Wrapped gifts underneath
+    var gs = clamp(tW / 320, 0.65, 1.25);
+    drawGift(tc, tCX - tW * 0.36, tBase - 42 * gs, 56 * gs, 44 * gs, '#a32626', '#ecc268');
+    drawGift(tc, tCX - tW * 0.14, tBase - 32 * gs, 46 * gs, 36 * gs, '#1c5c38', '#f0dec0');
+    drawGift(tc, tCX + tW * 0.12, tBase - 46 * gs, 52 * gs, 48 * gs, '#284a82', '#ecc268');
+    drawGift(tc, tCX + tW * 0.29, tBase - 28 * gs, 38 * gs, 30 * gs, '#b88530', '#962222');
+
+    heroTreeStar = { x: tCX, y: tBase - tH - 8, r: clamp(tW * 0.088, 18, 34) };
+
+    // Populate twinkling lights & glossy ornaments
+    heroTreeLights = [];
+    var lightCount = isLiteMode() ? 40 : 62;
+    for (var i = 0; i < lightCount; i++) {
+      var lf = 0.12 + (i / (lightCount - 1)) * 0.78;
+      var lw = tW * 0.44 * lf;
+      var lx = tCX + Math.sin(i * 1.18) * lw;
+      var ly = (tBase - tH) + lf * tH * 0.86 + Math.cos(i * 0.7) * 5;
+      heroTreeLights.push({
+        x: lx, y: ly,
+        phase: r() * Math.PI * 2,
+        speed: rand(0.9, 2.2),
+        idx: i,
+        r: rand(2.3, 3.8)
+      });
+    }
+
+    heroTreeOrnaments = [];
+    var oPalette = [
+      ['#ff6b6b', '#a81818'],
+      ['#ffe08a', '#b87c18'],
+      ['#7ac5ff', '#1c559e'],
+      ['#f2f2f2', '#8f969e'],
+      ['#e89c6b', '#9c481c']
+    ];
+    var oCount = isLiteMode() ? 22 : 34;
+    for (var oi = 0; oi < oCount; oi++) {
+      var of = 0.14 + (oi / (oCount - 1)) * 0.73;
+      var ow = tW * 0.39 * of;
+      var ox = tCX + Math.cos(oi * 2.399) * ow;
+      var oy = (tBase - tH) + of * tH * 0.85;
+      heroTreeOrnaments.push({
+        x: ox, y: oy,
+        r: rand(6.5, 11) * gs,
+        c1: oPalette[oi % oPalette.length][0],
+        c2: oPalette[oi % oPalette.length][1]
+      });
+    }
+  }
+
+  /* -----------------------------------------------------------
+   * Particle initialization
+   * ----------------------------------------------------------- */
+  function initParticles() {
+    var lite = isLiteMode();
+
+    // Fireplace embers
+    embers = [];
+    var emCount = lite ? 18 : 34;
+    for (var i = 0; i < emCount; i++) {
+      embers.push(makeEmber(true));
+    }
+
+    // Window snowfall
+    windowSnow = [];
+    var wsCount = lite ? 24 : 44;
+    for (var j = 0; j < wsCount; j++) {
+      windowSnow.push({
+        u: Math.random(),
+        v: Math.random(),
+        speed: rand(0.06, 0.18),
+        drift: rand(-0.04, 0.04),
+        r: rand(1.1, 2.8),
+        phase: Math.random() * Math.PI * 2
+      });
+    }
+
+    // Gentle warm dust floating in room
+    roomDust = [];
+    var rdCount = lite ? 12 : 24;
+    for (var d = 0; d < rdCount; d++) {
+      roomDust.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        vx: rand(-5, 5),
+        vy: rand(-8, -2),
+        r: rand(1.2, 2.6),
+        a: rand(0.12, 0.35),
+        phase: Math.random() * Math.PI * 2
+      });
+    }
+
+    // Village snow
+    villageSnow = [];
+    var vsCount = lite ? 55 : 115;
+    for (var v = 0; v < vsCount; v++) {
+      var depth = Math.random();
+      villageSnow.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        depth: depth,
+        vy: 18 + depth * 52,
+        vx: rand(-12, 18) * (0.4 + depth),
+        r: 1.5 + depth * (depth > 0.85 ? 8.5 : 3.2),
+        alpha: depth > 0.85 ? rand(0.2, 0.42) : rand(0.45, 0.92),
+        phase: Math.random() * Math.PI * 2
+      });
+    }
+
+    // Village stars
+    villageStars = [];
+    var stCount = lite ? 48 : 88;
+    for (var s = 0; s < stCount; s++) {
+      villageStars.push({
+        x: Math.random() * W,
+        y: Math.random() * H * 0.56,
+        r: rand(0.7, 2.1),
+        phase: Math.random() * Math.PI * 2,
+        speed: rand(0.6, 2.0)
+      });
+    }
+
+    chimneySmoke = [];
+
+    // Bokeh orbs for Tree scene
+    bokehOrbs = [];
+    var bkCount = lite ? 12 : 22;
+    for (var b = 0; b < bkCount; b++) {
+      bokehOrbs.push({
+        x: Math.random() * W,
+        y: Math.random() * H * 0.88,
+        r: rand(34, 96),
+        vx: rand(-5, 5),
+        vy: rand(-4, 4),
+        phase: Math.random() * Math.PI * 2,
+        sprite: b % 4 === 0 ? SPRITES.bokehRed : (b % 4 === 1 ? SPRITES.bokehGreen : SPRITES.bokehGold)
+      });
+    }
+
+    treeDust = [];
+    var tdCount = lite ? 28 : 54;
+    for (var td = 0; td < tdCount; td++) {
+      treeDust.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        vy: rand(10, 32),
+        vx: rand(-8, 10),
+        r: rand(1.4, 3.6),
+        phase: Math.random() * Math.PI * 2
+      });
+    }
+  }
+
+  function makeEmber(randomLife) {
+    return {
+      ox: rand(-0.22, 0.22),
+      oy: randomLife ? rand(0, 0.65) : 0,
+      vx: rand(-0.04, 0.04),
+      vy: rand(0.18, 0.48),
+      life: randomLife ? Math.random() : 0,
+      maxLife: rand(1.4, 3.2),
+      r: rand(1.4, 3.4),
+      phase: Math.random() * Math.PI * 2
+    };
+  }
+
+  function spawnTapSparkles(x, y) {
+    var count = isLiteMode() ? 8 : 16;
+    for (var i = 0; i < count; i++) {
+      var ang = Math.random() * Math.PI * 2;
+      var spd = rand(28, 105);
+      sparkles.push({
+        x: x, y: y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 22,
+        life: 0,
+        maxLife: rand(0.7, 1.3),
+        r: rand(2.5, 6)
+      });
+    }
+  }
+
+  /* -----------------------------------------------------------
+   * Helper: 5-point glowing star topper
+   * ----------------------------------------------------------- */
+  function drawStar(c, x, y, r, pulse) {
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    var glowR = r * (3.2 + pulse * 0.65);
+    c.drawImage(SPRITES.warm, x - glowR, y - glowR, glowR * 2, glowR * 2);
+
+    // Subtle cross flare
+    c.strokeStyle = 'rgba(255, 240, 185, ' + (0.4 + pulse * 0.28) + ')';
+    c.lineWidth = Math.max(1.5, r * 0.08);
+    var fl = r * (1.7 + pulse * 0.45);
+    c.beginPath();
+    c.moveTo(x - fl, y);
+    c.lineTo(x + fl, y);
+    c.moveTo(x, y - fl);
+    c.lineTo(x, y + fl);
+    c.stroke();
+
+    c.globalCompositeOperation = 'source-over';
+    c.fillStyle = '#fff5cf';
+    c.beginPath();
+    for (var i = 0; i < 10; i++) {
+      var rad = i % 2 === 0 ? r : r * 0.42;
+      var a = -Math.PI * 0.5 + (i * Math.PI) / 5;
+      var px = x + Math.cos(a) * rad;
+      var py = y + Math.sin(a) * rad;
+      if (i === 0) c.moveTo(px, py);
+      else c.lineTo(px, py);
+    }
+    c.closePath();
+    c.fill();
+    c.restore();
+  }
+
+  /* -----------------------------------------------------------
+   * FRAME RENDERERS
+   * ----------------------------------------------------------- */
+  function renderFireplace(t, dt) {
+    var fp = layout.fp;
+    if (!fp) return;
+    var warmOnly = state.lights === 'warm';
+
+    // 1. Static room/brick background
+    ctx.drawImage(bgCache, 0, 0, W, H);
+
+    // 2. Animated snowy window
+    if (fp.win) {
+      var wn = fp.win;
+      ctx.save();
+      roundRectPath(ctx, wn.x, wn.y, wn.w, wn.h, 3);
+      ctx.clip();
+
+      var skyG = ctx.createLinearGradient(0, wn.y, 0, wn.y + wn.h);
+      skyG.addColorStop(0, '#091124');
+      skyG.addColorStop(0.65, '#192948');
+      skyG.addColorStop(1, '#2f4569');
+      ctx.fillStyle = skyG;
+      ctx.fillRect(wn.x, wn.y, wn.w, wn.h);
+
+      // Tiny moon inside window
+      var wmX = wn.x + wn.w * 0.72;
+      var wmY = wn.y + wn.h * 0.24;
+      ctx.drawImage(SPRITES.moonGlow, wmX - 30, wmY - 30, 60, 60);
+      ctx.fillStyle = '#fbf2d4';
+      ctx.beginPath();
+      ctx.arc(wmX, wmY, Math.max(8, wn.w * 0.085), 0, Math.PI * 2);
+      ctx.fill();
+
+      // Snowy pines outside window
+      ctx.fillStyle = '#111e33';
+      ctx.beginPath();
+      ctx.moveTo(wn.x, wn.y + wn.h);
+      ctx.lineTo(wn.x, wn.y + wn.h * 0.8);
+      ctx.quadraticCurveTo(wn.x + wn.w * 0.5, wn.y + wn.h * 0.72, wn.x + wn.w, wn.y + wn.h * 0.82);
+      ctx.lineTo(wn.x + wn.w, wn.y + wn.h);
+      ctx.closePath();
+      ctx.fill();
+      for (var wp = 0; wp < 5; wp++) {
+        var px = wn.x + wn.w * (0.12 + wp * 0.2);
+        var ph = wn.h * (wp % 2 === 0 ? 0.24 : 0.17);
+        var py = wn.y + wn.h * 0.84;
+        ctx.fillStyle = '#0c1626';
+        ctx.beginPath();
+        ctx.moveTo(px, py - ph);
+        ctx.lineTo(px + ph * 0.42, py + 12);
+        ctx.lineTo(px - ph * 0.42, py + 12);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Falling snow inside window
+      ctx.fillStyle = 'rgba(240, 248, 255, 0.85)';
+      for (var ws = 0; ws < windowSnow.length; ws++) {
+        var f = windowSnow[ws];
+        f.v += f.speed * dt;
+        f.u += (f.drift + Math.sin(t * 0.9 + f.phase) * 0.025) * dt;
+        if (f.v > 1.05) { f.v = -0.05; f.u = Math.random(); }
+        if (f.u < -0.05) f.u = 1.05;
+        if (f.u > 1.05) f.u = -0.05;
+        ctx.beginPath();
+        ctx.arc(wn.x + f.u * wn.w, wn.y + f.v * wn.h, f.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Soft frost corners
+      ctx.strokeStyle = 'rgba(220, 238, 255, 0.18)';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(wn.x, wn.y, wn.w, wn.h);
+      ctx.restore();
+
+      // Wooden mullions & frame
+      ctx.fillStyle = '#332018';
+      ctx.fillRect(wn.x + wn.w * 0.5 - 3, wn.y, 6, wn.h);
+      ctx.fillRect(wn.x, wn.y + wn.h * 0.5 - 3, wn.w, 6);
+      ctx.strokeStyle = '#3d261c';
+      ctx.lineWidth = 8;
+      roundRectPath(ctx, wn.x, wn.y, wn.w, wn.h, 3);
+      ctx.stroke();
+      ctx.fillStyle = '#4e3123';
+      ctx.fillRect(wn.x - 8, wn.y + wn.h, wn.w + 16, 10);
+    }
+
+    // 3. Fire flicker intensity
+    var flicker = 0.88 + Math.sin(t * 6.3) * 0.06 + Math.sin(t * 14.1) * 0.04 + Math.sin(t * 23.7) * 0.025;
+    var cx = fp.fireCX;
+    var by = fp.fireBaseY;
+    var ow = fp.openW;
+    var oh = fp.openH;
+
+    // 4. Warm ambient firelight bounce across room & hearth
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    var bounceR = Math.max(ow * 2.1, Math.min(W, H) * 0.62) * flicker;
+    ctx.globalAlpha = 0.34 * flicker;
+    ctx.drawImage(SPRITES.fireBounce, cx - bounceR, by - bounceR * 0.72, bounceR * 2, bounceR * 1.45);
+    ctx.globalAlpha = 0.28 * flicker;
+    ctx.drawImage(SPRITES.fireBounce, cx - ow * 0.9, fp.floorY - oh * 0.2, ow * 1.8, oh * 0.72);
+    ctx.restore();
+
+    // 5. Glowing ember bed beneath logs
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (var eb = 0; eb < 5; eb++) {
+      var ex = cx + (eb - 2) * (ow * 0.1);
+      var er = ow * (0.095 + 0.025 * Math.sin(t * 5 + eb));
+      ctx.globalAlpha = 0.28 + 0.1 * Math.sin(t * 3.8 + eb * 1.7);
+      ctx.drawImage(SPRITES.flameOuter, ex - er, by - er * 0.45, er * 2, er * 0.9);
+    }
+
+    // 6. Layered organic flames (rich orange outer + golden core, never blown out to flat white)
+    var flameCount = isLiteMode() ? 8 : 11;
+    for (var fl = 0; fl < flameCount; fl++) {
+      var spread = (fl / (flameCount - 1)) - 0.5;
+      var centerWeight = 1 - Math.abs(spread) * 1.55;
+      var wave = Math.sin(t * (3.9 + (fl % 4) * 1.05) + fl * 2.1);
+      var wave2 = Math.cos(t * (6.4 + (fl % 3) * 1.2) + fl * 0.9);
+      var fx = cx + spread * ow * 0.48 + wave * ow * 0.032;
+      var fh = oh * (0.28 + Math.max(0, centerWeight) * 0.36) * (0.84 + 0.2 * Math.abs(wave2));
+      var fw = ow * (0.09 + Math.max(0, centerWeight) * 0.055);
+
+      // Outer deep red-orange lick
+      for (var seg = 0; seg < 3; seg++) {
+        var sf = seg / 2.2;
+        var sx = fx + wave * sf * ow * 0.075;
+        var sy = by - sf * fh * 0.72 - 10;
+        var sr = fw * (1.12 - sf * 0.46);
+        ctx.globalAlpha = (0.34 - sf * 0.12) * flicker;
+        ctx.drawImage(SPRITES.flameOuter, sx - sr, sy - sr * 1.45, sr * 2, sr * 2.9);
+      }
+      // Inner warm amber tongue (smaller & thinner for natural flicker texture)
+      if (centerWeight > 0.15) {
+        var ix = fx + wave * ow * 0.03;
+        var iy = by - fh * 0.28 - 8;
+        var ir = fw * 0.68;
+        ctx.globalAlpha = 0.28 * flicker;
+        ctx.drawImage(SPRITES.flameCore, ix - ir, iy - ir * 1.55, ir * 2, ir * 3.1);
+      }
+    }
+
+    // Crisp subtle bright core right between the logs
+    var coreR = ow * 0.13 * flicker;
+    ctx.globalAlpha = 0.32 * flicker;
+    ctx.drawImage(SPRITES.warm, cx - coreR, by - coreR * 0.85, coreR * 2, coreR * 1.4);
+    ctx.restore();
+
+    // Front charred log + glowing ember cracks sitting in front of flame base
+    var lY = fp.logY || by;
+    ctx.save();
+    ctx.fillStyle = '#1d100a';
+    roundRectPath(ctx, cx - ow * 0.31, lY - 12, ow * 0.62, 22, 10);
+    ctx.fill();
+    // Warm firelight top rim
+    ctx.strokeStyle = 'rgba(255, 145, 55, ' + (0.48 * flicker) + ')';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - ow * 0.26, lY - 10);
+    ctx.lineTo(cx + ow * 0.26, lY - 10);
+    ctx.stroke();
+    // Glowing orange wood ember fissures
+    ctx.strokeStyle = 'rgba(255, 118, 28, ' + (0.55 + 0.25 * Math.sin(t * 4.5)) + ')';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cx - ow * 0.16, lY - 2);
+    ctx.lineTo(cx - ow * 0.04, lY + 2);
+    ctx.lineTo(cx + ow * 0.08, lY - 3);
+    ctx.moveTo(cx + ow * 0.02, lY + 4);
+    ctx.lineTo(cx + ow * 0.18, lY + 2);
+    ctx.stroke();
+    // Cut log ends
+    ctx.fillStyle = '#4e2412';
+    ctx.beginPath();
+    ctx.ellipse(cx - ow * 0.295, lY - 1, 6.5, 9.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(cx + ow * 0.295, lY - 1, 6.5, 9.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Iron grate prongs in front
+    ctx.fillStyle = '#120f0e';
+    for (var fgi = -2; fgi <= 2; fgi++) {
+      ctx.fillRect(cx + fgi * (ow * 0.13) - 2, lY - 8, 3.5, 16);
+    }
+    ctx.restore();
+
+    // 7. Rising sparks / embers
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (var ei = 0; ei < embers.length; ei++) {
+      var em = embers[ei];
+      em.life += dt;
+      if (em.life >= em.maxLife) {
+        embers[ei] = makeEmber(false);
+        continue;
+      }
+      var p = em.life / em.maxLife;
+      var px2 = cx + (em.ox + em.vx * em.life) * ow + Math.sin(t * 5 + em.phase) * 9 * p;
+      var py2 = by - (em.oy + em.vy * em.life) * oh;
+      if (py2 < fp.openY - 12) {
+        embers[ei] = makeEmber(false);
+        continue;
+      }
+      ctx.globalAlpha = (1 - p) * (0.65 + 0.35 * Math.sin(t * 16 + em.phase));
+      ctx.drawImage(SPRITES.warm, px2 - em.r * 2.2, py2 - em.r * 2.2, em.r * 4.4, em.r * 4.4);
+    }
+    ctx.restore();
+
+    // 8. Hanging stockings on mantel (gently swaying in warm draft)
+    var stCols = [
+      { body: '#a82323', heel: '#f2e8d4' },
+      { body: '#1f5c35', heel: '#a82323' },
+      { body: '#c93838', heel: '#f2e8d4' }
+    ];
+    for (var st = 0; st < 3; st++) {
+      var stX = fp.mantelX + fp.mantelW * (0.26 + st * 0.24);
+      var stY = fp.mantelY + fp.mantelH * 0.85;
+      var sway = Math.sin(t * 0.85 + st * 1.3) * 0.035;
+      var sc = clamp(fp.fpH / 410, 0.72, 1.15);
+      ctx.save();
+      ctx.translate(stX, stY);
+      ctx.rotate(sway);
+      // Hanging loop
+      ctx.strokeStyle = '#d4b882';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, -4);
+      ctx.lineTo(0, 8 * sc);
+      ctx.stroke();
+      // Sock
+      ctx.fillStyle = stCols[st].body;
+      roundRectPath(ctx, -11 * sc, 10 * sc, 22 * sc, 42 * sc, 8 * sc);
+      ctx.fill();
+      roundRectPath(ctx, -11 * sc, 36 * sc, 34 * sc, 19 * sc, 9 * sc);
+      ctx.fill();
+      // Toe accent
+      ctx.fillStyle = stCols[st].heel;
+      ctx.beginPath();
+      ctx.arc(17 * sc, 45 * sc, 9 * sc, -Math.PI * 0.5, Math.PI * 0.5);
+      ctx.fill();
+      // White fluffy cuff
+      ctx.fillStyle = '#efe6d5';
+      roundRectPath(ctx, -14 * sc, 6 * sc, 28 * sc, 12 * sc, 5 * sc);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 9. Mantel candles flickering
+    ctx.save();
+    for (var ci = 0; ci < fp.candles.length; ci++) {
+      var cd = fp.candles[ci];
+      var fy = cd.y - 14 - cd.h - 6;
+      var cf = 0.88 + Math.sin(t * 8.5 + ci * 2.4) * 0.14;
+      var sw = Math.sin(t * 5.2 + ci * 1.7) * 1.6;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.45 * cf;
+      ctx.drawImage(SPRITES.warm, cd.x - 28 * cf, fy - 28 * cf, 56 * cf, 56 * cf);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#fff3c4';
+      ctx.beginPath();
+      ctx.moveTo(cd.x + sw, fy - 11 * cf);
+      ctx.quadraticCurveTo(cd.x + 5, fy + 2, cd.x, fy + 5);
+      ctx.quadraticCurveTo(cd.x - 5, fy + 2, cd.x + sw, fy - 11 * cf);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 10. Twinkling mantel garland lights
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (var li = 0; li < fpLights.length; li++) {
+      var l = fpLights[li];
+      var tw = 0.55 + 0.45 * Math.sin(t * l.speed + l.phase);
+      ctx.globalAlpha = 0.65 * tw + 0.15;
+      var sp = getBulbSprite(l.idx, warmOnly);
+      ctx.drawImage(sp, l.x - 16, l.y - 16, 32, 32);
+      ctx.fillStyle = getBulbColor(l.idx, warmOnly);
+      ctx.beginPath();
+      ctx.arc(l.x, l.y, 2.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 11. Side Christmas tree lights, ornaments & star
+    if (fp.treeStar) {
+      for (var to = 0; to < fpTreeOrnaments.length; to++) {
+        var o = fpTreeOrnaments[to];
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = o.col;
+        ctx.beginPath();
+        ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.42)';
+        ctx.beginPath();
+        ctx.arc(o.x - o.r * 0.3, o.y - o.r * 0.3, o.r * 0.28, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalCompositeOperation = 'lighter';
+      for (var tl = 0; tl < fpTreeLights.length; tl++) {
+        var lb = fpTreeLights[tl];
+        var btw = 0.5 + 0.5 * Math.sin(t * lb.speed + lb.phase);
+        ctx.globalAlpha = 0.58 * btw + 0.16;
+        ctx.drawImage(getBulbSprite(lb.idx, warmOnly), lb.x - 14, lb.y - 14, 28, 28);
+        ctx.fillStyle = getBulbColor(lb.idx, warmOnly);
+        ctx.beginPath();
+        ctx.arc(lb.x, lb.y, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      drawStar(ctx, fp.treeStar.x, fp.treeStar.y, fp.treeStar.r, 0.5 + 0.5 * Math.sin(t * 2.1));
+    }
+    ctx.restore();
+
+    // 12. Subtle warm dust motes drifting across the cozy room
+    ctx.save();
+    for (var d = 0; d < roomDust.length; d++) {
+      var dm = roomDust[d];
+      dm.x += (dm.vx + Math.sin(t * 0.5 + dm.phase) * 4) * dt;
+      dm.y += dm.vy * dt;
+      if (dm.y < -10) { dm.y = H + 10; dm.x = Math.random() * W; }
+      if (dm.x < -10) dm.x = W + 10;
+      if (dm.x > W + 10) dm.x = -10;
+      ctx.globalAlpha = dm.a * (0.6 + 0.4 * Math.sin(t * 1.4 + dm.phase));
+      ctx.fillStyle = '#ffdca6';
+      ctx.beginPath();
+      ctx.arc(dm.x, dm.y, dm.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function renderVillage(t, dt) {
+    // 1. Static polar night & village base
+    ctx.drawImage(bgCache, 0, 0, W, H);
+
+    // 2. Soft shimmering aurora curtains across upper sky (no hard edges)
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    var auCount = isLiteMode() ? 7 : 12;
+    for (var ai = 0; ai < auCount; ai++) {
+      var af = ai / (auCount - 1);
+      var ax = W * (0.04 + af * 0.92);
+      var ay = H * (0.2 + Math.sin(af * 4.5 + t * 0.24) * 0.055);
+      var ar = Math.min(W, H) * (0.22 + 0.06 * Math.sin(t * 0.4 + ai));
+      var edgeFade = Math.sin(af * Math.PI);
+      ctx.globalAlpha = (0.075 + 0.03 * Math.sin(t * 0.6 + ai * 1.2)) * edgeFade;
+      ctx.drawImage(ai % 3 === 0 ? SPRITES.bokehGreen : SPRITES.emerald, ax - ar, ay - ar * 0.72, ar * 2, ar * 1.44);
+    }
+    ctx.restore();
+
+    // 3. Twinkling stars
+    ctx.save();
+    for (var s = 0; s < villageStars.length; s++) {
+      var st = villageStars[s];
+      var tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * st.speed + st.phase));
+      ctx.globalAlpha = tw;
+      ctx.fillStyle = s % 7 === 0 ? '#ffe9c4' : '#ffffff';
+      ctx.beginPath();
+      ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 4. Periodic Santa sleigh gliding across the sky
+    if (!santa.active) {
+      santa.nextAt -= dt;
+      if (santa.nextAt <= 0) {
+        santa.active = true;
+        santa.x = -140;
+        santa.y = H * rand(0.14, 0.28);
+        santa.speed = clamp(W * 0.085, 58, 115);
+      }
+    } else {
+      santa.x += santa.speed * dt;
+      var sy = santa.y + Math.sin(t * 1.4) * 7;
+      // Subtle magic dust trail
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (var tr = 0; tr < 7; tr++) {
+        ctx.globalAlpha = (1 - tr / 7) * 0.4;
+        ctx.drawImage(SPRITES.warm, santa.x - 16 - tr * 14, sy + Math.sin(t * 3 + tr) * 3 - 8, 16, 16);
+      }
+      ctx.restore();
+      // Silhouette sleigh + 2 reindeer
+      ctx.save();
+      ctx.fillStyle = '#070b14';
+      // Sleigh runners & body
+      ctx.fillRect(santa.x - 24, sy + 2, 26, 3);
+      roundRectPath(ctx, santa.x - 22, sy - 8, 22, 10, 3);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(santa.x - 10, sy - 11, 5, 0, Math.PI * 2);
+      ctx.fill();
+      // Reins
+      ctx.strokeStyle = 'rgba(20, 28, 42, 0.7)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(santa.x, sy - 4);
+      ctx.lineTo(santa.x + 48, sy - 3);
+      ctx.stroke();
+      // Two tiny reindeer shapes
+      for (var rd = 0; rd < 2; rd++) {
+        var rx = santa.x + 22 + rd * 22;
+        var hop = Math.sin(t * 7 + rd * 1.6) * 2.5;
+        ctx.fillStyle = '#070b14';
+        ctx.beginPath();
+        ctx.ellipse(rx, sy - 2 + hop, 7, 3.6, -0.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(rx + 6, sy - 6 + hop, 2.7, 0, Math.PI * 2);
+        ctx.fill();
+        // Tiny red Rudolph nose on lead deer
+        if (rd === 1) {
+          ctx.fillStyle = '#ff5757';
+          ctx.beginPath();
+          ctx.arc(rx + 9, sy - 6 + hop, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+
+      if (santa.x > W + 160) {
+        santa.active = false;
+        santa.nextAt = rand(22, 36);
+      }
+    }
+
+    // 5. Cozy chimney smoke puffs
+    if (villageChimneys.length && Math.random() < dt * (isLiteMode() ? 2.2 : 4.2)) {
+      var ch = villageChimneys[Math.floor(Math.random() * villageChimneys.length)];
+      chimneySmoke.push({
+        x: ch.x, y: ch.y,
+        r: rand(6, 11),
+        vx: rand(8, 18),
+        vy: rand(-20, -10),
+        life: 0, maxLife: rand(3.6, 5.5)
+      });
+    }
+    ctx.save();
+    for (var sm = chimneySmoke.length - 1; sm >= 0; sm--) {
+      var p = chimneySmoke[sm];
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        chimneySmoke.splice(sm, 1);
+        continue;
+      }
+      var f = p.life / p.maxLife;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      var sr = p.r + f * 26;
+      ctx.globalAlpha = (1 - f) * 0.55;
+      ctx.drawImage(SPRITES.smoke, p.x - sr, p.y - sr, sr * 2, sr * 2);
+    }
+    ctx.restore();
+
+    // 6. Warm flickering village house windows
+    ctx.save();
+    for (var wi = 0; wi < villageWindows.length; wi++) {
+      var w = villageWindows[wi];
+      var flk = 0.85 + 0.15 * Math.sin(t * 2.1 + w.phase);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.42 * flk;
+      ctx.drawImage(SPRITES.amber, w.x + w.w * 0.5 - w.w * 1.6, w.y + w.h * 0.5 - w.w * 1.6, w.w * 3.2, w.w * 3.2);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = flk > 0.9 ? '#ffe39a' : '#f7c56b';
+      roundRectPath(ctx, w.x, w.y, w.w, w.h, 2);
+      ctx.fill();
+      // Window pane cross
+      ctx.strokeStyle = 'rgba(70, 40, 22, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(w.x + w.w * 0.5, w.y);
+      ctx.lineTo(w.x + w.w * 0.5, w.y + w.h);
+      ctx.moveTo(w.x, w.y + w.h * 0.5);
+      ctx.lineTo(w.x + w.w, w.y + w.h * 0.5);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 7. Layered parallax snowfall
+    ctx.save();
+    for (var vi = 0; vi < villageSnow.length; vi++) {
+      var sn = villageSnow[vi];
+      sn.y += sn.vy * dt;
+      sn.x += (sn.vx + Math.sin(t * 0.8 + sn.phase) * (8 + sn.depth * 14)) * dt;
+      if (sn.y > H + 12) { sn.y = -12; sn.x = Math.random() * W; }
+      if (sn.x < -16) sn.x = W + 16;
+      if (sn.x > W + 16) sn.x = -16;
+      ctx.globalAlpha = sn.alpha;
+      if (sn.depth > 0.72) {
+        ctx.drawImage(SPRITES.snow, sn.x - sn.r, sn.y - sn.r, sn.r * 2, sn.r * 2);
+      } else {
+        ctx.fillStyle = '#eef5ff';
+        ctx.beginPath();
+        ctx.arc(sn.x, sn.y, sn.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  function renderTree(t, dt) {
+    var warmOnly = state.lights === 'warm';
+
+    // 1. Static tree backdrop
+    ctx.drawImage(bgCache, 0, 0, W, H);
+
+    // 2. Soft drifting background holiday bokeh
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (var bi = 0; bi < bokehOrbs.length; bi++) {
+      var bk = bokehOrbs[bi];
+      bk.x += bk.vx * dt;
+      bk.y += bk.vy * dt;
+      if (bk.x < -bk.r) bk.x = W + bk.r;
+      if (bk.x > W + bk.r) bk.x = -bk.r;
+      if (bk.y < -bk.r) bk.y = H + bk.r;
+      if (bk.y > H + bk.r) bk.y = -bk.r;
+      var ba = 0.25 + 0.14 * Math.sin(t * 0.7 + bk.phase);
+      ctx.globalAlpha = ba;
+      ctx.drawImage(bk.sprite, bk.x - bk.r, bk.y - bk.r, bk.r * 2, bk.r * 2);
+    }
+    ctx.restore();
+
+    // 3. Draw crisp hero tree & gifts on top of bokeh layer
+    ctx.drawImage(treeLayer, 0, 0, W, H);
+    ctx.save();
+    for (var oi = 0; oi < heroTreeOrnaments.length; oi++) {
+      var o = heroTreeOrnaments[oi];
+      var og = ctx.createRadialGradient(o.x - o.r * 0.3, o.y - o.r * 0.3, 1, o.x, o.y, o.r);
+      og.addColorStop(0, o.c1);
+      og.addColorStop(1, o.c2);
+      ctx.fillStyle = og;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.52)';
+      ctx.beginPath();
+      ctx.arc(o.x - o.r * 0.32, o.y - o.r * 0.32, o.r * 0.24, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 4. Twinkling fairy lights across tree (softer near tip)
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (var i = 0; i < heroTreeLights.length; i++) {
+      var l = heroTreeLights[i];
+      var tw = 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(t * l.speed + l.phase));
+      ctx.globalAlpha = 0.58 * tw + 0.1;
+      var rad = 15 + tw * 8;
+      ctx.drawImage(getBulbSprite(l.idx, warmOnly), l.x - rad, l.y - rad, rad * 2, rad * 2);
+      ctx.fillStyle = getBulbColor(l.idx, warmOnly);
+      ctx.beginPath();
+      ctx.arc(l.x, l.y, l.r * (0.85 + 0.2 * tw), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 5. Star topper
+    drawStar(ctx, heroTreeStar.x, heroTreeStar.y, heroTreeStar.r, 0.5 + 0.5 * Math.sin(t * 1.9));
+
+    // 6. Gently falling soft snow/gold shimmer
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (var d = 0; d < treeDust.length; d++) {
+      var td = treeDust[d];
+      td.y += td.vy * dt;
+      td.x += (td.vx + Math.sin(t * 0.7 + td.phase) * 10) * dt;
+      if (td.y > H + 10) { td.y = -10; td.x = Math.random() * W; }
+      if (td.x < -10) td.x = W + 10;
+      if (td.x > W + 10) td.x = -10;
+      ctx.globalAlpha = 0.38 + 0.35 * Math.sin(t * 2.2 + td.phase);
+      ctx.drawImage(d % 3 === 0 ? SPRITES.warm : SPRITES.snow, td.x - td.r * 2.2, td.y - td.r * 2.2, td.r * 4.4, td.r * 4.4);
+    }
+    ctx.restore();
+  }
+
+  function renderSparkles(dt) {
+    if (!sparkles.length) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (var i = sparkles.length - 1; i >= 0; i--) {
+      var sp = sparkles[i];
+      sp.life += dt;
+      if (sp.life >= sp.maxLife) {
+        sparkles.splice(i, 1);
+        continue;
+      }
+      var p = sp.life / sp.maxLife;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      sp.vy += 42 * dt;
+      var rad = sp.r * (1 - p * 0.4) * 2.4;
+      ctx.globalAlpha = 1 - p;
+      ctx.drawImage(SPRITES.warm, sp.x - rad, sp.y - rad, rad * 2, rad * 2);
+    }
+    ctx.restore();
+  }
+
+  /* -----------------------------------------------------------
+   * Clock & Christmas countdown (subtle drift avoids burn-in)
+   * ----------------------------------------------------------- */
+  function updateClock() {
+    if (state.clock === 'off') {
+      clockWrap.className = '';
+      return;
+    }
+    var now = new Date();
+    var h = pad2(now.getHours());
+    var m = pad2(now.getMinutes());
+    clockTimeEl.textContent = h + ':' + m;
+    clockDateEl.textContent = DAYS[now.getDay()] + ' ' + now.getDate() + ' ' + MONTHS[now.getMonth()];
+
+    if (state.clock === 'countdown') {
+      var year = now.getFullYear();
+      var xmas = new Date(year, 11, 25, 0, 0, 0);
+      if (now.getMonth() === 11 && now.getDate() === 25) {
+        clockCdEl.textContent = 'Merry Christmas';
+      } else {
+        if (now.getTime() > xmas.getTime()) {
+          xmas = new Date(year + 1, 11, 25, 0, 0, 0);
+        }
+        var diffMs = xmas.getTime() - now.getTime();
+        var daysLeft = Math.ceil(diffMs / 86400000);
+        clockCdEl.textContent = daysLeft === 1 ? '1 day until Christmas' : (daysLeft + ' days until Christmas');
+      }
+      clockCdEl.style.display = 'block';
+    } else {
+      clockCdEl.style.display = 'none';
+    }
+
+    var cls = 'visible';
+    if (state.scene === 'village') cls += ' pos-center';
+    clockWrap.className = cls;
+
+    // Gentle periodic drift (max +-4px), safe on iOS 12
+    var mins = now.getMinutes();
+    var dx = Math.round(Math.sin(mins * 0.5) * 4);
+    var dy = Math.round(Math.cos(mins * 0.35) * 3);
+    if (state.scene === 'village') {
+      clockWrap.style.marginLeft = dx + 'px';
+      clockWrap.style.marginTop = dy + 'px';
+      clockWrap.style.webkitTransform = 'translateX(-50%)';
+      clockWrap.style.transform = 'translateX(-50%)';
+    } else {
+      clockWrap.style.marginLeft = '0px';
+      clockWrap.style.marginTop = dy + 'px';
+      clockWrap.style.webkitTransform = 'translateX(' + dx + 'px)';
+      clockWrap.style.transform = 'translateX(' + dx + 'px)';
+    }
+  }
+
+  /* -----------------------------------------------------------
+   * Procedural Web Audio ambient sound (zero external files)
+   * ----------------------------------------------------------- */
+  var audioCtx = null;
+  var audioOn = false;
+  var audioNodes = [];
+  var crackleTimer = null;
+
+  function stopAudio() {
+    audioOn = false;
+    if (crackleTimer) {
+      clearInterval(crackleTimer);
+      crackleTimer = null;
+    }
+    for (var i = 0; i < audioNodes.length; i++) {
+      try { audioNodes[i].stop(); } catch (e) {}
+      try { audioNodes[i].disconnect(); } catch (e) {}
+    }
+    audioNodes = [];
+    if (audioCtx) {
+      try { audioCtx.close(); } catch (e) {}
+      audioCtx = null;
+    }
+    updateHUD();
+  }
+
+  function startAudio() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) {
+      showToast('Audio not supported');
+      return;
+    }
+    stopAudio();
+    try {
+      audioCtx = new AC();
+      if (audioCtx.state === 'suspended' && audioCtx.resume) {
+        audioCtx.resume();
+      }
+      var bufSize = audioCtx.sampleRate * 3;
+      var buf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
+      var data = buf.getChannelData(0);
+      var last = 0;
+      for (var i = 0; i < bufSize; i++) {
+        var white = Math.random() * 2 - 1;
+        last = (last + 0.024 * white) / 1.024;
+        data[i] = last * 2.2;
+      }
+
+      var src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+
+      var filter = audioCtx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = state.scene === 'village' ? 420 : 280;
+
+      var gain = audioCtx.createGain();
+      gain.gain.value = state.scene === 'village' ? 0.14 : 0.24;
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+      src.start(0);
+      audioNodes.push(src, filter, gain);
+
+      if (state.scene !== 'village') {
+        crackleTimer = setInterval(function () {
+          if (!audioOn || !audioCtx) return;
+          if (Math.random() > 0.36) return;
+          try {
+            var osc = audioCtx.createOscillator();
+            var cg = audioCtx.createGain();
+            osc.type = 'triangle';
+            var f0 = 700 + Math.random() * 1400;
+            osc.frequency.setValueAtTime(f0, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(90, audioCtx.currentTime + 0.025 + Math.random() * 0.02);
+            cg.gain.setValueAtTime(0.025 + Math.random() * 0.055, audioCtx.currentTime);
+            cg.gain.exponentialRampToValueAtTime(0.0008, audioCtx.currentTime + 0.045);
+            osc.connect(cg);
+            cg.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.05);
+          } catch (e) {}
+        }, 210);
+      }
+
+      audioOn = true;
+      updateHUD();
+    } catch (e) {
+      showToast('Could not start audio');
+    }
+  }
+
+  /* -----------------------------------------------------------
+   * Wake Lock API (Android/modern browsers; no-op on iOS 12)
+   * ----------------------------------------------------------- */
+  var wakeLockObj = null;
+  function requestWakeLock() {
+    try {
+      if (navigator.wakeLock && navigator.wakeLock.request) {
+        navigator.wakeLock.request('screen').then(function (wl) {
+          wakeLockObj = wl;
+          wl.addEventListener('release', function () {
+            wakeLockObj = null;
+          });
+        }, function () {});
+      }
+    } catch (e) {}
+  }
+
+  /* -----------------------------------------------------------
+   * Fullscreen API (hidden on iOS where unsupported)
+   * ----------------------------------------------------------- */
+  var fsSupported = !!(
+    (document.fullscreenEnabled || document.webkitFullscreenEnabled) &&
+    (document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)
+  );
+  if (fsSupported) {
+    btnFs.style.display = 'inline-block';
+  }
+
+  function isFullscreen() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+
+  function toggleFullscreen() {
+    try {
+      if (!isFullscreen()) {
+        var el = document.documentElement;
+        if (el.requestFullscreen) el.requestFullscreen();
+        else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+      } else {
+        if (document.exitFullscreen) document.exitFullscreen();
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      }
+    } catch (e) {}
+  }
+
+  document.addEventListener('fullscreenchange', updateHUD);
+  document.addEventListener('webkitfullscreenchange', updateHUD);
+
+  /* -----------------------------------------------------------
+   * HUD & controls
+   * ----------------------------------------------------------- */
+  var hudTimer = null;
+  var toastTimer = null;
+
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.className = 'show';
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      toastEl.className = '';
+    }, 1700);
+  }
+
+  function showHUD() {
+    hudEl.className = '';
+    if (hudTimer) clearTimeout(hudTimer);
+    hudTimer = setTimeout(function () {
+      hudEl.className = 'hidden';
+    }, 4500);
+  }
+
+  function updateHUD() {
+    for (var i = 0; i < sceneBtns.length; i++) {
+      var b = sceneBtns[i];
+      var active = b.getAttribute('data-scene') === state.scene;
+      b.className = active ? 'btn active' : 'btn';
+    }
+    btnLights.textContent = state.lights === 'warm' ? 'Warm' : 'Colour';
+    btnLights.className = state.lights === 'color' ? 'btn active' : 'btn';
+    btnLights.style.display = state.scene === 'village' ? 'none' : 'inline-block';
+
+    var cIdx = CLOCK_MODES.indexOf(state.clock);
+    btnClock.textContent = CLOCK_LABELS[cIdx >= 0 ? cIdx : 0];
+    btnClock.className = state.clock !== 'off' ? 'btn active' : 'btn';
+
+    btnAudio.textContent = audioOn ? 'Sound: On' : 'Sound: Off';
+    btnAudio.className = audioOn ? 'btn active' : 'btn';
+
+    btnDim.textContent = DIM_LABELS[state.dimIdx];
+    btnDim.className = state.dimIdx > 0 ? 'btn active' : 'btn';
+    dimmerEl.style.opacity = '' + DIM_LEVELS[state.dimIdx];
+
+    var pIdx = PERF_MODES.indexOf(state.perf);
+    btnPerf.textContent = PERF_LABELS[pIdx >= 0 ? pIdx : 0];
+
+    if (fsSupported) {
+      btnFs.textContent = isFullscreen() ? 'Exit Full' : 'Fullscreen';
+    }
+    updateClock();
+  }
+
+  for (var si = 0; si < sceneBtns.length; si++) {
+    sceneBtns[si].addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      var next = this.getAttribute('data-scene');
+      if (next !== state.scene) {
+        state.scene = next;
+        bgDirty = true;
+        saveSettings();
+        if (audioOn) startAudio();
+        updateHUD();
+      }
+      showHUD();
+    });
+  }
+
+  btnLights.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    state.lights = state.lights === 'warm' ? 'color' : 'warm';
+    saveSettings();
+    updateHUD();
+    showToast(state.lights === 'warm' ? 'Warm white lights' : 'Classic colour lights');
+    showHUD();
+  });
+
+  btnClock.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    var idx = (CLOCK_MODES.indexOf(state.clock) + 1) % CLOCK_MODES.length;
+    state.clock = CLOCK_MODES[idx];
+    saveSettings();
+    updateHUD();
+    showHUD();
+  });
+
+  btnAudio.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    if (audioOn) stopAudio();
+    else startAudio();
+    showHUD();
+  });
+
+  btnDim.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    state.dimIdx = (state.dimIdx + 1) % DIM_LEVELS.length;
+    saveSettings();
+    updateHUD();
+    showHUD();
+  });
+
+  btnPerf.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    var idx = (PERF_MODES.indexOf(state.perf) + 1) % PERF_MODES.length;
+    state.perf = PERF_MODES[idx];
+    saveSettings();
+    resize();
+    updateHUD();
+    showToast('Quality: ' + PERF_LABELS[idx] + (isLiteMode() ? ' (lite)' : ' (smooth)'));
+    showHUD();
+  });
+
+  btnFs.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    toggleFullscreen();
+    showHUD();
+  });
+
+  // Tap/click canvas to reveal controls + spawn gentle festive sparkles
+  document.addEventListener('click', function (ev) {
+    var tgt = ev.target || ev.srcElement;
+    if (tgt && tgt.id === 'scene') {
+      spawnTapSparkles(ev.clientX, ev.clientY);
+      showHUD();
+      requestWakeLock();
+    }
+  });
+  document.addEventListener('mousemove', showHUD);
+  document.addEventListener('touchstart', function (ev) {
+    if (ev.target && ev.target.id === 'scene' && ev.touches && ev.touches[0]) {
+      spawnTapSparkles(ev.touches[0].clientX, ev.touches[0].clientY);
+      showHUD();
+      requestWakeLock();
+    }
+  }, { passive: true });
+
+  // Keyboard shortcuts for desktop testing
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === '1') { state.scene = 'fireplace'; bgDirty = true; saveSettings(); updateHUD(); }
+    else if (ev.key === '2') { state.scene = 'village'; bgDirty = true; saveSettings(); updateHUD(); }
+    else if (ev.key === '3') { state.scene = 'tree'; bgDirty = true; saveSettings(); updateHUD(); }
+    else if (ev.key === 'c' || ev.key === 'C') { btnClock.click(); }
+    else if (ev.key === 'f' || ev.key === 'F') { if (fsSupported) toggleFullscreen(); }
+    else if (ev.key === 'Escape' && isEmbed) { closeEmbed(); return; }
+    showHUD();
+  });
+
+  window.addEventListener('resize', resize);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) {
+      requestWakeLock();
+      lastTs = 0;
+    }
+  });
+
+  /* -----------------------------------------------------------
+   * Main animation loop (throttled cleanly in Lite mode)
+   * ----------------------------------------------------------- */
+  var lastTs = 0;
+  var simTime = 0;
+  var lastClockSec = -1;
+
+  function rebuildBG() {
+    bgCtx.clearRect(0, 0, W, H);
+    if (state.scene === 'fireplace') buildFireplaceBG(bgCtx);
+    else if (state.scene === 'village') buildVillageBG(bgCtx);
+    else buildTreeBG(bgCtx, treeCtx);
+    bgDirty = false;
+  }
+
+  function tick(ts) {
+    window.requestAnimationFrame(tick);
+
+    if (!lastTs) {
+      lastTs = ts;
+      return;
+    }
+
+    var minFrame = isLiteMode() ? 33 : 16; // ~30 fps in lite mode saves CPU/heat
+    var elapsed = ts - lastTs;
+    if (elapsed < minFrame) return;
+
+    var dt = Math.min(elapsed / 1000, 0.08);
+    lastTs = ts;
+    simTime += dt;
+
+    if (bgDirty) rebuildBG();
+
+    if (state.scene === 'fireplace') renderFireplace(simTime, dt);
+    else if (state.scene === 'village') renderVillage(simTime, dt);
+    else renderTree(simTime, dt);
+
+    renderSparkles(dt);
+
+    // Update clock once per second
+    var sec = Math.floor(ts / 1000);
+    if (sec !== lastClockSec) {
+      lastClockSec = sec;
+      updateClock();
+    }
+  }
+
+  // Boot
+  resize();
+  updateHUD();
+  showHUD();
+  requestWakeLock();
+  window.requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

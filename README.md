@@ -24,6 +24,8 @@ tablet. Home Assistant support is there if you want it, and stays out of the way
 - **Soundboard and TapDeck Mic** (optional): sound keys that play on your speakers and, through a virtual
   cable, into Discord or any voice chat, mixed with your own mic after a boost, noise gate, compressor,
   normaliser and limiter. A mixer window (tray > Mic & Soundboard) has meters, sliders and presets
+- **Voice typing** (optional): click into any text box on the PC, tap a key and talk; Whisper turns it into
+  text on the PC itself (offline, on the graphics card if there is one) and types it where the cursor is
 - Multiple pages, swipe left/right between them
 - Everything is edited on the tablet: long-press a key, pick an action, an icon (built-in symbols,
   emoji, a photo, or the app's icon) and colours
@@ -132,6 +134,25 @@ running; the *TapDeck Mic* and *Mic effects* keys switch it and the effects on a
 `data/mic.json`. It needs `numpy`, `sounddevice`, `soundfile` and `scipy` (in `requirements.txt`); without
 them the rest of TapDeck works as before.
 
+### Voice typing (optional)
+A *Voice typing* key records the PC's microphone (the one picked in the mixer, through the same clean-up
+filters), turns it into text with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and types it
+into whatever has focus on the PC. Tapping the tablet doesn't move the PC's focus, so click into a text box,
+tap the key, talk, and stop talking (or tap again). Nothing goes online except the one-time model download.
+
+Install it into TapDeck's Python environment (from source; the packaged TapDeck.exe doesn't include it yet):
+```powershell
+.venv\Scripts\python -m pip install -r requirements-dictation.txt
+```
+or `.\install.ps1 -Dest <folder> -Dictation`. With an NVIDIA card it runs on the GPU (the requirements bring
+the CUDA libraries, about 1 GB); otherwise on the CPU, where the *Small* or *Base* model is the better pick.
+Long-press a key > *Voice typing (dictation)* to add one; the same sheet picks the model (Large v3 Turbo by
+default, 1.6 GB, downloaded to `data/models` on first use or with *Download it now*), language, when to stop,
+what to type after the text (a space, nothing, or Enter to send a chat message) and when to free the model's
+memory (10 idle minutes by default). Whisper runs in its own process (`dictate_worker.py`), so loading it never
+slows the deck and freeing it gives all its memory back. Text can't be typed into windows running as
+administrator, and some games ignore typed text.
+
 ### PC-off mode (optional)
 Normally the tablet loads TapDeck from the PC, so when the PC is off there's nothing to show. PC-off
 mode hosts the page on Home Assistant instead: the tablet loads the full deck from the PC as usual,
@@ -193,7 +214,7 @@ keep `allow` narrow.
 
 ## Files
 `tray.py` (tray icon; runs the server), `server.py` (HTTP server and API), `winactions.py` (audio, keys, windows, app list),
-`micfx.py` (TapDeck Mic: mic effects, voice changer, soundboard mixing), `discordcache.py` (sounds from Discord's cache), `vbcable.py` (VB-CABLE installer), `paths.py` (where files live, source or exe), `netinfo.py`, `startup.py`,
+`micfx.py` (TapDeck Mic: mic effects, voice changer, soundboard mixing), `dictate.py` + `dictate_worker.py` (voice typing), `discordcache.py` (sounds from Discord's cache), `vbcable.py` (VB-CABLE installer), `paths.py` (where files live, source or exe), `netinfo.py`, `startup.py`,
 `web/setup.html` + `web/setup.js` (setup wizard), `build.ps1` + `packaging/` (exe and installer), `web/mixer.html` + `web/mixer.js` (the mixer),
 `stats.py` (AIDA64 shared memory/registry, fallback psutil + NVML), `appicons.py` (shell icons to
 PNG), `defaults.py` (first-run pages and settings), `web/index.html` + `web/shell.js` (the shell),

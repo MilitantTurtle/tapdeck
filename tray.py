@@ -300,6 +300,9 @@ class Tray:
         try:
             server = sys.modules.get("server")
             mic = getattr(server, "mic", None) if server else None
+            dictation = getattr(server, "dictation", None) if server else None
+            if dictation is not None:
+                dictation.shutdown()
             if mic is not None:
                 mic.shutdown()
         except Exception:
@@ -334,6 +337,10 @@ class Tray:
 
 
 def main():
+    if "--dictate-worker" in sys.argv:  # voice typing engine (TapDeck.exe only; from source it's dictate_worker.py)
+        import dictate_worker
+        dictate_worker.main()
+        return
     # Lightweight WebView2 launcher window subprocess (shares TapDeck.exe in frozen builds)
     if "--launcher" in sys.argv:
         import launcher

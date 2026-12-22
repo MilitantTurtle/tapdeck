@@ -20,7 +20,9 @@
     <div id="statsbar"></div>
     <div id="hdr-right">
       <span id="conn" title="Connection to the PC"></span>
+      <button id="btn-xmas" class="hbtn hidden" aria-label="Christmas screensaver" title="Christmas screensaver"></button>
       <button id="btn-update" class="hbtn hidden" aria-label="Load the update"></button>
+      <button id="btn-fs" class="hbtn hidden" aria-label="Full screen"></button>
       <button id="btn-edit" class="hbtn" aria-label="Edit"></button>
       <button id="btn-settings" class="hbtn" aria-label="Settings"></button>
     </div>
@@ -32,6 +34,7 @@
 <div id="tour" class="hidden"></div>
 <div id="sheet-wrap" class="hidden"><div id="sheet"></div></div>
 <div id="sleep" class="hidden" aria-label="Screen asleep — tap to wake"></div>
+<iframe id="saver-frame" class="hidden" title="Screensaver" allow="fullscreen; autoplay" allowfullscreen></iframe>
 <script src="icons.js?v={{v}}"></script>
 <script src="app.js?v={{v}}"></script>
 </body>

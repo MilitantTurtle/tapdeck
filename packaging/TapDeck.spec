@@ -21,11 +21,13 @@ a = Analysis(
     binaries=wv_bins,
     datas=[(os.path.join(ROOT, "web"), "web"), (FFMPEG, "bin")] + wv_datas,
     hiddenimports=["server", "micfx", "discordcache", "vbcable", "updater", "netinfo", "startup", "appicons", "stats",
-                   "winactions", "defaults", "paths", "version", "launcher", "qrcode.image.svg", "scipy.signal",
+                   "winactions", "defaults", "paths", "version", "launcher", "dictate", "dictate_worker", "qrcode.image.svg", "scipy.signal",
                    "pycaw.pycaw", "comtypes.stream", "yt_dlp", "yt_dlp.extractor.youtube",
                    "yt_dlp.downloader.http", "yt_dlp.downloader.fragment", "yt_dlp.downloader.hls",
                    "yt_dlp.downloader.dash"] + wv_hidden,
-    excludes=["tkinter", "matplotlib", "PIL", "IPython", "pytest", "PyInstaller"],
+    # voice typing (faster-whisper + CUDA, 1.5 GB+) isn't bundled yet: keep it out even when the .venv has it
+    excludes=["tkinter", "matplotlib", "PIL", "IPython", "pytest", "PyInstaller", "faster_whisper", "ctranslate2",
+              "nvidia", "onnxruntime", "av", "tokenizers", "huggingface_hub"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

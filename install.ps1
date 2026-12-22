@@ -3,11 +3,13 @@
 #
 #   .\install.ps1 -Dest D:\Programs\TapDeck             # install or update, then (re)start it from there
 #   .\install.ps1 -Dest D:\Programs\TapDeck -CopyData   # first install: also bring this folder's data\
+#   .\install.ps1 -Dest D:\Programs\TapDeck -Dictation  # also install voice typing (Whisper, ~1 GB+; kept on updates)
 #
 # To start it at logon, run install-startup.ps1 in the target folder once.
 param(
     [Parameter(Mandatory = $true)][string]$Dest,
-    [switch]$CopyData
+    [switch]$CopyData,
+    [switch]$Dictation
 )
 $ErrorActionPreference = 'Stop'
 $src = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -16,7 +18,7 @@ if ($Dest.TrimEnd('\') -ieq $src.TrimEnd('\')) { throw 'Dest is this folder; pic
 New-Item -ItemType Directory -Force $Dest | Out-Null
 
 # app files
-$files = 'server.py', 'micfx.py', 'discordcache.py', 'paths.py', 'netinfo.py', 'startup.py', 'vbcable.py', 'updater.py', 'version.py', 'winactions.py', 'stats.py', 'appicons.py', 'defaults.py', 'launcher.py', 'requirements.txt',
+$files = 'server.py', 'micfx.py', 'dictate.py', 'dictate_worker.py', 'requirements-dictation.txt', 'discordcache.py', 'paths.py', 'netinfo.py', 'startup.py', 'vbcable.py', 'updater.py', 'version.py', 'winactions.py', 'stats.py', 'appicons.py', 'defaults.py', 'launcher.py', 'requirements.txt',
          'tray.py', 'start.ps1', 'stop.ps1', 'install-startup.ps1', 'make-ha-bundle.ps1', 'LICENSE', 'README.md'
 foreach ($f in $files) { Copy-Item (Join-Path $src $f) (Join-Path $Dest $f) -Force }
 # web\ is mirrored, so files removed here go there too
@@ -44,6 +46,12 @@ if (-not (Test-Path $venvPy)) {
 }
 & $venvPy -m pip install --quiet --disable-pip-version-check -r (Join-Path $Dest 'requirements.txt')
 if ($LASTEXITCODE) { throw "pip install failed (exit $LASTEXITCODE)" }
+# voice typing: on request, and kept up to date once it's there
+& $venvPy -c "import importlib.util,sys; sys.exit(0 if importlib.util.find_spec('faster_whisper') else 1)"
+if ($Dictation -or $LASTEXITCODE -eq 0) {
+    & $venvPy -m pip install --quiet --disable-pip-version-check -r (Join-Path $Dest 'requirements-dictation.txt')
+    if ($LASTEXITCODE) { throw "pip install of voice typing failed (exit $LASTEXITCODE)" }
+}
 
 "Installed to $Dest"
 & (Join-Path $Dest 'start.ps1') -Restart
