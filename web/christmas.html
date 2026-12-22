@@ -3248,7 +3248,8 @@
   var echoInput = null;
   var sceneGroup = null;
   var carolTimer = null;
-  var carolSongIdx = 0;
+  var carolSongIdx = -1; // -1: none played yet
+  var carolQueue = [];   // carols still to play in this run
   var carolNoteIdx = 0;
   var carolNextTime = 0;
 
@@ -3508,85 +3509,13 @@
     } catch (e) {}
   }
 
-  function playChapelBell(when, f0, amp) {
-    try {
-      var flt = audioCtx.createBiquadFilter();
-      flt.type = 'lowpass';
-      flt.frequency.setValueAtTime(1450, when);
-      flt.connect(echoInput);
-      var ratios = [0.5, 1.0, 1.2, 2.0, 2.98];
-      var amps = [0.35, 1.0, 0.48, 0.38, 0.16];
-      var decs = [3.6, 3.1, 2.2, 1.5, 0.85];
-      for (var i = 0; i < ratios.length; i++) {
-        var osc = audioCtx.createOscillator();
-        var g = audioCtx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(f0 * ratios[i], when);
-        g.gain.setValueAtTime(0.0001, when);
-        g.gain.linearRampToValueAtTime(amp * amps[i], when + 0.018);
-        g.gain.exponentialRampToValueAtTime(0.0001, when + decs[i]);
-        osc.connect(g);
-        g.connect(flt);
-        osc.start(when);
-        osc.stop(when + decs[i] + 0.05);
-      }
-    } catch (e) {}
-  }
-
-  function playSleighJingle(dest, when, amp) {
-    try {
-      var freqs = [3320 + rand(-80, 80), 4460 + rand(-110, 110), 5840 + rand(-140, 140)];
-      for (var i = 0; i < freqs.length; i++) {
-        var osc = audioCtx.createOscillator();
-        var g = audioCtx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freqs[i], when);
-        g.gain.setValueAtTime(0.0001, when);
-        g.gain.linearRampToValueAtTime(amp * (i === 0 ? 0.55 : 0.32), when + 0.005);
-        g.gain.exponentialRampToValueAtTime(0.0001, when + 0.17);
-        osc.connect(g);
-        g.connect(dest);
-        osc.start(when);
-        osc.stop(when + 0.19);
-      }
-      triggerNoiseBurst(dest, when, 0.025, 'bandpass', 4900, 3.5, amp * 0.45, 0.055);
-    } catch (e) {}
-  }
-
-  // The same soft hearth as the fireplace scene, further away. Noise only: steady tones (even quiet
-  // ones) sound like mains hum on a tablet speaker.
-  function addDistantHearth(bus, grp) {
-    var src = makeLoopedPink(0.7);
-    var flt = audioCtx.createBiquadFilter();
-    flt.type = 'lowpass';
-    flt.frequency.value = 190;
-    flt.Q.value = 0.6;
-    var lfo = audioCtx.createOscillator();
-    lfo.type = 'sine';
-    lfo.frequency.value = 0.17;
-    var lfoG = audioCtx.createGain();
-    lfoG.gain.value = 35;
-    lfo.connect(lfoG);
-    lfoG.connect(flt.frequency);
-    lfo.start(0);
-    var g = audioCtx.createGain();
-    g.gain.value = 0.2;
-    src.connect(flt);
-    flt.connect(g);
-    g.connect(bus);
-    grp.nodes.push(src, flt, lfo, lfoG, g);
-    grp.timers.push(setInterval(function () {
-      if (!grp.alive || !audioCtx || Math.random() > 0.3) return;
-      triggerNoiseBurst(bus, audioCtx.currentTime + 0.01, 0.01, 'bandpass', rand(900, 2300), 2.2, rand(0.02, 0.06), rand(0.018, 0.036));
-    }, 190));
-  }
-
+  // The cozy sound is the fireplace in every scene
   function startSceneAmbience() {
     if (!audioCtx || audioMode === 'off') return;
     teardownSceneGroup(sceneGroup, false);
 
     var bus = audioCtx.createGain();
-    var targetBus = audioMode === 'carols' ? 0.62 : 0.92;
+    var targetBus = audioMode === 'carols' ? 0.4 : 0.92;
     var now = audioCtx.currentTime;
     bus.gain.setValueAtTime(0.0001, now);
     bus.gain.linearRampToValueAtTime(targetBus, now + 0.45);
@@ -3595,250 +3524,111 @@
     var grp = { bus: bus, nodes: [], timers: [], alive: true };
     sceneGroup = grp;
 
-    if (state.scene === 'fireplace') {
-      // 1. Deep flue draft & hearth roar with organic slow flame-draft LFO
-      var roarSrc = makeLoopedPink(0);
-      var roarFlt = audioCtx.createBiquadFilter();
-      roarFlt.type = 'lowpass';
-      roarFlt.frequency.value = 175;
-      roarFlt.Q.value = 0.75;
-      var roarLfo = audioCtx.createOscillator();
-      roarLfo.type = 'sine';
-      roarLfo.frequency.value = 0.21;
-      var roarLfoG = audioCtx.createGain();
-      roarLfoG.gain.value = 38;
-      roarLfo.connect(roarLfoG);
-      roarLfoG.connect(roarFlt.frequency);
-      roarLfo.start(0);
-      var roarG = audioCtx.createGain();
-      roarG.gain.value = 0.34;
-      roarSrc.connect(roarFlt);
-      roarFlt.connect(roarG);
-      roarG.connect(bus);
+    // 1. Deep flue draft & hearth roar with organic slow flame-draft LFO
+    var roarSrc = makeLoopedPink(0);
+    var roarFlt = audioCtx.createBiquadFilter();
+    roarFlt.type = 'lowpass';
+    roarFlt.frequency.value = 175;
+    roarFlt.Q.value = 0.75;
+    var roarLfo = audioCtx.createOscillator();
+    roarLfo.type = 'sine';
+    roarLfo.frequency.value = 0.21;
+    var roarLfoG = audioCtx.createGain();
+    roarLfoG.gain.value = 14;
+    roarLfo.connect(roarLfoG);
+    roarLfoG.connect(roarFlt.frequency);
+    roarLfo.start(0);
+    var roarG = audioCtx.createGain();
+    roarG.gain.value = 0.14; // kept low: louder, the steady rush sounds like wind
+    roarSrc.connect(roarFlt);
+    roarFlt.connect(roarG);
+    roarG.connect(bus);
 
-      // 2. Warm mid-flame body & gentle sap/ember sizzle
-      var hissSrc = makeLoopedPink(1.3);
-      var midFlt = audioCtx.createBiquadFilter();
-      midFlt.type = 'bandpass';
-      midFlt.frequency.value = 520;
-      midFlt.Q.value = 0.85;
-      var midG = audioCtx.createGain();
-      midG.gain.value = 0.055;
-      var sizFlt = audioCtx.createBiquadFilter();
-      sizFlt.type = 'bandpass';
-      sizFlt.frequency.value = 2250;
-      sizFlt.Q.value = 1.6;
-      var sizG = audioCtx.createGain();
-      sizG.gain.value = 0.015;
-      var sizLfo = audioCtx.createOscillator();
-      sizLfo.type = 'sine';
-      sizLfo.frequency.value = 0.13;
-      var sizLfoG = audioCtx.createGain();
-      sizLfoG.gain.value = 0.008;
-      sizLfo.connect(sizLfoG);
-      sizLfoG.connect(sizG.gain);
-      sizLfo.start(0);
+    // 2. Warm mid-flame body & gentle sap/ember sizzle
+    var hissSrc = makeLoopedPink(1.3);
+    var midFlt = audioCtx.createBiquadFilter();
+    midFlt.type = 'bandpass';
+    midFlt.frequency.value = 520;
+    midFlt.Q.value = 0.85;
+    var midG = audioCtx.createGain();
+    midG.gain.value = 0.018;
+    var sizFlt = audioCtx.createBiquadFilter();
+    sizFlt.type = 'bandpass';
+    sizFlt.frequency.value = 2250;
+    sizFlt.Q.value = 1.6;
+    var sizG = audioCtx.createGain();
+    sizG.gain.value = 0.007;
+    var sizLfo = audioCtx.createOscillator();
+    sizLfo.type = 'sine';
+    sizLfo.frequency.value = 0.13;
+    var sizLfoG = audioCtx.createGain();
+    sizLfoG.gain.value = 0.003;
+    sizLfo.connect(sizLfoG);
+    sizLfoG.connect(sizG.gain);
+    sizLfo.start(0);
 
-      hissSrc.connect(midFlt);
-      midFlt.connect(midG);
-      midG.connect(bus);
-      hissSrc.connect(sizFlt);
-      sizFlt.connect(sizG);
-      sizG.connect(bus);
+    hissSrc.connect(midFlt);
+    midFlt.connect(midG);
+    midG.connect(bus);
+    hissSrc.connect(sizFlt);
+    sizFlt.connect(sizG);
+    sizG.connect(bus);
 
-      grp.nodes.push(roarSrc, roarLfo, roarFlt, roarG, hissSrc, sizLfo, midFlt, midG, sizFlt, sizG);
+    grp.nodes.push(roarSrc, roarLfo, roarFlt, roarG, hissSrc, sizLfo, midFlt, midG, sizFlt, sizG);
 
-      // 3. Authentic broadband wood snaps, micro-crackle clusters & occasional log settles
-      var fireTimer = setInterval(function () {
-        if (!grp.alive || !audioCtx) return;
-        var t0 = audioCtx.currentTime + 0.01;
-        var roll = Math.random();
-        if (roll < 0.34) {
-          // Crisp bark/ember snap + natural micro-afterpops
-          var mainAmp = rand(0.06, 0.16);
-          triggerNoiseBurst(bus, t0, 0.008, 'bandpass', rand(1950, 4100), rand(2.2, 4.0), mainAmp, rand(0.014, 0.032));
-          var extras = Math.random() < 0.55 ? Math.floor(rand(1, 3.6)) : 0;
-          for (var c = 0; c < extras; c++) {
-            var dtPop = rand(0.02, 0.095) * (c + 1);
-            triggerNoiseBurst(bus, t0 + dtPop, 0.005, 'bandpass', rand(2400, 4800), 3.2, mainAmp * rand(0.28, 0.65), rand(0.01, 0.022));
-          }
-        } else if (roll < 0.46) {
-          // Resonant mid-wood crack
-          triggerNoiseBurst(bus, t0, 0.014, 'bandpass', rand(760, 1480), 2.5, rand(0.05, 0.11), rand(0.026, 0.045));
-        } else if (roll < 0.50) {
-          // Deep glowing coal/log settle thud
-          triggerNoiseBurst(bus, t0, 0.025, 'bandpass', rand(195, 340), 2.8, rand(0.07, 0.13), rand(0.055, 0.09));
+    // 3. Authentic broadband wood snaps, micro-crackle clusters & occasional log settles
+    var fireTimer = setInterval(function () {
+      if (!grp.alive || !audioCtx) return;
+      var t0 = audioCtx.currentTime + 0.01;
+      var roll = Math.random();
+      if (roll < 0.34) {
+        // Crisp bark/ember snap + natural micro-afterpops
+        var mainAmp = rand(0.06, 0.16);
+        triggerNoiseBurst(bus, t0, 0.008, 'bandpass', rand(1950, 4100), rand(2.2, 4.0), mainAmp, rand(0.014, 0.032));
+        var extras = Math.random() < 0.55 ? Math.floor(rand(1, 3.6)) : 0;
+        for (var c = 0; c < extras; c++) {
+          var dtPop = rand(0.02, 0.095) * (c + 1);
+          triggerNoiseBurst(bus, t0 + dtPop, 0.005, 'bandpass', rand(2400, 4800), 3.2, mainAmp * rand(0.28, 0.65), rand(0.01, 0.022));
         }
-      }, 135);
-      grp.timers.push(fireTimer);
-
-    } else if (state.scene === 'village') {
-      // 1. Deep sweeping valley wind
-      var wSrc1 = makeLoopedPink(0.2);
-      var wFlt1 = audioCtx.createBiquadFilter();
-      wFlt1.type = 'bandpass';
-      wFlt1.frequency.value = 235;
-      wFlt1.Q.value = 2.4;
-      var wLfo1 = audioCtx.createOscillator();
-      wLfo1.type = 'sine';
-      wLfo1.frequency.value = 0.085;
-      var wLfoG1 = audioCtx.createGain();
-      wLfoG1.gain.value = 85;
-      wLfo1.connect(wLfoG1);
-      wLfoG1.connect(wFlt1.frequency);
-      wLfo1.start(0);
-      var wG1 = audioCtx.createGain();
-      wG1.gain.value = 0.22;
-      wSrc1.connect(wFlt1);
-      wFlt1.connect(wG1);
-      wG1.connect(bus);
-
-      // 2. Airy snow-ridge winter breeze swell
-      var wSrc2 = makeLoopedPink(2.1);
-      var wFlt2 = audioCtx.createBiquadFilter();
-      wFlt2.type = 'bandpass';
-      wFlt2.frequency.value = 620;
-      wFlt2.Q.value = 3.8;
-      var wLfo2 = audioCtx.createOscillator();
-      wLfo2.type = 'sine';
-      wLfo2.frequency.value = 0.125;
-      var wLfoG2 = audioCtx.createGain();
-      wLfoG2.gain.value = 195;
-      wLfo2.connect(wLfoG2);
-      wLfoG2.connect(wFlt2.frequency);
-      wLfo2.start(0);
-      var wG2 = audioCtx.createGain();
-      wG2.gain.value = 0.055;
-      wSrc2.connect(wFlt2);
-      wFlt2.connect(wG2);
-      wG2.connect(bus);
-
-      grp.nodes.push(wSrc1, wFlt1, wLfo1, wG1, wSrc2, wFlt2, wLfo2, wG2);
-
-      // 3. Distant village chapel bell + Santa sleigh bells synced to sky flyover
-      var nextBellAt = audioCtx.currentTime + rand(3.5, 8.0);
-      var bellNotes = [293.66, 246.94, 220.0, 329.63];
-      var vilTimer = setInterval(function () {
-        if (!grp.alive || !audioCtx) return;
-        var tNow = audioCtx.currentTime;
-        if (tNow >= nextBellAt) {
-          var bf = bellNotes[Math.floor(Math.random() * bellNotes.length)];
-          playChapelBell(tNow + 0.05, bf, audioMode === 'carols' ? 0.018 : 0.032);
-          nextBellAt = tNow + rand(13, 22);
-        }
-        if (santa.active && W > 0) {
-          var prog = clamp((santa.x + 120) / (W + 240), 0, 1);
-          var env = Math.sin(prog * Math.PI);
-          if (env > 0.06) {
-            playSleighJingle(bus, tNow + 0.02, 0.022 * env);
-            if (Math.random() < 0.65) {
-              playSleighJingle(bus, tNow + 0.14, 0.014 * env);
-            }
-          }
-        }
-      }, 280);
-      grp.timers.push(vilTimer);
-
-    } else if (state.scene === 'tree') {
-      // 1. A hearth somewhere across the room
-      addDistantHearth(bus, grp);
-
-      // 2. Delicate glass-ornament & tinsel chimes
-      var chimeScale = [1046.5, 1174.66, 1318.51, 1567.98, 1760.0, 2093.0];
-      var treeTimer = setInterval(function () {
-        if (!grp.alive || !audioCtx) return;
-        // not during carols: random notes clash with the tune
-        if (audioMode === 'carols' || Math.random() > 0.28) return;
-        var t0 = audioCtx.currentTime + 0.03;
-        var f1 = chimeScale[Math.floor(Math.random() * chimeScale.length)];
-        playGlassChime(echoInput, t0, f1, rand(0.008, 0.018), rand(1.3, 2.0));
-        if (Math.random() < 0.4) {
-          var f2 = chimeScale[Math.floor(Math.random() * chimeScale.length)];
-          playGlassChime(echoInput, t0 + rand(0.11, 0.24), f2, rand(0.006, 0.014), rand(1.2, 1.8));
-        }
-      }, 680);
-      grp.timers.push(treeTimer);
-
-    } else if (state.scene === 'globe') {
-      // 1. A hearth somewhere across the parlor
-      addDistantHearth(bus, grp);
-
-      // 2. Antique wooden music-box escapement pulse, miniature steam whisper & snow crystal chimes
-      var globeScale = [1046.5, 1318.51, 1567.98, 1975.53, 2349.32];
-      var tickStep = 0;
-      var globeTimer = setInterval(function () {
-        if (!grp.alive || !audioCtx) return;
-        var t0 = audioCtx.currentTime + 0.02;
-        if (audioMode === 'carols') return; // ticks and random notes would clash with the tune
-        tickStep++;
-        // Soft muffled antique brass escapement tick
-        triggerNoiseBurst(bus, t0, 0.008, 'bandpass', tickStep % 2 === 0 ? 1120 : 940, 6.0, 0.014, 0.018);
-
-        // Soft miniature toy-train chuff whisper while crossing inside the globe
-        if (globeTrainU > -0.95 && globeTrainU < 0.95) {
-          var chuffEnv = Math.sin(clamp((globeTrainU + 1) * 0.5, 0, 1) * Math.PI);
-          triggerNoiseBurst(bus, t0 + 0.08, 0.045, 'bandpass', 1350, 1.5, 0.013 * chuffEnv, 0.065);
-        }
-
-        // Sparkling snow-crystal droplets (more frequent right after swirling the globe)
-        var chimeProb = 0.28 + globeSwirl * 0.35;
-        if (Math.random() < chimeProb) {
-          var cf = globeScale[Math.floor(Math.random() * globeScale.length)];
-          playGlassChime(echoInput, t0 + rand(0.04, 0.22), cf, rand(0.008, 0.017), rand(1.1, 1.7));
-        }
-      }, 360);
-      grp.timers.push(globeTimer);
-    }
+      } else if (roll < 0.46) {
+        // Resonant mid-wood crack
+        triggerNoiseBurst(bus, t0, 0.014, 'bandpass', rand(760, 1480), 2.5, rand(0.05, 0.11), rand(0.026, 0.045));
+      } else if (roll < 0.50) {
+        // Deep glowing coal/log settle thud
+        triggerNoiseBurst(bus, t0, 0.025, 'bandpass', rand(195, 340), 2.8, rand(0.07, 0.13), rand(0.055, 0.09));
+      }
+    }, 135);
+    grp.timers.push(fireTimer);
   }
 
-  function playMusicBoxNote(when, midi, durSec, vel, isBass) {
+  // A soft, breathy note at the written pitch: it swells in rather than being struck, has almost no
+  // overtones, a quiet octave below for warmth, and gets gentler the higher it goes.
+  function playCarolNote(when, midi, durSec, vel, isBass) {
     if (!audioCtx || !echoInput) return;
     try {
-      var f = midiToHz(midi);
+      var f = midiToHz(isBass ? midi - 12 : midi);
+      var amp = isBass ? vel : vel * Math.min(1, Math.pow(620 / f, 0.8));
+      var attack = isBass ? 0.06 : 0.075;
+      var decay = isBass ? Math.max(1.8, durSec * 1.4) : Math.max(1.3, durSec * 1.6);
       var flt = audioCtx.createBiquadFilter();
       flt.type = 'lowpass';
-      flt.frequency.setValueAtTime(isBass ? 900 : 1900, when);
+      flt.frequency.setValueAtTime(isBass ? 500 : 1300, when);
+      flt.Q.setValueAtTime(0.5, when);
       flt.connect(echoInput);
-
-      // Warm celesta / steel-comb fundamental
-      var o1 = audioCtx.createOscillator();
-      var g1 = audioCtx.createGain();
-      o1.type = isBass ? 'triangle' : 'sine';
-      o1.frequency.setValueAtTime(f, when);
-      var decay1 = isBass ? Math.max(1.8, durSec * 1.4) : Math.max(1.25, durSec * 1.35);
-      g1.gain.setValueAtTime(0.0001, when);
-      g1.gain.linearRampToValueAtTime(vel, when + (isBass ? 0.03 : 0.02));
-      g1.gain.exponentialRampToValueAtTime(0.0001, when + decay1);
-      o1.connect(g1);
-      g1.connect(flt);
-      o1.start(when);
-      o1.stop(when + decay1 + 0.04);
-
-      if (!isBass) {
-        // Octave warmth + delicate music-box tine ping
-        var o2 = audioCtx.createOscillator();
-        var g2 = audioCtx.createGain();
-        o2.type = 'sine';
-        o2.frequency.setValueAtTime(f * 2, when);
-        g2.gain.setValueAtTime(0.0001, when);
-        g2.gain.linearRampToValueAtTime(vel * 0.12, when + 0.008);
-        g2.gain.exponentialRampToValueAtTime(0.0001, when + 0.55);
-        o2.connect(g2);
-        g2.connect(flt);
-        o2.start(when);
-        o2.stop(when + 0.58);
-
-        var o3 = audioCtx.createOscillator();
-        var g3 = audioCtx.createGain();
-        o3.type = 'sine';
-        o3.frequency.setValueAtTime(f * 4, when);
-        g3.gain.setValueAtTime(0.0001, when);
-        g3.gain.linearRampToValueAtTime(vel * 0.015, when + 0.004);
-        g3.gain.exponentialRampToValueAtTime(0.0001, when + 0.14);
-        o3.connect(g3);
-        g3.connect(flt);
-        o3.start(when);
-        o3.stop(when + 0.16);
+      // [pitch ratio, level]; the near-identical pair drifts slowly, like two soft voices
+      var parts = isBass ? [[1, 1]] : [[0.9992, 0.5], [1.0008, 0.5], [0.5, 0.3]];
+      for (var h = 0; h < parts.length; h++) {
+        var osc = audioCtx.createOscillator();
+        var g = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f * parts[h][0], when);
+        g.gain.setValueAtTime(0, when);
+        g.gain.linearRampToValueAtTime(amp * parts[h][1], when + attack);
+        g.gain.setTargetAtTime(0, when + attack, decay / 4);
+        osc.connect(g);
+        g.connect(flt);
+        osc.start(when);
+        osc.stop(when + attack + decay * 1.5);
       }
     } catch (e) {}
   }
@@ -3850,31 +3640,46 @@
     }
   }
 
+  // Random order, and none repeats until all have played. A new run never opens with the carol just heard.
+  function nextCarol() {
+    if (!carolQueue.length) {
+      for (var i = 0; i < CAROLS.length; i++) carolQueue.push(i);
+      for (var j = carolQueue.length - 1; j > 0; j--) {
+        var k = Math.floor(Math.random() * (j + 1));
+        var tmp = carolQueue[j];
+        carolQueue[j] = carolQueue[k];
+        carolQueue[k] = tmp;
+      }
+      if (carolQueue[0] === carolSongIdx) carolQueue.push(carolQueue.shift());
+    }
+    carolSongIdx = carolQueue.shift();
+    carolNoteIdx = 0;
+  }
+
   function startCarols() {
     stopCarols();
     if (!audioCtx || audioMode !== 'carols') return;
     carolNextTime = audioCtx.currentTime + 0.35;
-    carolNoteIdx = 0;
+    nextCarol();
 
     carolTimer = setInterval(function () {
       if (!audioCtx || audioMode !== 'carols') return;
       var horizon = audioCtx.currentTime + 0.45;
       while (carolNextTime < horizon) {
-        var song = CAROLS[carolSongIdx % CAROLS.length];
+        var song = CAROLS[carolSongIdx];
         var ev = song.notes[carolNoteIdx];
         var durSec = ev[1] * song.beat;
         var jitter = rand(-0.007, 0.007);
         var when = Math.max(audioCtx.currentTime + 0.01, carolNextTime + jitter);
-        var vel = rand(0.033, 0.042);
-        playMusicBoxNote(when, ev[0], durSec, vel, false);
+        var vel = rand(0.036, 0.043);
+        playCarolNote(when, ev[0], durSec, vel, false);
         if (ev.length > 2 && ev[2]) {
-          playMusicBoxNote(when + 0.012, ev[2], durSec * 1.3, vel * 0.42, true);
+          playCarolNote(when + 0.012, ev[2], durSec * 1.3, vel * 0.42, true);
         }
         carolNextTime += durSec;
         carolNoteIdx++;
         if (carolNoteIdx >= song.notes.length) {
-          carolNoteIdx = 0;
-          carolSongIdx = (carolSongIdx + 1) % CAROLS.length;
+          nextCarol();
           carolNextTime += 2.8; // Peaceful pause between carols
         }
       }
@@ -3886,12 +3691,12 @@
     try {
       var now = audioCtx.currentTime + 0.01;
       if (swirledGlobe) {
-        var arp = [1046.5, 1318.51, 1567.98, 1975.53, 2349.32, 2637.02];
+        var arp = [523.25, 659.26, 783.99, 987.77, 1174.66, 1318.51];
         for (var i = 0; i < arp.length; i++) {
           playGlassChime(echoInput, now + i * 0.048, arp[i], 0.016, 1.35);
         }
       } else {
-        var notes = [1567.98, 2093.0, 2637.02];
+        var notes = [783.99, 1046.5, 1318.51];
         for (var j = 0; j < notes.length; j++) {
           playGlassChime(echoInput, now + j * 0.055, notes[j], 0.011, 0.95);
         }
@@ -3919,14 +3724,11 @@
     startSceneAmbience();
     if (audioMode === 'carols') {
       startCarols();
-      if (announce) showToast('Cozy ambience + music-box carols');
+      if (announce) showToast('Cozy fire + soft carols');
     } else {
       stopCarols();
       if (announce) {
-        var desc = state.scene === 'fireplace' ? 'Crackling hearth fire'
-          : (state.scene === 'village' ? 'Winter wind & distant bells'
-          : (state.scene === 'globe' ? 'Crystal snow globe & clockwork' : 'Cozy midnight chimes'));
-        showToast(desc);
+        showToast('Crackling hearth fire');
       }
     }
     updateHUD();
@@ -4040,7 +3842,6 @@
     if (next === 'globe') globeSwirl = 0.42;
     bgDirty = true;
     saveSettings();
-    if (audioMode !== 'off') startSceneAmbience();
     updateHUD();
   }
 
