@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Ensure Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
+            Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Create venv and build installer
+        shell: powershell
+        run: |
+          python -m venv .venv
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\build.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Verify installer and compute SHA-256
+        id: pkg
+        shell: pwsh
+        run: |
+          $ver = (& .\.venv\Scripts\python.exe -c "import version; print(version.VERSION)").Trim()
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "v$ver" }
+          if ($tag.TrimStart('v', 'V') -ne $ver) {
+            throw "Tag ($tag) does not match version.py ($ver)"
+          }
+          $exe = "dist\TapDeck-Setup-$ver.exe"
+          if (-not (Test-Path $exe)) { throw "Installer not found: $exe" }
+          $sha = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sizeMb = [math]::Round((Get-Item $exe).Length / 1MB, 2)
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "exe=$exe" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "sha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "size_mb=$sizeMb" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Built $exe ($sizeMb MB) SHA-256: $sha"
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ver = "${{ steps.pkg.outputs.version }}"
+          $tag = "${{ steps.pkg.outputs.tag }}"
+          $exe = "${{ steps.pkg.outputs.exe }}"
+          $sha = "${{ steps.pkg.outputs.sha }}"
+          $sizeMb = "${{ steps.pkg.outputs.size_mb }}"
+          $notes = @(
+            "### Installer"
+            "- **TapDeck-Setup-$ver.exe** ($sizeMb MB) — per-user Windows installer (no admin prompt; keeps existing pages, settings and sounds)."
+            "- SHA-256 of TapDeck-Setup-${ver}.exe: ``$sha``"
+          ) -join "`n"
+          $notes | Set-Content -Path release-notes.md -Encoding utf8
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $exe --clobber
+            gh release edit $tag --notes-file release-notes.md
+          } else {
+            gh release create $tag $exe --title "TapDeck $tag" --notes-file release-notes.md --generate-notes
+          }
