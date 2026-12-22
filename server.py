@@ -969,13 +969,52 @@ Handler.api_mic = _api_mic  # the mic & soundboard part of Handler.api
 
 # ---------------------------------------------------------------- setup wizard (web/setup.html)
 VB = None  # the VB-CABLE installer (vbcable.py), made on first use
+_vb_lock = threading.Lock()
+
+
+def _finish_vb_pending(is_resume=False):
+    """If TapDeck itself installed VB-CABLE, rename its stereo pair, disable 16ch, and restore defaults once."""
+    with _vb_lock:
+        pending = settings.get("vbPending")
+        if not isinstance(pending, dict) or not pending.get("configure"):
+            return None
+        import vbcable
+        res = vbcable.configure_vbcable(prev_defaults=pending.get("prevDefaults"))
+        if res.get("found"):
+            if res.get("renamed") or res.get("disabled") or res.get("restored"):
+                log.info("Configured VB-CABLE: renamed=%s disabled=%s restored=%s",
+                         res["renamed"], res["disabled"], res["restored"])
+            if res.get("errors"):
+                log.warning("VB-CABLE configure warnings: %s", res["errors"])
+            if is_resume:
+                settings.pop("vbPending", None)
+            elif res.get("hasStandard"):
+                # Defaults are restored at most once; drop prevDefaults immediately and keep only the
+                # configure flag until post-reboot resume in case Windows registers an endpoint after restart.
+                settings["vbPending"] = {"configure": True}
+            save_json(SETTINGS_PATH, settings)
+        elif is_resume:
+            settings.pop("vbPending", None)
+            save_json(SETTINGS_PATH, settings)
+        return res
+
+
+def _vb_clear_if_absent():
+    with _vb_lock:
+        if "vbPending" in settings:
+            import vbcable
+            if not vbcable.has_vbcable_endpoints():
+                settings.pop("vbPending", None)
+                save_json(SETTINGS_PATH, settings)
 
 
 def _vb():
     global VB
     if VB is None:
         import vbcable
-        VB = vbcable.Installer(DATA, mic.devices, mic.rescan)
+        VB = vbcable.Installer(DATA, mic.devices, mic.rescan,
+                               on_installed=lambda: _finish_vb_pending(is_resume=False),
+                               on_error=_vb_clear_if_absent)
     return VB
 
 
@@ -1020,11 +1059,20 @@ def _api_setup(self, method, ep, q):
     if ep == "setup/vbcable" and method == "POST":
         if not micfx.HAVE:
             return self.send(200, {"ok": False, "error": micfx.WHY})
-        settings["setupStep"] = "mic"
-        settings["setupResume"] = True
-        save_json(SETTINGS_PATH, settings)
+        vb = _vb()
+        if vb.running():
+            return self.send(200, {"ok": True})
+        import vbcable
+        with _vb_lock:
+            if not vbcable.has_vbcable_endpoints():
+                settings["vbPending"] = {"configure": True, "prevDefaults": vbcable.snapshot_defaults()}
+            else:
+                settings.pop("vbPending", None)
+            settings["setupStep"] = "mic"
+            settings["setupResume"] = True
+            save_json(SETTINGS_PATH, settings)
         startup.set_resume_once(True)
-        _vb().start()
+        vb.start()
         return self.send(200, {"ok": True})
     if ep == "setup/step" and method == "POST":
         b = self.body()
@@ -1034,6 +1082,9 @@ def _api_setup(self, method, ep, q):
         if b.get("clearResume"):
             settings["setupResume"] = False
             startup.set_resume_once(False)
+            if not (VB and VB.running()):
+                with _vb_lock:
+                    settings.pop("vbPending", None)
         save_json(SETTINGS_PATH, settings)
         return self.send(200, {"ok": True})
     if ep == "setup/restartpc" and method == "POST":
@@ -1058,6 +1109,9 @@ def _api_setup(self, method, ep, q):
         settings["setupDone"] = True
         settings["setupStep"] = ""
         settings["setupResume"] = False
+        if not (VB and VB.running()):
+            with _vb_lock:
+                settings.pop("vbPending", None)
         save_json(SETTINGS_PATH, settings)
         startup.set_resume_once(False)
         return self.send(200, {"ok": True})
@@ -1262,6 +1316,11 @@ def make_server():
     srv = ThreadingHTTPServer((settings["bind"], int(settings["port"])), Handler)
     srv.daemon_threads = True
     log.info("TapDeck listening on %s:%s", settings["bind"], settings["port"])
+    if micfx.HAVE and settings.get("vbPending"):
+        try:
+            _finish_vb_pending(is_resume=True)
+        except Exception as e:
+            log.warning("Pending VB-CABLE setup failed on startup: %s", e)
     mic.run()
     return srv
 
