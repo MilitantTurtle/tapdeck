@@ -51,6 +51,24 @@ body {
 .hbtn.active { background: var(--accent); color: #fff; }
 #btn-xmas { color: #166534; background: rgba(34,197,94,.22); }
 .dark #btn-xmas { color: #86efac; background: rgba(34,197,94,.2); }
+/* Not enough width for everything: stats that don't fit wrap onto a hidden second line instead of covering the dots.
+   A mouse means a PC window, which gets this sooner; a landscape iPad (1024) keeps its layout. */
+@media (max-width: 950px), (max-width: 1100px) and (pointer: fine) {
+  #hdr-left { flex: 0 1 auto; overflow: hidden; }
+  #hdr-right { flex: 0 0 auto; }
+  #statsbar { flex: 1 1 0; min-width: 0; flex-wrap: wrap; height: 20px; margin: 0 6px; }
+  .stat { height: 20px; margin: 0 7px; }
+  .stat .bar { width: 30px; }
+}
+@media (max-width: 500px) {
+  #hdr { padding: 0 10px 0 12px; }
+  #statsbar { margin: 0; visibility: hidden; } /* no room; the dot by the buttons still shows the connection */
+  #pagename { font-size: 17px; margin-right: 8px; }
+  #dots i { width: 6px; height: 6px; margin-right: 3px; }
+  #dots i.on { width: 14px; }
+  #conn { margin-right: 6px; }
+  .hbtn { width: 36px; height: 36px; padding: 7px; margin-left: 4px; }
+}
 
 /* ---------- edit bar ---------- */
 #editbar { display: flex; align-items: center; justify-content: center; padding: 0 14px 6px; flex: 0 0 auto; flex-wrap: wrap; }
@@ -97,6 +115,21 @@ body {
   text-overflow: ellipsis; white-space: nowrap; position: relative; z-index: 1; font-variant-numeric: tabular-nums; min-height: 14px; }
 .nolabels .lbl { display: none; }
 .key.info .sub { font-size: 16px; font-weight: 700; color: var(--kt); margin-top: 4px; min-height: 19px; }
+/* PC windows come in any size: a two-line name keeps both lines, the icon gives way */
+@media (pointer: fine) {
+  .key .ic { flex: 0 1 auto; min-height: 0; }
+  .key .lbl { flex: 0 0 auto; }
+  .key .sub:empty { display: none; }
+}
+/* small keys: phones and small windows (app.js render): the name keeps its room, the icon gives way, an empty status line takes none */
+.key.small .face { padding: 3px; }
+.key.small .ic { flex: 0 1 auto; min-height: 0; }
+.key.small .lbl { margin-top: 3px; font-size: 11px; flex: 0 0 auto; }
+.key.small .sub { margin-top: 1px; font-size: 10px; min-height: 0; flex: 0 0 auto; }
+.key.small.info .sub { font-size: 12px; }
+.key.small .sub:empty { display: none; }
+.key.short.toggle .lbl { -webkit-line-clamp: 1; } /* these also show a status, leave room for the icon */
+.key.small .led { top: 5px; right: 5px; width: 6px; height: 6px; }
 .key .led { position: absolute; top: 10px; right: 11px; width: 8px; height: 8px; border-radius: 50%; background: rgba(0,0,0,.18);
   box-shadow: inset 0 1px 1px rgba(0,0,0,.25); z-index: 2; opacity: 0; -webkit-transition: all .25s; transition: all .25s; }
 .key.toggle .led { opacity: 1; }

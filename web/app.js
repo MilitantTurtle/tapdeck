@@ -386,17 +386,25 @@
     deck.style.top = (above.offsetTop + above.offsetHeight) + 'px';
     W = deck.clientWidth;
     var H = deck.clientHeight || Math.max(200, window.innerHeight - deck.getBoundingClientRect().top);
-    var PX = 18, PT = 6, PB = 22, GAP = 16;
+    var PT = 6, PB = 22, phone = Math.min(screen.width, screen.height) < 500;
     track.style.width = (W * cfg.pages.length) + 'px';
     track.style.height = H + 'px';
     cfg.pages.forEach(function (p, pi) {
-      var d = dims(p), n = slots(p);
-      var kw = Math.max(30, Math.floor((W - 2 * PX - GAP * (d.c - 1)) / d.c));
-      var kh = Math.max(30, Math.floor((H - PT - PB - GAP * (d.r - 1)) / d.r));
+      var d = dims(p), n = slots(p), PX = 18, GAP = 16, kw, kh;
+      function keySize() {
+        kw = Math.max(30, Math.floor((W - 2 * PX - GAP * (d.c - 1)) / d.c));
+        kh = Math.max(30, Math.floor((H - PT - PB - GAP * (d.r - 1)) / d.r));
+      }
+      keySize();
+      // Below about 90px the icon and status line leave no room for the name (phones, small windows):
+      // keys go closer together with smaller text. iPad keys are bigger than this.
+      var small = Math.min(kw, kh) < (phone ? 100 : 90);
+      if (small) { PX = 10; GAP = 8; keySize(); }
       var pg = h('div', { class: 'page', style: 'left:' + (pi * W) + 'px;width:' + W + 'px;height:' + H + 'px' });
       pg.style.setProperty('--ksz', Math.min(kh, kw * 1.05) + 'px'); // icon size follows the key size
       for (var i = 0; i < n; i++) {
         var k = keyEl(p.buttons[i], pi, i);
+        if (small) k.className += kh < 70 ? ' small short' : ' small';
         k.style.left = (PX + (i % d.c) * (kw + GAP)) + 'px';
         k.style.top = (PT + Math.floor(i / d.c) * (kh + GAP)) + 'px';
         k.style.width = kw + 'px';

@@ -1,10 +1,11 @@
 # TapDeck
 
-A stream-deck style control panel for a Windows PC, used from a tablet's web browser. It was built
-for an old iPad Air (iOS 12 Safari), so the front-end is plain ES2017 and runs on almost anything.
+A stream-deck style control panel for a Windows PC, used from a phone/tablet or any other
+device that can use a web browser. It was built for an old iPad Air and works on iOS 12 Safari, so the front-end is
+plain ES2017 and runs on almost anything.
 
 It needs nothing but Windows and Python: a tray icon runs it, and everything else is set up from the
-tablet. Home Assistant support is there if you want it, and stays out of the way if you don't.
+phone/tablet. Home Assistant support is there if you want it, and stays out of the way if you don't.
 
 ![TapDeck on a tablet: PC page](docs/pc-silver.png)
 
@@ -20,16 +21,16 @@ tablet. Home Assistant support is there if you want it, and stays out of the way
   otherwise read directly, and only while the deck is open); reorder, hide items or move it left/right
 - **Voice changer** (with TapDeck Mic): Deep, Monster, High, Chipmunk, Alien, Robot, Radio, Cave, or your own
   mix of pitch, ring modulation, echo, grit and radio saved as your own presets; a Voice changer page switches
-  them from the tablet
+  them from the phone/tablet
 - **Soundboard and TapDeck Mic** (optional): sound keys that play on your speakers and, through a virtual
   cable, into Discord or any voice chat, mixed with your own mic after a boost, noise gate, compressor,
   normaliser and limiter. A mixer window (tray > Mic & Soundboard) has meters, sliders and presets
 - **Voice typing** (optional): click into any text box on the PC, tap a key and talk; Whisper turns it into
   text on the PC itself (offline, on the graphics card if there is one) and types it where the cursor is
-- **Camera keys**: show an RTSP stream (an IP camera) full screen on the tablet; the PC converts it with ffmpeg
+- **Camera keys**: show an RTSP stream (an IP camera) full screen on the phone/tablet; the PC converts it with ffmpeg
   while you watch
 - Multiple pages, swipe left/right between them
-- Everything is edited on the tablet: long-press a key, pick an action, an icon (built-in symbols,
+- Everything is edited on the phone/tablet: long-press a key, pick an action, an icon (built-in symbols,
   emoji, a photo, or the app's icon) and colours
 - Themes: Silver, Titanium, Graphite, Ocean, Forest, Ember, Sunrise, Midnight or your own
   3-colour gradient; Metal, Glass or Solid keys; any grid size
@@ -39,7 +40,7 @@ tablet. Home Assistant support is there if you want it, and stays out of the way
 | ![Home Assistant page](docs/home-graphite.png) | ![Apps page](docs/apps-ocean.png) |
 | Home Assistant page (Graphite theme) | Apps page (Ocean theme, Glass keys) |
 | ![Settings](docs/settings.png) | ![Editing a key](docs/editor.png) |
-| Settings: themes, colours and layout | Editing a key on the tablet |
+| Settings: themes, colours and layout | Editing a key on the phone/tablet |
 | ![Soundboard page](docs/soundboard-midnight.png) | ![Voice changer page](docs/voice-ember.png) |
 | Soundboard page (Midnight theme) | Voice changer page (Ember theme) |
 
@@ -47,15 +48,15 @@ tablet. Home Assistant support is there if you want it, and stays out of the way
 
 ## Requirements
 - Windows 10 or 11
-- A tablet or phone on the same network (or a VPN like ZeroTier/Tailscale)
+- A phone/tablet, or any device that can use a browser (iOS 12 or later on an iPad/iPhone), on the same network (or a VPN like ZeroTier/Tailscale)
 
 ## Install (Windows)
 1. Download **TapDeck-Setup.exe** from the [latest release](https://github.com/MilitantTurtle/tapdeck/releases/latest)
    and run it. It installs just for you, no admin rights needed. The installer isn't code-signed, so Windows
    SmartScreen may say *Windows protected your PC*: click **More info > Run anyway**.
 2. The **setup wizard** opens and walks you through it:
-   - **Your tablet**: scan the QR code (or type the address), then *Add to Home Screen* for a full-screen app.
-     The wizard shows when the tablet has connected.
+   - **Your phone/tablet**: scan the QR code (or type the address), then *Add to Home Screen* for a full-screen app.
+     The wizard shows when the phone/tablet has connected.
    - **Microphone & soundboard** (optional): installs [VB-CABLE](https://vb-audio.com/Cable/) for you (downloaded
      from VB-Audio, signature checked; you click *Yes* and *Install Driver*), picks your mic, sets the sound,
      removes whine and tells you what to choose in Discord.
@@ -67,7 +68,7 @@ TapDeck then lives in the notification area (it may be under the ^ arrow). Right
 folder, the log, **Restart** and **Quit**. Your pages, settings and sounds are in `%LOCALAPPDATA%\TapDeck`;
 uninstall from Windows Settings > Apps (it asks before deleting them).
 
-If the tablet can't connect and Windows never asked, allow the port once in an **admin** PowerShell:
+If the phone/tablet can't connect and Windows never asked, allow the port once in an **admin** PowerShell:
 ```powershell
 New-NetFirewallRule -DisplayName "TapDeck" -Direction Inbound -Protocol TCP -LocalPort 8686 -RemoteAddress LocalSubnet -Profile Private -Action Allow
 ```
@@ -91,7 +92,7 @@ installed, `dist\TapDeck-Setup-<version>.exe`.
 In Home Assistant, open your profile > Security > **Long-lived access tokens** > Create token. On
 the deck, open Settings (gear) > Home Assistant, enter your HA address and the token, and press
 **Save & test**. The token stays on the PC in `data/settings.json` and is only sent to the
-tablet if you turn on PC-off mode (below). Then long-press an empty slot on any page and choose *Home Assistant* to add entities.
+phone/tablet if you turn on PC-off mode (below). Then long-press an empty slot on any page and choose *Home Assistant* to add entities.
 
 ### AIDA64 (optional)
 If AIDA64 is running, TapDeck can read its sensor values instead of polling the hardware itself:
@@ -139,7 +140,7 @@ them the rest of TapDeck works as before.
 ### Voice typing (optional)
 A *Voice typing* key records the PC's microphone (the one picked in the mixer, through the same clean-up
 filters), turns it into text with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and types it
-into whatever has focus on the PC. Tapping the tablet doesn't move the PC's focus, so click into a text box,
+into whatever has focus on the PC. Tapping the phone/tablet doesn't move the PC's focus, so click into a text box,
 tap the key, talk, and stop talking (or tap again). Nothing goes online except the one-time model download.
 
 Install it into TapDeck's Python environment (from source; the packaged TapDeck.exe doesn't include it yet):
@@ -157,26 +158,26 @@ administrator, and some games ignore typed text.
 
 ### Camera keys
 Long-press a key > *Camera (RTSP stream)* and paste the camera's `rtsp://` address. Tapping the key shows the camera
-full screen on the tablet, without sound; *Back* returns to the deck. Browsers can't play RTSP, so ffmpeg on the PC turns
-it into pictures, once per camera however many tablets watch, and stops a few seconds after the last one closes it.
+full screen on the phone/tablet, without sound; *Back* returns to the deck. Browsers can't play RTSP, so ffmpeg on the PC turns
+it into pictures, once per camera however many devices watch, and stops a few seconds after the last one closes it.
 Windows may ask once to let ffmpeg through the firewall. The address, with any login in it, is saved in
 `data/config.json` and any device on the `allow` list can read it.
 
 ### PC-off mode (optional)
-Normally the tablet loads TapDeck from the PC, so when the PC is off there's nothing to show. PC-off
-mode hosts the page on Home Assistant instead: the tablet loads the full deck from the PC as usual,
+Normally the phone/tablet loads TapDeck from the PC, so when the PC is off there's nothing to show. PC-off
+mode hosts the page on Home Assistant instead: the phone/tablet loads the full deck from the PC as usual,
 and when the PC doesn't answer it switches by itself to a Home Assistant-only deck (your layout, with
 the Home Assistant keys working and the PC keys dimmed), then back again when the PC returns.
 
-1. Build the files, giving the PC's address as the tablet reaches it:
+1. Build the files, giving the PC's address as the phone/tablet reaches it:
    `.\make-ha-bundle.ps1 -PcUrl http://<pc-ip>:8686` (writes `ha-bundle\tapdeck`).
 2. Copy that `tapdeck` folder into Home Assistant's `config/www/` (Home Assistant serves `www` at
    `/local`; if `www` didn't exist before, restart Home Assistant once).
-3. On the tablet open `http://<home-assistant>:8123/local/tapdeck/index.html` and add *that* to the
+3. On the phone/tablet open `http://<home-assistant>:8123/local/tapdeck/index.html` and add *that* to the
    home screen (it replaces the old icon).
 4. With the PC on, open Settings > *Home Assistant when the PC is off* > **Set up on this tablet**.
-   This copies the Home Assistant token from the PC to the tablet (stored in the browser there), so
-   the tablet can talk to Home Assistant itself. **Forget** removes it.
+   This copies the Home Assistant token from the PC to the phone/tablet (stored in the browser there), so
+   the phone/tablet can talk to Home Assistant itself. **Forget** removes it.
 
 Entities in `haBlocklist` stay blocked in PC-off mode too. Re-run steps 1-2 after updating TapDeck so
 the PC-off deck matches. Pictures uploaded as key icons live on the PC, so they don't show while it's off.
