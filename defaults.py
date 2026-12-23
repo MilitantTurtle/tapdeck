@@ -84,4 +84,6 @@ DEFAULT_SETTINGS = {
     "statsSource": "auto",
     # Optional: folder of a VRAM Cleaner install (VramCleaner.ps1) to enable its keys. Empty = hidden.
     "vramCleaner": "",
+    # Parts of the setup wizard that were skipped, so Setup can offer them later (ids: SETUP_PARTS in server.py).
+    "setupSkipped": [],
 }

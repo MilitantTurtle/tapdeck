@@ -73,6 +73,17 @@
   .gcard h3 { margin: 0 0 5px; font-size: 15px; font-weight: 600; }
   .gcard p { margin: 0; font-size: 13.5px; color: var(--mut); }
   .gcard b { color: var(--tx); }
+  .part { display: flex; align-items: center; padding: 12px 14px; border-radius: 10px; background: #171a1e; border: 1px solid var(--line); margin: 0 0 8px; }
+  h3.group { font-size: 15.5px; font-weight: 600; margin: 18px 0 2px; }
+  h3.group + .note { margin: 0 0 8px; }
+  .kind { font-size: 13px; color: var(--mut); margin: 0 0 4px; }
+  label.part { cursor: pointer; }
+  .part input { width: 18px; height: 18px; margin: 0 14px 0 0; flex: none; }
+  .part .grow { flex: 1; min-width: 0; }
+  .part .note { margin: 1px 0 0; }
+  .part button { margin: 0 0 0 14px; flex: none; }
+  .part .tag { flex: none; margin-left: 14px; font-size: 13px; color: var(--mut); }
+  .part .tag.ok { color: var(--ok); } .part .tag.skipped { color: var(--warn); }
   .hidden { display: none !important; }
   a { color: var(--acc); }
 </style>

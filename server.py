@@ -585,6 +585,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.client_address[0].startswith(("127.", "::1", "::ffff:127.")):
                     LAST_TABLET.update(ip=self.client_address[0], ua=(self.headers.get("User-Agent") or "")[:200],
                                        t=time.time())
+                    _setup_skipped(clear=["tablet"])
                 return self.file(os.path.join(WEB, "index.html"))
             if path == "/app.html":
                 return self.file(os.path.join(WEB, "app.html"))
@@ -1043,6 +1044,22 @@ def _vb():
     return VB
 
 
+SETUP_PARTS = ("tablet", "mic", "mixer", "deck", "ha")  # the wizard steps that can be left out (PARTS in setup.js)
+_skip_lock = threading.Lock()
+
+
+def _setup_skipped(add=(), clear=()):
+    """The wizard parts still left out, after noting newly skipped ones and dropping picked-up ones."""
+    with _skip_lock:
+        old = settings.get("setupSkipped")
+        old = old if isinstance(old, list) else []
+        new = [p for p in SETUP_PARTS if (p in old or p in add) and p not in clear]
+        if new != old:
+            settings["setupSkipped"] = new
+            save_json(SETTINGS_PATH, settings)
+        return new
+
+
 def setup_info():
     import netinfo
     import startup
@@ -1051,7 +1068,9 @@ def setup_info():
     addrs = [{"name": n, "ip": ip, "url": "http://%s:%d" % (ip, port)} for n, ip in netinfo.addresses()]
     dev = mic.devices() if micfx.HAVE else {}
     st = mic.status()
-    return {"setupDone": bool(settings.get("setupDone")), "setupStep": settings.get("setupStep") or "",
+    # set up elsewhere since (the mixer, the deck's Settings): no longer left out
+    have = [p for p, on in (("mic", micfx.HAVE and mic.s["enabled"]), ("ha", ha.ready())) if on]
+    return {"setupSkipped": _setup_skipped(clear=have), "setupDone": bool(settings.get("setupDone")), "setupStep": settings.get("setupStep") or "",
             "setupResume": bool(settings.get("setupResume")), "firstRun": FIRST_RUN, "port": port, "addresses": addrs,
             "startup": startup.is_on(), "frozen": paths.FROZEN, "dataDir": DATA,
             "tablet": dict(LAST_TABLET, ago=round(time.time() - LAST_TABLET["t"])) if LAST_TABLET else None,
@@ -1112,6 +1131,9 @@ def _api_setup(self, method, ep, q):
                     settings.pop("vbPending", None)
         save_json(SETTINGS_PATH, settings)
         return self.send(200, {"ok": True})
+    if ep == "setup/skip" and method == "POST":
+        b = self.body()
+        return self.send(200, {"ok": True, "setupSkipped": _setup_skipped(b.get("add") or [], b.get("clear") or [])})
     if ep == "setup/restartpc" and method == "POST":
         settings["setupStep"] = "mic"
         settings["setupResume"] = True

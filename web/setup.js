@@ -44,8 +44,20 @@
   function status(kind, text) { return h('div', { class: 'status ' + (kind || '') }, h('span', { class: 'dot' }), h('div', null, text)); }
 
   var info = null, step = 0, timers = [], opened = Date.now() / 1000, resumedSession = false;
-  var STEPS = [welcome, tablet, mic, mixerGuide, deckGuide, homeAssistant, finish];
-  var STEP_IDS = ['welcome', 'tablet', 'mic', 'mixer', 'deck', 'ha', 'finish'];
+  var STEPS = [welcome, tablet, mic, homeAssistant, mixerGuide, deckGuide, finish];
+  var STEP_IDS = ['welcome', 'tablet', 'mic', 'ha', 'mixer', 'deck', 'finish'];
+  // the steps that can be left out; the PC remembers which (settings.setupSkipped) so Setup can offer them later
+  var PARTS = [
+    { id: 'tablet', name: 'Connect a phone or tablet', text: 'Shows the address and QR code to open on it. Devices can connect even if you skip this.' },
+    { id: 'mic', name: 'Microphone & soundboard', text: 'Installs a virtual audio cable if you need one, and sets up your mic and sounds for Discord or other voice chat.' },
+    { id: 'ha', name: 'Home Assistant', text: 'Connects TapDeck to your Home Assistant, for lights, plugs, scenes and sensors.' },
+    { id: 'mixer', guide: true, name: 'Mixer guide', text: 'Explains what each part of Mic & Soundboard does.' },
+    { id: 'deck', guide: true, name: 'TapDeck guide', text: 'Explains getting around, editing keys and adding pages.' }
+  ];
+  var leftOut = {};   // steps this run passes over
+  var solo = false;   // one part opened from the overview, not a run through the wizard
+  var view = '';      // 'overview', 'done' or 'step'
+  var skipSeq = 0, saving = Promise.resolve();
 
   function every(fn, ms) { fn(); timers.push(setInterval(fn, ms)); }
   function saveStep(idx, clearResume) {
@@ -54,8 +66,62 @@
     if (clearResume) { body.clearResume = true; info.setupResume = false; }
     api('POST', 'setup/step', body).then(null, function () {});
   }
+  function isSkipped(id) { return (info.setupSkipped || []).indexOf(id) >= 0; }
+  function noteSkipped(add, clear) {
+    info.setupSkipped = PARTS.map(function (p) { return p.id; }).filter(function (id) {
+      return (isSkipped(id) || add.indexOf(id) >= 0) && clear.indexOf(id) < 0;
+    });
+    skipSeq++;
+    saving = saving.then(function () { return api('POST', 'setup/skip', { add: add, clear: clear }); }).then(null, function () {});
+  }
+  function isSetUp(id) {
+    return id === 'tablet' ? !!info.tablet : id === 'mic' ? info.mic.enabled : id === 'ha' ? info.ha : false;
+  }
+  // Leaving a step forwards. "Next" without having set the thing up counts as leaving it out too. Once setup has been
+  // finished, going through it again only ever ticks things off.
+  function leave(ids, skipped) {
+    var add = [], clear = [];
+    PARTS.forEach(function (p) {
+      var id = p.id, guide = p.guide;
+      if (ids.indexOf(id) < 0) return;
+      if (guide ? !skipped : isSetUp(id)) { if (isSkipped(id)) clear.push(id); }
+      else if (!info.setupDone && !(id === 'mic' && !info.mic.available)) add.push(id);
+    });
+    if (add.length || clear.length) noteSkipped(add, clear);
+  }
+  function near(dir) {
+    var i = step + dir;
+    while (i > 0 && i < STEPS.length - 1 && leftOut[STEP_IDS[i]]) i += dir;
+    return i;
+  }
+  function startRun() {
+    solo = false;
+    leftOut = {};
+    (info.setupSkipped || []).forEach(function (id) { leftOut[id] = true; });
+  }
+  function openPart(id) { solo = true; go(STEP_IDS.indexOf(id)); }
+  function show(name, draw) {
+    timers.forEach(clearInterval); timers = [];
+    view = name;
+    $('#steps').innerHTML = '';
+    var page = $('#page');
+    page.innerHTML = '';
+    draw(page);
+    window.scrollTo(0, 0);
+  }
+  function openOverview() {
+    if (info.setupResume) {  // leaving the microphone step: don't reopen it after the next sign-in
+      info.setupResume = false;
+      api('POST', 'setup/step', { clearResume: true }).then(null, function () {});
+    }
+    solo = false;
+    resumedSession = false;
+    function draw() { show('overview', overview); }
+    saving.then(refresh).then(draw, draw);
+  }
   function go(i, initial) {
     timers.forEach(clearInterval); timers = [];
+    view = 'step';
     step = Math.max(0, Math.min(STEPS.length - 1, i));
     if (!initial) {
       var leavingMic = info && info.setupResume && STEP_IDS[step] !== 'mic';
@@ -63,37 +129,97 @@
     }
     var dots = $('#steps');
     dots.innerHTML = '';
-    STEPS.forEach(function (s, k) { add(dots, h('span', { class: k === step ? 'on' : k < step ? 'done' : '' })); });
+    if (!solo) STEPS.forEach(function (s, k) { if (k === step || !leftOut[STEP_IDS[k]]) add(dots, h('span', { class: k === step ? 'on' : k < step ? 'done' : '' })); });
     var page = $('#page');
     page.innerHTML = '';
+    PARTS.forEach(function (p) {
+      if (p.id === STEP_IDS[step]) add(page, h('div', { class: 'kind', text: p.guide ? 'Guide: just for reading, nothing changes on this page' : 'Set up' }));
+    });
     STEPS[step](page);
     window.scrollTo(0, 0);
   }
   function nav(page, opts) {
     opts = opts || {};
+    var id = STEP_IDS[step];
+    if (solo) {
+      add(page, h('div', { class: 'nav' },
+        h('div', { class: 'left' }, h('button', { text: 'Back to Setup', onclick: openOverview })),
+        h('button', { class: 'primary', text: 'Done', onclick: function () { leave([id], false); openOverview(); } })));
+      return;
+    }
     add(page, h('div', { class: 'nav' },
-      h('div', { class: 'left' }, step > 0 ? h('button', { text: 'Back', onclick: function () { go(step - 1); } }) : null),
-      opts.skip ? h('button', { text: opts.skip, onclick: opts.onSkip || function () { go(step + 1); } }) : null,
-      h('button', { class: 'primary', text: opts.next || 'Next', onclick: opts.onNext || function () { go(step + 1); } })));
+      h('div', { class: 'left' }, step > 0 ? h('button', { text: 'Back', onclick: function () { go(near(-1)); } }) : null),
+      opts.skip ? h('button', { text: opts.skip, onclick: opts.onSkip || function () { leave([id], true); go(near(1)); } }) : null,
+      h('button', { class: 'primary', text: opts.next || 'Next', onclick: opts.onNext || function () { leave([id], false); go(near(1)); } })));
   }
-  function refresh() { return api('GET', 'setup').then(function (r) { info = r; return r; }); }
+  function refresh() {
+    var n = skipSeq;
+    return api('GET', 'setup').then(function (r) {
+      if (n !== skipSeq) r.setupSkipped = info.setupSkipped;  // asked before the last change here: ours is newer
+      info = r;
+      return r;
+    });
+  }
 
   // ------------------------------------------------------------------ 1. welcome
   function welcome(page) {
     add(page, [
       h('h2', { text: 'Welcome!' }),
       h('p', { class: 'lead', text: 'TapDeck turns a tablet or phone into a touch control panel for this PC: media keys, volume, apps, a soundboard, your smart home and more.' }),
-      h('p', { text: 'This takes a couple of minutes. Everything optional has a Skip button, and you can open this wizard again anytime from the TapDeck icon in the taskbar tray (Setup wizard).' }),
-      h('ul', null,
-        h('li', { text: 'Connect your tablet' }),
-        h('li', { text: 'Microphone and soundboard for Discord (optional)' }),
-        h('li', { text: 'Quick guide to the Mixer settings (optional)' }),
-        h('li', { text: 'Quick guide to navigating and editing TapDeck (optional)' }),
-        h('li', { text: 'Home Assistant (optional)' }),
-        h('li', { text: 'Start with Windows' }))
+      h('p', { text: 'This takes a couple of minutes. Tick what you want to go through now. Unticking only skips that page. It never turns anything off, and you can come back to it later in the Setup tab of the TapDeck Launcher.' }),
+      h('h3', { class: 'group', text: 'Set up' }),
+      h('div', { class: 'note', text: 'These connect or install something.' }),
+      PARTS.filter(function (p) { return !p.guide; }).map(tick),
+      h('h3', { class: 'group', text: 'Guides' }),
+      h('div', { class: 'note', text: 'These only explain how TapDeck works.' }),
+      PARTS.filter(function (p) { return p.guide; }).map(tick)
     ]);
-    nav(page, { next: "Let's go" });
+    function tick(p) {
+      var cb = h('input', { type: 'checkbox', onchange: function () { leftOut[p.id] = !cb.checked; } });
+      cb.checked = !leftOut[p.id];
+      return h('label', { class: 'part' }, cb,
+        h('div', { class: 'grow' }, h('b', { text: p.name }), h('div', { class: 'note', text: p.text })));
+    }
+    function start() {
+      leave(PARTS.map(function (p) { return p.id; }).filter(function (id) { return leftOut[id]; }), true);
+      go(near(1));
+    }
+    nav(page, { skip: 'Skip everything', onSkip: function () {
+      PARTS.forEach(function (p) { leftOut[p.id] = true; });
+      start();
+    }, next: "Let's go", onNext: start });
   }
+
+  // ------------------------------------------------------------------ Setup, once the wizard has been finished
+  function overview(page) {
+    var todo = PARTS.filter(function (p) { return isSkipped(p.id); });
+    var rest = PARTS.filter(function (p) { return !isSkipped(p.id); });
+    function row(p) {
+      var none = p.id === 'mic' && !info.mic.available, on = isSetUp(p.id), skipped = isSkipped(p.id);
+      var optional = p.id === 'mic' || p.id === 'ha';
+      var tag = none ? 'Not available' : on ? (p.id === 'tablet' ? 'Connected' : 'Set up') : skipped ? 'Skipped' : optional ? 'Not set up' : '';
+      return h('div', { class: 'part' },
+        h('div', { class: 'grow' }, h('b', { text: p.name }), h('div', { class: 'note', text: p.text })),
+        tag ? h('span', { class: 'tag ' + (on ? 'ok' : skipped ? 'skipped' : ''), text: tag }) : null,
+        h('button', { class: skipped ? 'primary' : '', text: p.guide ? 'Read' : p.id === 'tablet' ? 'Show address' : !on && !none ? 'Set up' : 'Open',
+          onclick: function () { openPart(p.id); } }));
+    }
+    add(page, [
+      h('h2', { text: todo.length ? 'Pick up what you skipped' : 'Setup' }),
+      h('p', { class: 'lead', text: todo.length ? 'You left these out earlier. Come back to them whenever you like.' : 'Set up or change a part, or read a guide.' }),
+      todo.map(row),
+      todo.length && rest.length ? h('h2', { text: 'Everything else', style: 'margin-top:20px' }) : null,
+      rest.map(row),
+      h('div', { class: 'nav' }, h('button', { text: 'Run the whole wizard again', onclick: function () { startRun(); go(0); } }))
+    ]);
+  }
+  // The Launcher keeps this page loaded: catch up when its Setup tab is opened again.
+  window.addEventListener('message', function (e) {
+    if (e.origin !== location.origin) return;
+    var d;
+    try { d = JSON.parse(e.data); } catch (err) { return; }
+    if (d && d.td === 'shown' && (view === 'overview' || view === 'done')) openOverview();
+  });
 
   // ------------------------------------------------------------------ 2. tablet
   function device(ua) {
@@ -107,7 +233,7 @@
     var st = h('div');
     add(page, [
       h('h2', { text: 'Connect your tablet' }),
-      h('p', { class: 'lead', text: 'Your tablet needs to be on the same Wi-Fi as this PC.' }),
+      h('p', { class: 'lead', text: 'Your tablet needs to be on the same Wi-Fi as this PC, or on the same VPN (such as ZeroTier or Tailscale) using this PC\'s address there.' }),
       h('div', { class: 'tablet' },
         h('div', { class: 'qr' }, h('img', { alt: 'QR code', src: '/api/qr?text=' + encodeURIComponent(a.url) })),
         h('div', null,
@@ -298,7 +424,7 @@
             h('li', { html: 'Open <b>User Settings</b> (the cog next to your name) &gt; <b>Voice &amp; Video</b>.' }),
             h('li', { html: 'Set <b>Input Device</b> to <b>' + short(listen).replace(/</g, '&lt;') + '</b>.' }),
             h('li', { html: 'Leave Output Device as your headphones or speakers.' })),
-          h('div', { class: 'note', text: 'Your voice only reaches Discord while TapDeck is running. Next, you can take a quick tour of the mixer (or skip it).' }))
+          h('div', { class: 'note', text: 'Your voice only reaches Discord while TapDeck is running.' }))
       ]);
       every(function () {
         api('GET', 'mic/levels', null, 3000).then(function (L) { bar.style.width = L.on ? Math.max(0, Math.min(100, (L['in'] + 60) / 60 * 100)) + '%' : '0'; });
@@ -462,13 +588,16 @@
   function finish(page) {
     var cb = h('input', { type: 'checkbox' });
     cb.checked = info.startup || !info.setupDone;
+    var left = PARTS.filter(function (p) { return isSkipped(p.id); }).map(function (p) { return p.name; });
     add(page, [
       h('h2', { text: 'All done!' }),
       h('label', { class: 'check' }, cb, h('span', { html: '<b>Start TapDeck with Windows</b> (recommended, so the tablet always works)' })),
+      left.length ? h('div', null, h('p', null, h('b', { text: 'Skipped for now: ' }), left.join(', ') + '.'),
+        h('p', { class: 'note', text: 'Pick these up whenever you like in the Setup tab of the TapDeck Launcher.' })) : null,
       h('p', { text: 'TapDeck lives in the taskbar tray (the icon near the clock). Right-click it for:' }),
       h('ul', null,
-        h('li', { html: '<b>Mic &amp; Soundboard</b>: the mixer, sounds and voice changer' }),
-        h('li', { html: '<b>Copy tablet address</b>, <b>Setup wizard</b>, Restart and Quit' })),
+        h('li', { html: '<b>Open TapDeck Launcher</b>: the mixer, sounds, voice changer, tablet address and Setup' }),
+        h('li', { html: '<b>Start with Windows</b>, Restart and Quit' })),
       h('p', { class: 'note', text: 'On the tablet: long-press any key to change it, tap the pencil to edit pages, and the cog for themes and layout.' })
     ]);
     nav(page, { next: 'Finish', onNext: function (e) {
@@ -476,8 +605,8 @@
       api('POST', 'setup/startup', { on: cb.checked }).then(null, function () {}).then(function () {
         return api('POST', 'setup/done');
       }).then(function () {
-        var p = $('#page'); p.innerHTML = '';
-        add(p, [h('h2', { text: 'Enjoy TapDeck!' }), h('p', { class: 'lead', text: 'You can switch tabs above or close this window — TapDeck stays running in your system tray.' }),
+        info.setupDone = true; info.setupResume = false;
+        show('done', function (p) { add(p, [h('h2', { text: 'Enjoy TapDeck!' }), h('p', { class: 'lead', text: 'You can switch tabs above or close this window — TapDeck stays running in your system tray.' }),
           h('button', { class: 'primary', text: 'Open the mixer', onclick: function () {
             if (window.parent && window.parent !== window) {
               try { window.parent.postMessage(JSON.stringify({ td: 'open-mixer' }), location.origin); return; } catch (e) { /* fallback */ }
@@ -489,18 +618,23 @@
               try { window.parent.postMessage(JSON.stringify({ td: 'open-deck' }), location.origin); return; } catch (e) { /* fallback */ }
             }
             location.href = '/';
-          } })]);
+          } }),
+          h('button', { text: 'Back to Setup', onclick: openOverview })]); });
       }, function (er) { btn.disabled = false; alert(er.message); });
     } });
   }
 
   refresh().then(function () {
     var start = 0;
+    startRun();
+    if (info.setupDone && !info.setupResume) return openOverview();
     if ((!info.setupDone || info.setupResume) && info.setupStep) {
       var idx = STEP_IDS.indexOf(info.setupStep);
       if (idx >= 0) {
         start = idx;
+        delete leftOut[info.setupStep];
         if (info.setupResume) resumedSession = true;
+        if (info.setupDone) solo = true;  // picked up from Setup, then restarted for VB-CABLE
       }
     }
     go(start, true);

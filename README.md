@@ -61,11 +61,14 @@ phone/tablet. Home Assistant support is there if you want it, and stays out of t
      from VB-Audio, signature checked; you click *Yes* and *Install Driver*), picks your mic, sets the sound,
      removes whine and tells you what to choose in Discord.
    - **Home Assistant** (optional) and **Start with Windows**.
+
+   Untick what you don't want to go through on the first page (this only skips the page, it turns nothing off), or press *Skip* on a step. TapDeck remembers what you left out
+   and lists it in the Launcher's **Setup** tab for later.
 3. If Windows asks whether TapDeck may use the network, choose **Allow** for **private networks**.
 
-TapDeck then lives in the notification area (it may be under the ^ arrow). Right-click it for
-**Copy tablet address**, **Mic & Soundboard** (the mixer), **Setup wizard**, **Start with Windows**, the data
-folder, the log, **Restart** and **Quit**. Your pages, settings and sounds are in `%LOCALAPPDATA%\TapDeck`;
+TapDeck then lives in the notification area (it may be under the ^ arrow). Double-click it for the
+**TapDeck Launcher** (the mixer, tablet address, setup, data folder and log), or right-click it for updates,
+**Start with Windows**, **Restart** and **Quit**. Your pages, settings and sounds are in `%LOCALAPPDATA%\TapDeck`;
 uninstall from Windows Settings > Apps (it asks before deleting them).
 
 If the phone/tablet can't connect and Windows never asked, allow the port once in an **admin** PowerShell:
