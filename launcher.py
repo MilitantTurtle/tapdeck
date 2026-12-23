@@ -24,8 +24,12 @@ user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 
-user32.FindWindowW.argtypes = [wt.LPCWSTR, wt.LPCWSTR]
-user32.FindWindowW.restype = wt.HWND
+user32.FindWindowExW.argtypes = [wt.HWND, wt.HWND, wt.LPCWSTR, wt.LPCWSTR]
+user32.FindWindowExW.restype = wt.HWND
+user32.GetShellWindow.argtypes = []
+user32.GetShellWindow.restype = wt.HWND
+user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+user32.GetWindowThreadProcessId.restype = wt.DWORD
 user32.IsIconic.argtypes = [wt.HWND]
 user32.IsIconic.restype = wt.BOOL
 user32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
@@ -39,9 +43,26 @@ kernel32.CreateMutexW.restype = wt.HANDLE
 
 
 def _find_window():
-    """Find an existing visible/minimized TapDeck launcher window."""
-    hwnd = user32.FindWindowW(None, WINDOW_TITLE)
-    return hwnd if hwnd else None
+    """Find an existing visible/minimized TapDeck launcher window.
+
+    Explorer can keep a hidden taskbar preview (TabProxyWindow) with our title after the launcher has closed.
+    Taking that for the launcher meant it never opened again, so Explorer's own windows don't count.
+    """
+    shell = _window_pid(user32.GetShellWindow())
+    hwnd = None
+    while True:
+        hwnd = user32.FindWindowExW(None, hwnd, None, WINDOW_TITLE)
+        if not hwnd:
+            return None
+        if not shell or _window_pid(hwnd) != shell:
+            return hwnd
+
+
+def _window_pid(hwnd):
+    pid = wt.DWORD()
+    if hwnd:
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return pid.value
 
 
 def focus_existing():

@@ -663,13 +663,13 @@
       hint
     ]);
     if (cur && cables.indexOf(cur) >= 0) {
-      var exclOn = S.cableExclusive !== false;
+      var exclOn = !!S.cableExclusive;
       add(box, h('div', { class: 'row', style: 'margin-top:6px' }, h('label', { text: 'Exclusive cable' }), h('div', { class: 'grow' },
         sw(exclOn, function (v) { S.cableExclusive = v; patch({ cableExclusive: v }); drawDevices(); }, true))));
       if (info.status && info.status.on && exclOn && info.status.cableExclusive === false) {
         add(box, h('div', { class: 'note', style: 'color:#fbbf24', text: 'Exclusive mode wasn\'t allowed on this cable, so TapDeck fell back to shared mode (check Windows Sound > cable Properties > Advanced > Allow exclusive control).' }));
       } else {
-        add(box, h('div', { class: 'note', text: 'Keeps your voice out of Discord "Entire Screen" share audio. Turn off only if another app also plays into this cable.' }));
+        add(box, h('div', { class: 'note', text: 'Leave this off unless Discord\'s "Entire Screen" share doubles your voice. It can make you sound robotic. If it does, turn it off and share a single window instead.' }));
       }
     }
     if (S.input && cableIns.indexOf(S.input) >= 0) {

@@ -53,7 +53,10 @@ DEFAULTS = {
     "enabled": False,       # TapDeck Mic running (your voice + sounds into the cable)
     "input": "",            # microphone name; "" = the Windows default
     "output": "",           # the cable's playback side; "" = find "TapDeck" / "CABLE-A Input"
-    "cableExclusive": True, # WASAPI Exclusive on virtual cables: bypasses Windows' shared mixer (fixes Discord Entire Screen double voice)
+    # WASAPI Exclusive on virtual cables: bypasses Windows' shared mixer, so Discord's Entire Screen share doesn't
+    # double your voice. Off by default: on VB-CABLE it clicked every 12 ms, which sounds like a robot
+    "cableExclusive": False,
+    "cableExclusiveReset": True,  # saved once the old default (on, 1.1.14 to 1.1.22) has been switched off
     "bypass": False,        # effects off (the clean-up filters stay on)
     # clean-up filters, before everything else: low cut (rumble), notches (whine/hum tones), high cut (hiss)
     "clean": {"lowCut": True, "lowCutHz": 80.0, "notch": False, "notches": [], "notchWidth": 40.0,
@@ -632,6 +635,9 @@ class MicEngine:
                     s[k].update(v)
                 elif k in s:
                     s[k] = v
+            if not saved.get("cableExclusiveReset"):  # on because it was the default: off once, then it's your choice
+                s["cableExclusive"] = False
+                s["cableExclusiveReset"] = True
         except FileNotFoundError:
             pass
         except Exception as e:
@@ -815,7 +821,7 @@ class MicEngine:
         self._call(job)
 
     def _open_cable(self, oi, ch, want_excl):
-        """Open the virtual cable output stream. Prefer WASAPI Exclusive Mode so Windows' shared-mode
+        """Open the virtual cable output stream. WASAPI Exclusive Mode (if wanted) is so Windows' shared-mode
         process loopback (Discord Entire Screen share) can't capture TapDeck's feed; fall back to Shared."""
         if want_excl:
             ws_ex = sd.WasapiSettings(exclusive=True)
@@ -870,7 +876,7 @@ class MicEngine:
             self.ring_mon.clear()
             ich = 1 if idev["max_input_channels"] == 1 else 2
             och = 1 if od["max_output_channels"] < 2 else 2
-            want_excl = bool(self.s.get("cableExclusive", True)) and self.is_cable(od["name"])
+            want_excl = bool(self.s.get("cableExclusive")) and self.is_cable(od["name"])
             try:
                 self.cable, self.cable_exclusive = self._open_cable(oi, och, want_excl)
                 self.in_stream = sd.InputStream(device=ii, samplerate=RATE, channels=ich, dtype="float32",
