@@ -228,8 +228,10 @@
   // iOS pauses sound on a lock, call or Siri, and only a tap may start it again
   function wakeAudio() { if (actx && actx.state !== 'running' && actx.resume) { try { actx.resume(); } catch (e) { /* later */ } } }
   function note(bus, when, midi, dur, vel, bass) {
-    var f = 440 * Math.pow(2, (midi - 69) / 12), amp = bass ? vel : vel * Math.min(1, Math.pow(620 / f, 0.8));
-    var att = bass ? 0.06 : 0.05, dec = bass ? Math.max(1.6, dur * 1.4) : Math.max(scene.short || 1.1, dur * 1.6);
+    midi += scene.tune.up || 0;
+    if (scene.tune.bells && !bass) return bell(bus, when, midi, dur, vel);
+    var f = 440 * Math.pow(2, (midi - 69) / 12), amp = bass ? vel * 0.8 : vel * 0.75 * Math.min(1, Math.pow(440 / f, 0.8)); // gentler from the middle notes up
+    var att = 0.07, dec = bass ? Math.max(1.6, dur * 1.4) : Math.max(scene.short || 1.1, dur * 1.6);
     var flt = actx.createBiquadFilter();
     flt.type = 'lowpass'; flt.frequency.value = bass ? 700 : 1500; flt.Q.value = 0.5;
     flt.connect(bus);
@@ -242,6 +244,20 @@
       g.gain.setTargetAtTime(0, when + att, dec / 4);
       o.connect(g); g.connect(flt);
       o.start(when); o.stop(when + att + dec * 1.5);
+    });
+  }
+  function bell(bus, when, midi, dur, vel) { // soft bells, tuned by ear: all quiet, round and slow to start, the middle notes the softest
+    var f = 440 * Math.pow(2, (midi - 69) / 12), top = f > 740, high = top ? 440 / f : 0.53, len = Math.max(1.5, dur * 1.9);
+    var amp = vel * 0.9 * Math.pow(Math.min(1, 440 / f), 1.2) * (top ? 0.8 : 0.56), att = 0.016 + 0.05 * (1 - high);
+    [[1, 1, 1], [2, 0.16 * high * high, 0.6], [4, 0.06 * high * high * high, 0.22]].forEach(function (h) {
+      var o = actx.createOscillator(), g = actx.createGain();
+      o.type = 'sine';
+      o.frequency.value = f * h[0];
+      g.gain.setValueAtTime(0, when);
+      g.gain.linearRampToValueAtTime(amp * h[1], when + att);
+      g.gain.setTargetAtTime(0, when + att, len * h[2] / 4);
+      o.connect(g); g.connect(bus);
+      o.start(when); o.stop(when + len * h[2] * 1.5 + 0.05);
     });
   }
   function snap(when, freq, q, peak, decay) { // one crackle, as in the Christmas fireplace
@@ -259,18 +275,18 @@
     var t = actx.currentTime + 0.12, o = actx.createOscillator(), g = actx.createGain(), i;
     o.type = 'sine';
     o.frequency.setValueAtTime(95, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.3);
-    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.16 * size, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.11 * size, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
     o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.55);
-    for (i = 0; i < 7; i++) snap(t + 0.25 + i * rand(0.05, 0.12), rand(1800, 3600), 2.6, rand(0.008, 0.03), 0.02);
+    for (i = 0; i < 7; i++) snap(t + 0.25 + i * rand(0.05, 0.12), rand(1600, 3000), 2.6, rand(0.005, 0.018), 0.02);
   }
   function crackle() {
     var t = actx.currentTime + 0.01, roll = Math.random(), amp, i;
     if (roll < 0.34) {
-      amp = rand(0.06, 0.16);
+      amp = rand(0.04, 0.095);
       snap(t, rand(1950, 4100), rand(2.2, 4), amp, rand(0.014, 0.032));
       for (i = irand(0, 4); i > 0; i--) snap(t + rand(0.02, 0.095) * i, rand(2400, 4800), 3.2, amp * rand(0.28, 0.65), rand(0.01, 0.022));
-    } else if (roll < 0.46) snap(t, rand(760, 1480), 2.5, rand(0.05, 0.11), rand(0.026, 0.045));
-    else if (roll < 0.5) snap(t, rand(195, 340), 2.8, rand(0.07, 0.13), rand(0.055, 0.09));
+    } else if (roll < 0.46) snap(t, rand(760, 1480), 2.5, rand(0.035, 0.075), rand(0.026, 0.045));
+    else if (roll < 0.5) snap(t, rand(195, 340), 2.8, rand(0.055, 0.1), rand(0.055, 0.09));
   }
   function stopSound() {
     if (!playing) return;
@@ -344,9 +360,9 @@
   // ================================================================ New Year's Eve
   SCENES.newyear = function () {
     var me = { bangs: true, page: '#070b1f', col1: '#fff3d6', col2: '#ffd479' }, digits = {}, smokes = [], puff = glow(48, [[0, 'rgba(200,205,235,.22)'], [1, 'rgba(200,205,235,0)']]), nextFw = 1, demo = false, midnight = 0;
-    var bulbs = [], groups = [], flakes = [], face = {}, cheer = 0, spark = softDot('#ffe2a0', 64), BULB = ['#ff5a5a', '#ffd05a', '#5ee08a', '#5ab8ff', '#ff8ad4'], lamps = BULB.map(function (c) { return softDot(c, 32); }), warm = softDot('#ffcf7a', 128);
-    // Auld Lang Syne
-    me.tune = { beat: 0.62, notes: [[60, 1], [65, 1.5, 41], [65, .5], [65, 1], [69, 1], [67, 1.5, 48], [65, .5], [67, 1], [69, 1], [65, 1.5, 41], [65, .5], [69, 1], [72, 1], [74, 3, 46], [74, 1],
+    var bulbs = [], groups = [], pup = null, wag = 0, petted = 0, flakes = [], face = {}, cheer = 0, spark = softDot('#ffe2a0', 64), BULB = ['#ff5a5a', '#ffd05a', '#5ee08a', '#5ab8ff', '#ff8ad4'], lamps = BULB.map(function (c) { return softDot(c, 32); }), warm = softDot('#ffcf7a', 128);
+    // Auld Lang Syne, on soft bells a fifth above how it's written here
+    me.tune = { beat: 0.62, up: 7, bells: true, notes: [[60, 1], [65, 1.5, 41], [65, .5], [65, 1], [69, 1], [67, 1.5, 48], [65, .5], [67, 1], [69, 1], [65, 1.5, 41], [65, .5], [69, 1], [72, 1], [74, 3, 46], [74, 1],
       [72, 1.5, 41], [69, .5], [69, 1], [65, 1], [67, 1.5, 48], [65, .5], [67, 1], [69, 1], [65, 1.5, 46], [62, .5], [62, 1, 48], [60, 1], [65, 3, 41], [74, 1],
       [72, 1.5, 41], [69, .5], [69, 1], [65, 1], [67, 1.5, 48], [65, .5], [67, 1], [74, 1], [72, 1.5, 41], [69, .5], [69, 1], [72, 1], [74, 3, 46], [74, 1],
       [72, 1.5, 41], [69, .5], [69, 1], [65, 1], [67, 1.5, 48], [65, .5], [67, 1], [69, 1], [65, 1.5, 46], [62, .5], [62, 1, 48], [60, 1], [65, 3, 41]] };
@@ -429,7 +445,7 @@
     }
     // The villagers, in huddles. Each is drawn twice, looking at a neighbour and looking up at the clock or the fireworks;
     // the arms are drawn in draw(), as they go up at midnight. Heights are in parts of h, from the feet.
-    var COATS = ['#3a4c78', '#7d3848', '#3b6152', '#a08058', '#6d7389', '#5f4a70', '#3f6878'], KNIT = ['#d8ccb6', '#a8514c', '#c29b50', '#93a7c2', '#8ea98b', '#b8848c']; // winter colours, one accent each
+    var PET = 4, COATS = ['#3a4c78', '#7d3848', '#3b6152', '#a08058', '#6d7389', '#5f4a70', '#3f6878'], KNIT = ['#d8ccb6', '#a8514c', '#c29b50', '#93a7c2', '#8ea98b', '#b8848c']; // winter colours, one accent each
     var SKIN = ['#f5cfae', '#dba677', '#96623f', '#f8dcc4'], HAIR = ['#4a3128', '#7d4630', '#a98a52', '#2c2429'];
     function darker(hex, k) { return 'rgb(' + [1, 3, 5].map(function (i) { return Math.round(parseInt(hex.slice(i, i + 2), 16) * k); }).join(',') + ')'; }
     function villager(o, h, look) {
@@ -518,6 +534,7 @@
     function drawPeople(t, up, turn, hop) {
       ctx.lineCap = ctx.lineJoin = 'round';
       groups.forEach(function (q) {
+        if (pup && pup.before === q) drawDog(t);
         q.list.forEach(function (p) {
           p.j = Math.min(1, Math.max(0, up * 1.6 - (p.p % 1) * 0.6)); // not all at the same moment
           var m = Math.max(p.j, hop * 0.7), img = turn ? p.back : p.turned;
@@ -533,12 +550,32 @@
           ctx.drawImage(p.back, p.x - p.back.w / 2, p.at - p.h * 1.17, p.back.w, p.back.h);
           arms(p, t, p.at, p.j);
         });
-        if (q.dog) { // sitting beside them, tail going
-          var d = q.dog, z = d.h, a = Math.sin(t * (up > 0.3 ? 16 : 8)) * 0.5 - 0.9, x = d.x, y = q.y;
-          line(ctx, [x - z * 0.2, y - z * 0.1, x - z * 0.2 - Math.cos(a) * z * 0.36, y - z * 0.1 + Math.sin(a) * z * 0.36], '#9a6e47', z * 0.1);
-          ctx.drawImage(d.c, x - d.c.w / 2, y - d.c.h, d.c.w, d.c.h);
-        }
       });
+      if (pup && !pup.before) drawDog(t);
+    }
+    function drawDog(t) { // the tail goes faster for the fireworks, and faster still when he's petted
+      var z = pup.h, a = Math.sin(wag) * (petted > 0 ? 0.62 : 0.5) - 0.9, x = pup.x, y = pup.y - (petted > 0 ? Math.abs(Math.sin(t * 9)) * z * 0.05 : 0), i, u;
+      line(ctx, [x - z * 0.2, y - z * 0.1, x - z * 0.2 - Math.cos(a) * z * 0.36, y - z * 0.1 + Math.sin(a) * z * 0.36], '#9a6e47', z * 0.1);
+      ctx.drawImage(pup.c, x - pup.c.w / 2, y - pup.c.h, pup.c.w, pup.c.h);
+      for (i = 0; i < 3 && petted > 0; i++) { // a few small hearts
+        u = (PET - petted) * 0.7 - i * 0.45;
+        if (u < 0 || u > 1) continue;
+        ctx.globalAlpha = Math.sin(u * Math.PI) * 0.9; ctx.fillStyle = '#e58a96';
+        heartPath(ctx, x + z * (0.1 + 0.16 * Math.sin(u * 5 + i * 2)), y - z * (1.12 + u * 0.75), z * 0.085); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+    // Beside the buttons at the bottom, clear of people; on a narrow screen, just above the buttons
+    function placeDog() {
+      if (!pup) return;
+      var pill = document.querySelector('.hud-bar').getBoundingClientRect(), half = pup.h * 0.62, all = [], x, step = 4;
+      groups.forEach(function (q) { q.list.forEach(function (p) { if (!p.up) all.push({ x: p.x, y: q.y, r: p.h * 0.17 }); }); });
+      function clear(px, py) { return all.every(function (p) { return Math.abs(p.x - px) > p.r + half || p.y < py - pup.h * 1.3; }); }
+      pup.before = null; pup.y = H * 0.975;
+      for (x = Math.max(pill.right + 14, W * 0.5) + half; x < W - half - 4; x += step) if (clear(x, pup.y)) { pup.x = x + Math.min(half * 0.4, 12); if (!clear(pup.x, pup.y) || pup.x > W - half) pup.x = x; return; }
+      pup.y = Math.min(H * 0.95, pill.top - 10); pup.before = groups.filter(function (q) { return q.y > pup.y; })[0] || null;
+      for (x = 0; x < W * 0.45; x += step) { if (clear(W * 0.53 + x, pup.y)) { pup.x = W * 0.53 + x; return; } if (clear(W * 0.53 - x, pup.y)) { pup.x = W * 0.53 - x; return; } }
+      pup.x = W * 0.53;
     }
     function dog(z) {
       var l = layer(z, z * 1.1), g = l.g, c = z * 0.45, f = z * 1.08;
@@ -598,8 +635,9 @@
         huddle(x, w, ph * q[2], q[3], rnd);
         groups[groups.length - 1].list.forEach(function (p) { if (!p.up) oval(f, p.x, w, p.h * 0.16, p.h * 0.024, 'rgba(50,60,110,.3)'); });
       });
-      i = groups[a ? 1 : 3]; w = ph * 0.34;
-      i.dog = { c: dog(w), h: w, x: i.list[i.list.length - 1].x + ph * 0.36 };
+      w = Math.max(ph * 0.34, 26);
+      pup = { c: dog(w), h: w, x: 0, y: 0, before: null };
+      placeDog(); setTimeout(placeDog, 60); // again once the buttons have their words
       flakes = [];
       for (i = 0; i < (lite ? 35 : 70); i++) flakes.push({ x: rnd() * W, y: rnd() * H, v: H * (0.03 + rnd() * 0.05), r: 0.8 + rnd() * 1.5 });
       // the countdown's figures, drawn once each
@@ -654,6 +692,8 @@
       left = (new Date(d.getFullYear() + 1, 0, 1).getTime() - d.getTime()) / 1000;
       cheer += ((st === 'party' || booms.length ? 1 : 0) - cheer) * Math.min(1, dt * 3.5); // hands up for the fireworks
       a = st === 'eve' && left <= 10;
+      petted = Math.max(0, petted - dt);
+      wag += dt * (petted > 0 ? 26 : cheer > 0.3 ? 15 : 7);
       drawPeople(t, cheer, a || cheer > 0.25, a ? 1 : 0);
       ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.beginPath(); // snow, until the fireworks take over
       for (a = 0; a < flakes.length; a++) {
@@ -669,7 +709,11 @@
       }
       if (demo && st === 'party' && d.getTime() - midnight > 60000) { me.act(); hud(); }
     };
-    me.tap = function (x, y) { launch(x, y); };
+    me.tap = function (x, y) {
+      var near = pup ? Math.max(pup.h * 0.75, 34) : 0;
+      if (pup && Math.abs(x - pup.x) < near && Math.abs(y - (pup.y - pup.h * 0.5)) < near) { petted = PET; return; }
+      launch(x, y);
+    };
     return me;
   };
 

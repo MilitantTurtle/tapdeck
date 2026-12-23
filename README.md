@@ -217,8 +217,9 @@ the PC-off deck matches. Pictures uploaded as key icons live on the PC, so they 
 | Key | Default | What it does |
 |---|---|---|
 | `port` | `8686` | Port the deck is served on |
-| `allow` | private ranges + localhost | Networks allowed to connect (CIDR list). Narrow it to your LAN/VPN subnets. |
+| `allow` | private ranges, Tailscale + localhost | Networks allowed to connect (CIDR list). Narrow it to your LAN/VPN subnets. |
 | `haBlocklist` | `[]` | Home Assistant entities that can never be shown or controlled from the deck, e.g. a plug that powers the PC itself |
+| `hosts` | `[]` | Other names you open TapDeck by, such as `tapdeck.example.com` on a reverse proxy. IP addresses, PC names and home network or Tailscale names work without this |
 | `statsSource` | `auto` | `auto` (AIDA64 if available) or `builtin` |
 | `vramCleaner` | `""` | Optional: folder of a VRAM Cleaner install (`VramCleaner.ps1`); enables its keys |
 

@@ -3499,7 +3499,7 @@
         var pk = amp * weights[p];
         var d = p === 0 ? decay : decay * 0.35;
         g.gain.setValueAtTime(0.0001, when);
-        g.gain.linearRampToValueAtTime(pk, when + 0.016);
+        g.gain.linearRampToValueAtTime(pk, when + 0.03);
         g.gain.exponentialRampToValueAtTime(0.0001, when + d);
         osc.connect(g);
         g.connect(dest);
@@ -3515,7 +3515,7 @@
     teardownSceneGroup(sceneGroup, false);
 
     var bus = audioCtx.createGain();
-    var targetBus = audioMode === 'carols' ? 0.4 : 0.92;
+    var targetBus = audioMode === 'carols' ? 0.3 : 0.7;
     var now = audioCtx.currentTime;
     bus.gain.setValueAtTime(0.0001, now);
     bus.gain.linearRampToValueAtTime(targetBus, now + 0.45);
@@ -3583,7 +3583,7 @@
       var roll = Math.random();
       if (roll < 0.34) {
         // Crisp bark/ember snap + natural micro-afterpops
-        var mainAmp = rand(0.06, 0.16);
+        var mainAmp = rand(0.05, 0.12);
         triggerNoiseBurst(bus, t0, 0.008, 'bandpass', rand(1950, 4100), rand(2.2, 4.0), mainAmp, rand(0.014, 0.032));
         var extras = Math.random() < 0.55 ? Math.floor(rand(1, 3.6)) : 0;
         for (var c = 0; c < extras; c++) {
@@ -3607,8 +3607,8 @@
     if (!audioCtx || !echoInput) return;
     try {
       var f = midiToHz(isBass ? midi - 12 : midi);
-      var amp = isBass ? vel : vel * Math.min(1, Math.pow(620 / f, 0.8));
-      var attack = isBass ? 0.06 : 0.075;
+      var amp = isBass ? vel * 0.8 : vel * 0.75 * Math.min(1, Math.pow(440 / f, 0.8)); // gentler from the middle notes up
+      var attack = isBass ? 0.07 : 0.09;
       var decay = isBass ? Math.max(1.8, durSec * 1.4) : Math.max(1.3, durSec * 1.6);
       var flt = audioCtx.createBiquadFilter();
       flt.type = 'lowpass';
@@ -3693,12 +3693,12 @@
       if (swirledGlobe) {
         var arp = [523.25, 659.26, 783.99, 987.77, 1174.66, 1318.51];
         for (var i = 0; i < arp.length; i++) {
-          playGlassChime(echoInput, now + i * 0.048, arp[i], 0.016, 1.35);
+          playGlassChime(echoInput, now + i * 0.048, arp[i], 0.01, 1.35);
         }
       } else {
         var notes = [783.99, 1046.5, 1318.51];
         for (var j = 0; j < notes.length; j++) {
-          playGlassChime(echoInput, now + j * 0.055, notes[j], 0.011, 0.95);
+          playGlassChime(echoInput, now + j * 0.055, notes[j], 0.007, 0.95);
         }
       }
     } catch (e) {}

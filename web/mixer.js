@@ -451,14 +451,14 @@
     } });
     var addIn = h('input', { type: 'text', class: 'hz', placeholder: 'Hz', inputmode: 'decimal' });
     function setNotches(list) {
-      c.notches = list.slice().sort(function (a, b) { return a - b; });
-      patch({ clean: { notches: c.notches } });
+      S.clean.notches = list.slice().sort(function (a, b) { return a - b; });
+      patch({ clean: { notches: S.clean.notches } });
       drawClean();
     }
     var chips = h('div', { style: 'margin:6px 0' });
-    c.notches.forEach(function (f, i) {
+    c.notches.forEach(function (f) {
       add(chips, h('span', { class: 'notch' }, hz(f), h('button', { text: '×', title: 'Remove', onclick: function () {
-        var l = c.notches.slice(); l.splice(i, 1); setNotches(l);
+        setNotches(S.clean.notches.filter(function (x) { return x !== f; }));
       } })));
     });
     if (!c.notches.length) add(chips, h('span', { class: 'note', text: 'No notches yet. Press Find whine while you\'re quiet, or add a frequency.' }));
@@ -467,7 +467,7 @@
         h('button', { class: 'small', text: 'Add', onclick: function () {
           var v = parseFloat(String(addIn.value).replace(/k/i, '000'));
           if (!(v >= 30 && v <= 23850)) { toast('Give a frequency between 30 and 23850 Hz', true); return; }
-          setNotches(c.notches.concat([v]));
+          setNotches(S.clean.notches.concat([v])); // S, not c: each refresh replaces it
         } }),
         c.notches.length ? h('button', { class: 'small', text: 'Clear', onclick: function () { setNotches([]); } }) : null),
       chips,
@@ -534,6 +534,7 @@
     });
     function pickVoice(x) {
       (function () {
+        var v = S.voice; // each refresh replaces S
         if (x.id === 'off') { v.on = false; patch({ voice: { on: false } }); }
         else {
           for (var k in x.settings) v[k] = x.settings[k];
@@ -545,7 +546,7 @@
         drawVoice();
       })();
     }
-    function vs_(key) { return function (val) { v[key] = val; var o = { voice: {} }; o.voice[key] = val; patch(o); }; }
+    function vs_(key) { return function (val) { S.voice[key] = val; var o = { voice: {} }; o.voice[key] = val; patch(o); }; }
     function p100(x) { return Math.round(x * 100) + '%'; }
     var body = h('div', { class: 'fx-body' + (v.on ? '' : ' off'), style: 'margin-top:8px' },
       slider('Pitch', v.pitch, -12, 12, 0.1, function (x) { return (x > 0 ? '+' : '') + (Math.round(x * 10) / 10) + ' semitones'; }, vs_('pitch')),
@@ -564,7 +565,7 @@
           var name = prompt('Name for this voice preset', cur ? cur.name : 'My voice');
           if (name === null || !name.trim()) return;
           var emoji = prompt('Emoji for its key (optional)', cur ? cur.emoji : '\uD83C\uDF99\uFE0F');
-          api('POST', 'mic/voicesave', { name: name.trim(), emoji: emoji || '', settings: v }).then(function (r) {
+          api('POST', 'mic/voicesave', { name: name.trim(), emoji: emoji || '', settings: S.voice }).then(function (r) {
             info = r; S = r.settings; drawVoice(); toast(r.msg);
           }, function (e) { toast(e.message, true); });
         } }),

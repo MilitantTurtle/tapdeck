@@ -188,6 +188,11 @@ body {
 .sh-body { flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 14px 18px 26px; background: #eff2f6; }
 .sh-foot { display: flex; padding: 12px 18px; background: #fff; border-top: 1px solid rgba(20,30,45,.09); flex: 0 0 auto; align-items: center; }
 .sh-foot .sp { flex: 1; }
+@media (max-width: 480px) { /* four buttons side by side on a phone */
+  .sh-foot { padding: 10px 12px; }
+  .sh-foot .btn { padding: 0 11px; margin-left: 6px; }
+  .sh-foot .btn .svg { display: none; }
+}
 .btn { height: 42px; padding: 0 18px; border-radius: 12px; border: 1px solid rgba(20,30,45,.08); font-size: 15px; font-weight: 600; font-family: inherit;
   background: rgba(120,130,140,.13); color: var(--pt); cursor: pointer; margin-left: 8px; display: inline-flex; align-items: center; }
 .btn .svg { width: 18px; height: 18px; margin-right: 6px; }

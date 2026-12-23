@@ -20,7 +20,7 @@ a = Analysis(
     pathex=[ROOT],
     binaries=wv_bins,
     datas=[(os.path.join(ROOT, "web"), "web"), (FFMPEG, "bin")] + wv_datas,
-    hiddenimports=["server", "stream", "micfx", "discordcache", "vbcable", "updater", "nettls", "truststore", "netinfo", "startup", "appicons", "stats",
+    hiddenimports=["server", "layoutmerge", "stream", "micfx", "discordcache", "vbcable", "updater", "nettls", "truststore", "netinfo", "startup", "appicons", "stats",
                    "winactions", "defaults", "paths", "version", "launcher", "dictate", "dictate_worker", "qrcode.image.svg", "scipy.signal",
                    "pycaw.pycaw", "comtypes.stream", "yt_dlp", "yt_dlp.extractor.youtube",
                    "yt_dlp.downloader.http", "yt_dlp.downloader.fragment", "yt_dlp.downloader.hls",

@@ -106,6 +106,10 @@ class Updater:
                     break
             newer = bool(latest) and is_newer(latest, version.VERSION)
             sha = _extract_sha(body)
+            if not sha and asset and str(asset.get("digest") or "").startswith("sha256:"):  # GitHub's own
+                sha = str(asset["digest"])[7:].lower()
+            if not _internal and self.info()["state"] in ("downloading", "verifying", "installing"):
+                return self.info()  # an update was started meanwhile
             self._set(
                 state="available" if newer else "uptodate",
                 latest=latest or version.VERSION,
@@ -208,6 +212,8 @@ class Updater:
             name = os.path.basename(st["assetName"] or ("TapDeck-Setup-%s.exe" % st["latest"]))
             if not url or not url.startswith("https://"):
                 raise RuntimeError("No Windows installer found on release %s" % (st["tag"] or st["latest"]))
+            if not st["sha256"]:
+                raise RuntimeError("This release has no checksum to verify the download with. Get it from the TapDeck page on GitHub instead")
             os.makedirs(self.dir, exist_ok=True)
             dest = os.path.join(self.dir, name)
             part = dest + ".part"
@@ -218,7 +224,7 @@ class Updater:
                 if fh.read(2) != b"MZ":
                     raise RuntimeError("The downloaded file is not a valid Windows installer")
             expected = st["sha256"]
-            if expected and actual != expected:
+            if actual != expected:
                 raise RuntimeError("Installer checksum didn't match the release (download may be corrupted)")
             os.replace(part, dest)
             part = ""
@@ -279,17 +285,18 @@ class Updater:
             "    Start-Sleep -Milliseconds 1200",
             "}",
             "Log ('Running installer: ' + $installer)",
-            "$p = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS',('/DIR=' + $appDir),('/LOG=' + $innoLog) -Wait -PassThru",
+            "$p = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS',('/DIR=\"' + $appDir + '\"'),('/LOG=\"' + $innoLog + '\"') -Wait -PassThru",
             "Log ('Installer exit code: ' + $p.ExitCode)",
-            "if (($p.ExitCode -eq 0 -or $p.ExitCode -eq 3010) -and (Test-Path $appExe)) {",
+            "if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { Log 'The installer failed: starting the TapDeck that is there' }",
+            "if (Test-Path -LiteralPath $appExe) {",
             "    Log ('Relaunching ' + $appExe + ' --restarted')",
             "    Start-Process -FilePath $appExe -WorkingDirectory $appDir -ArgumentList '--restarted'",
             "} else {",
-            "    Log 'Installer failed or app exe missing; not relaunching'",
+            "    Log 'TapDeck.exe is missing; not relaunching'",
             "}",
             "",
         ])
-        with open(ps_path, "w", encoding="utf-8") as fh:
+        with open(ps_path, "w", encoding="utf-8-sig") as fh:  # with a BOM, or PowerShell 5.1 garbles names like Zoë
             fh.write(ps)
         subprocess.Popen(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",

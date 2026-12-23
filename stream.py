@@ -169,7 +169,7 @@ def get(action):
     width = SIZES.get(action.get("size"), SIZES["standard"])
     with _lock:
         s = _streams.get((url, width))
-        if s is None or s.done or s.proc.poll() is not None:
+        if s is None or s.error or s.done or s.proc.poll() is not None:
             s = _streams[(url, width)] = Stream(url, width)
             log.info("stream started (%d px wide)", width)
         for k in [k for k, v in _streams.items() if v.done]:

@@ -581,7 +581,7 @@
         add(msg, status('busy', 'Connecting…'));
         api('PUT', 'settings', body, 20000).then(function (r) {
           msg.innerHTML = ''; add(msg, status(r.ok ? 'ok' : 'bad', r.msg));
-          if (r.ok) { tok.value = ''; info.ha = true; }
+          info.ha = !!r.ha; if (r.ok) tok.value = '';
         }, function (e) { msg.innerHTML = ''; add(msg, status('bad', e.message)); });
       } }),
       msg,
@@ -655,12 +655,12 @@
       if (adding && (!day.value || !month.value)) return problem('Pick both a day and a month for the birthday, or clear the boxes to leave it out.');
       if (adding && +day.value > new Date(2024, +month.value, 0).getDate()) return problem(MONTHS[month.value - 1] + ' doesn\'t have ' + (+day.value) + ' days.');
       return api('GET', 'config').then(function (r) {
-        var c = r.config, list = Array.isArray(c.birthdays) ? c.birthdays : [], names = {}, on;
+        var c = r.config, base = JSON.parse(JSON.stringify(c)), list = Array.isArray(c.birthdays) ? c.birthdays : [], names = {}, on;
         if (adding && !list.some(function (b) { return b.name === who && b.date === date; })) { list = list.concat([{ name: who, date: date }]); c.birthdays = list; }
         on = TD_DAYS.list.filter(function (d) { return ticks[d.id].checked; }).map(function (d) { return d.id; });
         for (var k in cards) if (cards[k].value.trim()) names[k] = cards[k].value.trim();
         if (on.length || c.days) c.days = { on: on, names: names, country: country.value };
-        return api('PUT', 'config', c).then(function () { info.birthdays = list; info.days = c.days || {}; });
+        return api('PUT', 'config', { config: c, base: base, rev: r.rev }).then(function () { info.birthdays = list; info.days = c.days || {}; });
       }).then(null, function (e) { return problem('Not saved: ' + e.message); });
     }
     add(page, [

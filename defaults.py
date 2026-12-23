@@ -76,11 +76,13 @@ DEFAULT_SETTINGS = {
     "port": 8686,
     "bind": "0.0.0.0",
     # Only these networks may use the deck: private (LAN/VPN) ranges and this PC.
-    "allow": ["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "127.0.0.0/8"],
+    # 100.64.0.0/10 is what Tailscale gives out.
+    "allow": ["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "127.0.0.0/8", "100.64.0.0/10"],
     "haUrl": "",
     "haToken": "",
     # Home Assistant entities that can never be shown or controlled from the deck, e.g. ["switch.pc_power"].
     "haBlocklist": [],
+    "hosts": [],  # other names TapDeck is opened by, such as a reverse proxy's
     "statsSource": "auto",
     # Optional: folder of a VRAM Cleaner install (VramCleaner.ps1) to enable its keys. Empty = hidden.
     "vramCleaner": "",

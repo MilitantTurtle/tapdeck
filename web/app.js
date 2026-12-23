@@ -265,17 +265,28 @@
   function padPages() {
     cfg.pages.forEach(function (p) { var n = slots(p); while (p.buttons.length < n) p.buttons.push(null); });
   }
+  // One save at a time. It also sends the layout this one was changed from (base), so when another device saved
+  // meanwhile, the PC adds these changes to that one's instead of replacing them.
+  var base = null, sending = null, saveAgain = false;
   function save() {
+    if (sending) { saveAgain = true; return sending; }
     saving++;
-    return api('PUT', 'config', cfg).then(function (r) {
-      if (r && r.rev) cfgRev = r.rev;
+    var sent = JSON.stringify(cfg);
+    sending = api('PUT', 'config', { config: JSON.parse(sent), base: base && JSON.parse(base), rev: cfgRev }).then(function (r) {
+      base = sent;
+      if (!r.merged) cfgRev = r.rev; // else the old number stays, so poll() fetches the combined layout
       shareLayout();
-    }, function (e) { toast('Not saved: ' + e.message, true); }).then(function () { saving--; });
+    }, function (e) { toast('Not saved: ' + e.message, true); }).then(function () {
+      saving--; sending = null;
+      if (saveAgain) { saveAgain = false; return save(); }
+    });
+    return sending;
   }
   // Another device saved: pick up its changes, unless this one is in the middle of editing.
   function reloadConfig() {
     return api('GET', 'config').then(function (r) {
-      cfg = r.config; cfgRev = r.rev; haReady = r.ha; vramReady = !!r.vram; haBlock = r.haBlocklist || haBlock;
+      if (busyEditing()) return; // someone started editing meanwhile: later
+      cfg = r.config; cfgRev = r.rev; base = JSON.stringify(cfg); haReady = r.ha; vramReady = !!r.vram; haBlock = r.haBlocklist || haBlock;
       render();
       resetSleepTimer(true);
       shareLayout();
@@ -312,8 +323,10 @@
     root.setProperty('--bg', bg);
     // page colour under the gradient: the gradient's last colour, so any uncovered strip blends in
     var hexes = String(bg).match(/#[0-9a-f]{6}/gi);
-    root.setProperty('--bgend', hexes ? hexes[hexes.length - 1] : '#7d858f');
-    toShell({ td: 'bg', color: hexes ? hexes[hexes.length - 1] : '#7d858f' });
+    if (!saverOpen && !cam && !asleep) { // those cover the deck and set their own
+      root.setProperty('--bgend', hexes ? hexes[hexes.length - 1] : '#7d858f');
+      toShell({ td: 'bg', color: hexes ? hexes[hexes.length - 1] : '#7d858f' });
+    }
     root.setProperty('--ka', ka);
     root.setProperty('--kb', kb);
     root.setProperty('--kt', kt);
@@ -503,7 +516,7 @@
   var INFO_DOMAINS = ['sensor', 'binary_sensor', 'calendar', 'weather', 'input_number', 'input_text', 'input_select',
     'input_datetime', 'number', 'select', 'counter', 'sun', 'person', 'device_tracker', 'todo'];
   var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var MON3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var MONEY = { GBP: '£', EUR: '€', USD: '$' };
   function isInfo(b) { var a = b.action || {}; return a.type === 'ha' && a.service === 'info'; }
   function parseWhen(s) { // "2026-12-08", "2026-12-08 00:00:00", ISO with a time zone
@@ -523,7 +536,7 @@
     var n = daysAway(d), t;
     if (n === 0) t = 'Today'; else if (n === 1) t = 'Tomorrow'; else if (n === -1) t = 'Yesterday';
     else if (n > 1 && n < 7) t = DAYS[d.getDay()];
-    else t = DAYS[d.getDay()].slice(0, 3) + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()];
+    else t = DAYS[d.getDay()].slice(0, 3) + ' ' + d.getDate() + ' ' + MON3[d.getMonth()];
     if (d.getHours() || d.getMinutes()) t += ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
     return t;
   }
@@ -572,7 +585,7 @@
   }
   function keyState(b) {
     var a = b.action || {}, au = live.audio || {};
-    if (MODE === 'ha' && a.type !== 'ha' && a.type !== 'page') return 'na'; // needs the PC
+    if (MODE === 'ha' && a.type !== 'ha' && a.type !== 'page' && a.type !== 'screensaver') return 'na'; // needs the PC
     if (a.type === 'builtin') {
       if (a.name === 'mute') return au.spk && au.spk.muted ? 'alert' : '';
       if (a.name === 'mic') return au.mic && au.mic.muted ? 'alert' : '';
@@ -702,7 +715,9 @@
     }, function () {
       setOnline(false);
       if (++pollFails >= 3) toShell({ td: 'offline' }); // a shell on Home Assistant switches to the HA-only deck
-    }).then(function () { polling = false; pollSoon(!online ? 4000 : dictateBusy() ? 600 : 2000); });
+    }).then(null, function () { /* the new layout didn't load: the next round tries again */ }).then(function () {
+      polling = false; pollSoon(!online ? 4000 : dictateBusy() ? 600 : 2000);
+    });
   }
   var dictSeq = null;
   function dictateBusy() { var d = live.dictate; return !!d && (d.state !== 'idle' || d.model === 'loading'); }
@@ -752,6 +767,7 @@
       var idx = -1;
       cfg.pages.forEach(function (p, k) { if (p.id === a.page) idx = k; });
       if (idx >= 0) goPage(idx);
+      else toast('The page this key goes to isn\'t on the deck any more', true);
       return;
     }
     if (a.type === 'screensaver') { openSaver(a.scene || ''); return; }
@@ -873,6 +889,7 @@
   window.addEventListener('mouseup', function (e) { if (mouseDown) { mouseDown = false; onUp(e); } });
   document.addEventListener('keydown', function (e) {
     if ($('#sheet-wrap').className.indexOf('hidden') < 0) { if (e.key === 'Escape') closeSheet(); return; }
+    if (!cfg || saverOpen || cam || sleepEl.className !== 'hidden') return; // the deck isn't what's on screen
     if (e.key === 'ArrowRight') goPage(page + 1);
     if (e.key === 'ArrowLeft') goPage(page - 1);
   });
@@ -937,6 +954,7 @@
     openSheet('Page grid', [box], null);
   }
   function newPage() {
+    if (cfg.pages.length >= 50) { toast('The deck can have 50 pages. Delete one first', true); return; }
     var n = prompt('Name for the new page', 'Page ' + (cfg.pages.length + 1));
     if (n === null) return;
     var arr = [];
@@ -1331,7 +1349,7 @@
         } else if (tab === 'emoji') {
           var e = h('input', { type: 'text', value: ic.type === 'emoji' ? ic.value : '', placeholder: 'Tap here, then the 🌐/😀 key', oninput: function () {
             var v = e.value.trim();
-            if (v) { b.icon = { type: 'emoji', value: v.slice(0, 8) }; refreshPreview(); }
+            if (v) { b.icon = { type: 'emoji', value: wholeEmoji(v) }; refreshPreview(); }
           } });
           add(area, e);
         } else if (tab === 'img') {
@@ -1412,6 +1430,25 @@
       } })
     ];
     openSheet(isNew ? 'New key' : 'Edit key', body, foot);
+  }
+  // About four emoji (or eight letters). One emoji can be many characters joined up, such as a family or a flag,
+  // and cutting in the middle changes it.
+  function wholeEmoji(s) {
+    var parts = [], joined = false, flag = false;
+    for (var i = 0; i < s.length; i++) {
+      var cp = s.codePointAt(i), ch = String.fromCodePoint(cp), reg = cp >= 0x1F1E6 && cp <= 0x1F1FF;
+      var more = joined || cp === 0x200D || cp === 0xFE0F || cp === 0x20E3 || (cp >= 0x1F3FB && cp <= 0x1F3FF) || (cp >= 0xE0020 && cp <= 0xE007F) || (reg && flag);
+      if (more && parts.length) parts[parts.length - 1] += ch; else parts.push(ch);
+      flag = reg && !flag; joined = cp === 0x200D;
+      i += ch.length - 1;
+    }
+    var out = '', room = 8;
+    for (var k = 0; k < parts.length; k++) {
+      room -= Math.min(2, parts[k].length);
+      if (room < 0) break;
+      out += parts[k];
+    }
+    return out;
   }
   function uploadPicture(file, done) {
     var rd = new FileReader();
@@ -1496,7 +1533,9 @@
       if (haTok.value.trim()) body.haToken = haTok.value.trim();
       api('PUT', 'settings', body, 15000).then(function (r) {
         toast(r.msg || (r.ok ? 'Saved' : r.error), !r.ok);
-        if (r.ok) { haReady = true; haCache = null; haTok.value = ''; haNote.textContent = 'A token is saved on the PC.'; pollSoon(10); }
+        if (r.ok) { haCache = null; haTok.value = ''; pollSoon(10); }
+        haReady = !!r.ha;
+        if (r.ha) haNote.textContent = 'A token is saved on the PC.';
       }, function (e) { toast(e.message, true); });
     }
 
@@ -1761,10 +1800,10 @@
   }
 
   function openMixer() {
-    if (window.parent && window.parent !== window && !REMOTE_SHELL) {
+    if (IN_LAUNCHER) { // it has a tab for it; the page around the deck on a tablet doesn't
       try { window.parent.postMessage(JSON.stringify({ td: 'open-mixer' }), location.origin); return; } catch (e) { /* fallback */ }
     }
-    window.open('/mixer.html', '_blank');
+    if (!window.open('/mixer.html', '_blank')) toast('Open ' + location.origin + '/mixer.html in a browser');
   }
 
   // ------------------------------------------------------------------ embedded screensaver (works in PC-on & HA mode)
@@ -1896,6 +1935,7 @@
     camEl.innerHTML = '';
     add(camEl, [img, msg, h('div', { class: 'cbar' }, h('button', { text: '← Back', onclick: closeCam }), h('span', { text: b.label || '' }))]);
     camEl.className = '';
+    document.documentElement.style.setProperty('--bgend', '#000000');
     toShell({ td: 'bg', color: '#000000' });
     function later(ms) { clearTimeout(me.t); me.t = setTimeout(next, ms); }
     function problem(text) { if (cam !== me) return; msg.textContent = text + ' Trying again…'; later(3000); }
@@ -1948,14 +1988,18 @@
   document.addEventListener('keydown', function (e) { if (cam && e.key === 'Escape') closeCam(); });
 
   // ------------------------------------------------------------------ idle black screen (per-device, off by default)
-  var sleepEl = $('#sleep'), sleepT = null, sleepHideT = null, asleep = false, lastAct = 0, lastMonitorsOn = null;
+  var sleepEl = $('#sleep'), sleepT = null, sleepHideT = null, asleep = false, lastAct = 0, lastMonitorsOn = null, sleepDue = false;
   function syncMonitorSleep(monOn) {
     if (typeof monOn !== 'boolean' || IN_LAUNCHER || MODE !== 'pc') return;
     var prev = lastMonitorsOn;
     lastMonitorsOn = monOn;
     if (!sleepWithMonitors()) return;
+    if (monOn) sleepDue = false;
     if (monOn === false && prev !== false) {
-      if (!asleep && canSleepNow()) enterSleep();
+      if (!asleep && canSleepNow()) enterSleep(); else sleepDue = !asleep;
+    } else if (sleepDue && !asleep && canSleepNow() && Date.now() - lastUse > 20000) { // a camera or Settings was open: now it can
+      sleepDue = false;
+      enterSleep();
     } else if (monOn === true && prev === false) {
       if (asleep) wakeSleep();
     }
@@ -2163,7 +2207,7 @@
   function boot() {
     if (MODE === 'ha') { bootHa(); return; }
     api('GET', 'config').then(function (r) {
-      cfg = r.config; cfgRev = r.rev; haReady = r.ha; vramReady = !!r.vram; haBlock = r.haBlocklist || [];
+      cfg = r.config; cfgRev = r.rev; base = JSON.stringify(cfg); haReady = r.ha; vramReady = !!r.vram; haBlock = r.haBlocklist || [];
       var p = 0;
       try { p = +(localStorage.getItem('td-page') || 0); } catch (e) { p = 0; }
       page = Math.min(Math.max(0, p || 0), cfg.pages.length - 1);

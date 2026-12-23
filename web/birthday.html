@@ -364,8 +364,8 @@
   // iOS pauses sound on a lock, call or Siri, and only a tap may start it again
   function wakeAudio() { if (actx && actx.state !== 'running' && actx.resume) { try { actx.resume(); } catch (e) { /* later */ } } }
   function note(bus, when, midi, dur, vel, bass) {
-    var f = 440 * Math.pow(2, (midi - 69) / 12), amp = bass ? vel : vel * Math.min(1, Math.pow(620 / f, 0.8));
-    var att = bass ? 0.06 : 0.05, dec = bass ? Math.max(1.6, dur * 1.4) : Math.max(1.1, dur * 1.6);
+    var f = 440 * Math.pow(2, (midi - 69) / 12), amp = bass ? vel * 0.8 : vel * 0.75 * Math.min(1, Math.pow(440 / f, 0.8)); // gentler from the middle notes up
+    var att = 0.07, dec = bass ? Math.max(1.6, dur * 1.4) : Math.max(1.1, dur * 1.6);
     var flt = actx.createBiquadFilter();
     flt.type = 'lowpass'; flt.frequency.value = bass ? 700 : 1500; flt.Q.value = 0.5;
     flt.connect(bus);

@@ -4,6 +4,7 @@ Run with the venv's pythonw:  .venv\\Scripts\\pythonw.exe server.py
 """
 import base64
 import copy
+import functools
 import hashlib
 import ipaddress
 import json
@@ -11,6 +12,7 @@ import logging
 import logging.handlers
 import os
 import re
+import shutil
 import sys
 import threading
 import time
@@ -20,6 +22,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import dictate
+import layoutmerge
 import micfx
 import paths
 import stream
@@ -48,12 +51,35 @@ _file_lock = threading.Lock()
 
 
 def load_json(path, default):
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except FileNotFoundError:
+    if not os.path.exists(path):
         save_json(path, default)
         return copy.deepcopy(default)
+    for p in (path, path + ".bak"):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict) or not all(isinstance(data.get(k), type(default[k])) for k in ("pages", "theme") if k in default):
+                raise ValueError("it isn't complete")
+        except (OSError, ValueError) as e:  # not JSON (cut short by a power cut, say)
+            log.error("Can't read %s: %s", os.path.basename(p), e)
+            continue
+        if p != path:
+            log.error("Using the previous %s instead", os.path.basename(path))
+            _keep_damaged(path)
+            save_json(path, data)
+        return data
+    log.error("Starting with a fresh %s", os.path.basename(path))
+    _keep_damaged(path)
+    save_json(path, default)
+    return copy.deepcopy(default)
+
+
+def _keep_damaged(path):
+    """Set a file that can't be read aside, for repairing it by hand."""
+    try:
+        os.replace(path, path + ".damaged")
+    except OSError as e:
+        log.warning("Couldn't set %s aside: %s", os.path.basename(path), e)
 
 
 def save_json(path, data, backup=False):
@@ -61,8 +87,11 @@ def save_json(path, data, backup=False):
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
-        if backup and os.path.exists(path):
-            os.replace(path, path + ".bak")
+            f.flush()
+            os.fsync(f.fileno())  # on the disk before it replaces the old one
+        if backup and os.path.exists(path):  # a copy, so there's never a moment without the file
+            shutil.copyfile(path, path + ".bak.tmp")
+            os.replace(path + ".bak.tmp", path + ".bak")
         os.replace(tmp, path)
 
 
@@ -70,10 +99,14 @@ FIRST_RUN = not os.path.exists(CONFIG_PATH)
 settings = load_json(SETTINGS_PATH, DEFAULT_SETTINGS)
 for k, v in DEFAULT_SETTINGS.items():
     settings.setdefault(k, v)
+if settings["allow"] == ["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "127.0.0.0/8"]:  # the list before 1.1.22, never changed
+    settings["allow"] = list(DEFAULT_SETTINGS["allow"])  # adds Tailscale
+    save_json(SETTINGS_PATH, settings, backup=True)
 if "setupDone" not in settings:  # installs from before the setup wizard count as set up
     settings["setupDone"] = not FIRST_RUN
-    save_json(SETTINGS_PATH, settings)
+    save_json(SETTINGS_PATH, settings, backup=True)
 config = load_json(CONFIG_PATH, DEFAULT_CONFIG)
+config_lock = threading.RLock()  # held while the layout is changed and saved
 LAST_TABLET = {}  # the last device (not this PC) that opened the deck, for the setup wizard
 MONITOR_ON = True  # updated by tray.py via Win32 GUID_CONSOLE_DISPLAY_STATE notifications
 
@@ -90,7 +123,12 @@ stats = Stats()
 stats.source_pref = settings.get("statsSource", "auto")
 ALLOW = [ipaddress.ip_network(n, strict=False) for n in settings["allow"]]
 # Entities that can never be shown or controlled, whatever the config says.
-HA_BLOCKLIST = set(settings.get("haBlocklist") or [])
+HA_BLOCKLIST = {str(e).strip().lower() for e in settings.get("haBlocklist") or []}
+
+
+def ha_blocked(entity):
+    """Whether this names a blocked entity, however it's written (Home Assistant ignores case and takes lists)."""
+    return any(e.strip().lower() in HA_BLOCKLIST for e in str(entity or "").split(","))
 # TapDeck Mic + soundboard (micfx.py); settings in data/mic.json, sounds in data/sounds
 mic = micfx.MicEngine(DATA)
 mic.default_out = wa.default_output_name  # so the soundboard follows Windows' default speakers
@@ -102,6 +140,8 @@ class HA:
     def __init__(self):
         self.cache = None
         self.cache_t = 0
+        self.job = None  # the fetch under way
+        self.last_err = None
         self.lock = threading.Lock()
 
     def ready(self):
@@ -123,19 +163,54 @@ class HA:
             raise RuntimeError("Home Assistant said %d" % e.code)
         except urllib.error.URLError as e:
             raise RuntimeError("Can't reach Home Assistant (%s)" % e.reason)
+        except TimeoutError:
+            raise RuntimeError("Home Assistant isn't answering")
 
-    def states(self, max_age=2.0):
+    def reset(self, forget=False):
+        """Ask again next time, and ignore a fetch that started before now (forget: another address or token)."""
+        with self.lock:
+            self.cache_t = 0
+            self.job = None
+            if forget:
+                self.cache = self.last_err = None
+
+    def _fetch(self, job):
+        try:
+            data = {s["entity_id"]: s for s in self.req("GET", "/api/states") if s["entity_id"] not in HA_BLOCKLIST}
+            job["data"] = data
+        except Exception as e:
+            job["err"] = str(e) or type(e).__name__
+        with self.lock:
+            if self.job is job:
+                self.job = None
+                self.last_err = job.get("err")
+                if "data" in job:
+                    self.cache, self.cache_t = job["data"], time.monotonic()
+        job["done"].set()
+
+    def states(self, max_age=2.0, wait=12.0):
+        """Every entity's state. One fetch at a time runs in the background, and callers wait for it up to `wait`
+        seconds, so a Home Assistant that hangs can't hold up the decks."""
         with self.lock:
             if self.cache is not None and time.monotonic() - self.cache_t < max_age:
                 return self.cache
-            data = self.req("GET", "/api/states")
-            self.cache = {s["entity_id"]: s for s in data if s["entity_id"] not in HA_BLOCKLIST}
-            self.cache_t = time.monotonic()
-            return self.cache
+            job, failing = self.job, self.last_err
+            if not job:
+                job = self.job = {"done": threading.Event()}
+                threading.Thread(target=self._fetch, args=(job,), daemon=True).start()
+        job["done"].wait(wait)
+        if "data" in job:
+            return job["data"]
+        if job.get("err") or failing or self.cache is None:
+            raise RuntimeError(job.get("err") or failing or "Home Assistant isn't answering")
+        return self.cache  # slow this once: the last known states
 
     def call(self, entity, service):
-        if entity in HA_BLOCKLIST:
+        entity = str(entity or "").strip().lower()
+        if ha_blocked(entity):
             raise RuntimeError("%s is blocked on this deck" % entity)
+        if not re.match(r"^[a-z0-9_]+\.[a-z0-9_]+$", entity):  # a list, or "all", could include a blocked one
+            raise RuntimeError("That key needs one Home Assistant entity, such as light.desk")
         domain = entity.split(".", 1)[0]
         if service == "info":
             return None  # display-only key
@@ -148,8 +223,7 @@ class HA:
             elif service == "toggle" and domain in ("scene",):
                 sname = "turn_on"
         self.req("POST", "/api/services/%s/%s" % (sdomain, sname), {"entity_id": entity}, timeout=8)
-        with self.lock:
-            self.cache_t = 0  # force fresh state on the next poll
+        self.reset()  # fresh state on the next poll
         return None
 
 
@@ -196,8 +270,19 @@ def mic_toggle(key):
 
 SOUND_COLORS = [("#ffcf5c", "#d98b12"), ("#5b9cf6", "#2456b8"), ("#ff8fb8", "#d63a74"), ("#6ee7c8", "#14967a"),
                 ("#ff9f5a", "#d9531e"), ("#c3ef5b", "#6a9b14"), ("#8fd3ff", "#3a8fd6"), ("#ff6b6b", "#c0262d")]
+MAX_PAGES = 50
+MAX_KEYS = 64  # on one page, counting keys hidden past a smaller grid
 SOUND_CTRL_IDS = ("snd-mic", "snd-fx", "snd-stop")
 SOUND_CTRL_BUILTINS = ("mic_on", "mic_fx", "stop_sounds")
+
+
+def layout_change(fn):
+    """For functions that change the layout and save it: one at a time, and not while a deck is saving."""
+    @functools.wraps(fn)
+    def locked(*a, **k):
+        with config_lock:
+            return fn(*a, **k)
+    return locked
 
 
 def _is_sb_page(p):
@@ -286,6 +371,7 @@ def _seed_custom_order_from_deck():
     mic.set_sounds_order(sb_files, set_mode=False)
 
 
+@layout_change
 def sync_soundboard(add_new=True):
     """Manage Soundboard page(s): optionally add new sounds, apply sort order, refresh icon colours,
     and keep TapDeck Mic / Mic effects / Stop sounds pinned as the last buttons on their page(s).
@@ -333,8 +419,8 @@ def sync_soundboard(add_new=True):
     else:
         candidates = [s for s in all_sounds if s["file"] in existing_files]
 
-    if add_new and not sb_pages and not candidates:
-        return 0, 0, None, 0, False
+    if add_new and not sb_pages and (not candidates or len(config["pages"]) >= MAX_PAGES):
+        return 0, len(candidates), None, 0, False
 
     mode = mic.s.get("soundsOverflow", "fit") if micfx.HAVE else "fit"
     if mode not in ("fit", "page", "stop"):
@@ -373,7 +459,7 @@ def sync_soundboard(add_new=True):
                 resized_grid = (new_c, new_r)
 
     if add_new and mode in ("fit", "page"):
-        while len(candidates) > _total_cap() and len(config["pages"]) < 50:
+        while len(candidates) > _total_cap() and len(config["pages"]) < MAX_PAGES:
             rem = len(candidates) - _total_cap()
             base_c, base_r = _page_grid(sb_pages[0]) if mode == "page" else _fit_grid(rem + 1, def_c, def_r)
             np_ = _make_sound_page(len(sb_pages) + 1, base_c, base_r, first=False)
@@ -401,6 +487,9 @@ def sync_soundboard(add_new=True):
         left = max(0, len(candidates) - len(placed))
 
     added = sum(1 for s in placed if s["file"] not in existing_files)
+    # Keys that don't fit the grid any more are kept past its end, where a bigger grid shows them again
+    placed_files = {s["file"] for s in placed}
+    hidden = [existing_btns[s["file"]] for s in candidates if s["file"] in existing_files - placed_files]
 
     cursor = 0
     for i, p in enumerate(sb_pages):
@@ -425,7 +514,10 @@ def sync_soundboard(add_new=True):
             btns.append(btn)
         pad_n = max(0, total - len(btns) - len(tail))
         btns.extend([None] * pad_n)
-        btns.extend(tail[:max(0, total - len(btns))])
+        btns.extend(tail)
+        room = MAX_KEYS - len(btns)
+        btns.extend(hidden[:room])
+        hidden = hidden[room:]
         p["buttons"] = btns
 
     after = json.dumps(config["pages"], sort_keys=True)
@@ -495,6 +587,35 @@ def web_version():
     return str(m)
 
 
+# Names only a home network or a VPN gives out. Any other name could be a website's, pointed at this PC.
+LOCAL_NAMES = (".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain", ".localhost", ".fritz.box", ".ts.net")
+
+
+def _hostname(url):
+    try:
+        return (urllib.parse.urlsplit(url).hostname or "").rstrip(".").lower()
+    except ValueError:
+        return ""
+
+
+def extra_hosts():
+    return [str(x).strip().lower() for x in settings.get("hosts") or []]
+
+
+def known_host(name):
+    """Whether this is a name TapDeck or Home Assistant can have at home: an IP address, a plain PC name, a home
+    network or VPN name, or one listed in settings.json ("hosts")."""
+    if not name:
+        return False
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        pass
+    return "." not in name or name.endswith(LOCAL_NAMES) or name in extra_hosts() or \
+        name == _hostname(settings.get("haUrl") or "")
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "TapDeck"
     protocol_version = "HTTP/1.1"
@@ -512,13 +633,33 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return False
 
+    def foreign(self):
+        """Why this request looks like it was sent by some other website open in a browser here, or None.
+        (Programs such as Home Assistant or the Discord button don't send an Origin.)"""
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host and not known_host(_hostname("//" + host)):  # a website's name pointed at this PC
+            return ("TapDeck doesn't know the name %s. Open it by this PC's address, or add the name to \"hosts\" in "
+                    "data/settings.json" % (_hostname("//" + host) or "in that address"))
+        if not self.path.startswith("/api/"):
+            return None
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if origin:
+            if urllib.parse.urlsplit(origin).netloc != host and _hostname(origin) not in extra_hosts():
+                return "Not allowed from another website"
+        elif (self.headers.get("Sec-Fetch-Site") or "").lower() in ("cross-site", "same-site"):
+            return "Not allowed from another website"
+        return None
+
     def send(self, code, body, ctype="application/json", headers=None):
         if isinstance(body, (dict, list)):
             body = json.dumps(body).encode()
         elif isinstance(body, str):
             body = body.encode()
+        self.drop_body()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.send_header("Content-Length", str(len(body)))
         for k, v in (headers or {}).items():
             self.send_header(k, v)
@@ -527,7 +668,22 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def drop_body(self):
+        """Read away a body nobody asked for: left there, it would be taken for the next request."""
+        if self.got_body:
+            return
+        self.got_body = True
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if self.headers.get("Transfer-Encoding") or n < 0 or n > 1024 * 1024:
+            self.close_connection = True
+        elif n:
+            self.rfile.read(n)
+
     def body(self, limit=8 * 1024 * 1024):
+        self.got_body = True
         if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():  # e.g. BetterDiscord's fetch
             raw = b""
             while True:
@@ -539,10 +695,12 @@ class Handler(BaseHTTPRequestHandler):
                 raw += self.rfile.read(size)
                 self.rfile.readline()
                 if len(raw) > limit:
+                    self.close_connection = True
                     raise ValueError("Too big")
             return json.loads(raw or b"{}")
         n = int(self.headers.get("Content-Length") or 0)
         if n > limit:
+            self.close_connection = True
             raise ValueError("Too big")
         raw = self.rfile.read(n) if n else b""
         return json.loads(raw or b"{}")
@@ -570,9 +728,14 @@ class Handler(BaseHTTPRequestHandler):
         self.route("PUT")
 
     def route(self, method):
+        self.got_body = False
         if not self.allowed():
             log.warning("refused %s", self.client_address[0])
             return self.err(403, "Not allowed from this address")
+        why = self.foreign()
+        if why:
+            log.warning("refused %s %s from %s: %s", method, self.path.split("?")[0][:80], self.client_address[0], why)
+            return self.err(403, why)
         u = urllib.parse.urlsplit(self.path)
         path, q = u.path, urllib.parse.parse_qs(u.query)
         try:
@@ -589,6 +752,10 @@ class Handler(BaseHTTPRequestHandler):
                     _setup_skipped(clear=["tablet"])
                 return self.file(os.path.join(WEB, "index.html"))
             if path == "/app.html":
+                shell = q.get("shell", [""])[0]  # the page that shows the deck: it's sent the layout, so not just any site
+                if shell and not known_host(_hostname(shell)):
+                    return self.err(403, "%s can't show the deck. If it's yours, add its name to \"hosts\" in data/settings.json"
+                                    % (_hostname(shell) or "That page"))
                 return self.file(os.path.join(WEB, "app.html"))
             if path == "/shell-config.js":  # only exists in the Home Assistant copy (make-ha-bundle.ps1)
                 return self.send(200, b"/* served by the PC: no shell settings */\n", "application/javascript; charset=utf-8")
@@ -644,13 +811,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"ok": True, "url": settings["haUrl"].rstrip("/"), "token": settings["haToken"],
                                    "blocklist": sorted(HA_BLOCKLIST)})
         if ep == "config" and method == "PUT":
-            new = self.body()
+            b = self.body()
+            new, base, merged = b, None, False
+            if isinstance(b, dict) and "pages" not in b and "config" in b:
+                new, base = b["config"], b.get("base")
             check_config(new)
-            config.clear()
-            config.update(new)
-            config_rev += 1
-            save_json(CONFIG_PATH, config, backup=True)
-            return self.send(200, {"ok": True, "rev": config_rev})
+            with config_lock:
+                if base and b.get("rev") != config_rev:  # something else was saved since this device loaded the layout
+                    check_config(base)
+                    new, merged = layoutmerge.merge(base, new, config), True
+                    check_config(new)
+                config.update(new)
+                for k in [k for k in config if k not in new]:
+                    del config[k]
+                config_rev += 1
+                save_json(CONFIG_PATH, config, backup=True)
+                rev = config_rev
+            return self.send(200, {"ok": True, "rev": rev, "merged": merged})
         if ep == "run" and method == "POST":
             a = self.body().get("action") or {}
             if a.get("type") == "stream":  # shown by the tablet; kept out of the log below, as its address can hold a login
@@ -722,16 +899,18 @@ class Handler(BaseHTTPRequestHandler):
             if b.get("statsSource") in ("auto", "builtin"):
                 settings["statsSource"] = b["statsSource"]
                 stats.source_pref = b["statsSource"]
-            save_json(SETTINGS_PATH, settings)
-            ha.cache = None
+            save_json(SETTINGS_PATH, settings, backup=True)
+            ha.reset(forget=True)
             ok, msg = True, "Saved"
+            if "haUrl" in b and settings["haUrl"] and not settings.get("haToken"):
+                ok, msg = False, "The address is saved, but Home Assistant needs a token too"
             if ha.ready():
                 try:
                     n = len(ha.states(max_age=0))
                     msg = "Connected to Home Assistant (%d entities)" % n
                 except Exception as e:
                     ok, msg = False, str(e)
-            return self.send(200, {"ok": ok, "msg": msg})
+            return self.send(200, {"ok": ok, "msg": msg, "ha": ha.ready()})
         if ep.startswith("setup") or ep == "qr":
             return self.api_setup(method, ep, q)
         if ep == "launcher" or ep.startswith("launcher/"):
@@ -751,6 +930,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.err(404, "Unknown API")
 
 
+@layout_change
 def sound_keys(f, fn):
     """Apply fn to every deck key that plays sound file f (fn=None removes those keys); saves if anything changed."""
     global config_rev
@@ -785,12 +965,14 @@ def voice_key(v):
             "action": {"type": "voice", "preset": v["id"]}}
 
 
+@layout_change
 def bump_config():
     global config_rev
     config_rev += 1
     save_json(CONFIG_PATH, config, backup=True)
 
 
+@layout_change
 def voice_keys_remove(vid):
     global config_rev
     changed = False
@@ -804,15 +986,21 @@ def voice_keys_remove(vid):
         save_json(CONFIG_PATH, config, backup=True)
 
 
+@layout_change
 def voices_to_deck():
     """Adds a "Voice changer" page with a key per voice (only once)."""
     global config_rev
     if any(p.get("id") == "voice" for p in config["pages"]):
         return False
+    if len(config["pages"]) >= MAX_PAGES:
+        raise RuntimeError("The deck is full (%d pages). Delete one first" % MAX_PAGES)
     t = config["theme"]
-    n = max(int(t.get("cols", 5)) * int(t.get("rows", 3)), len(micfx.VOICES) + 1)
-    keys = [voice_key(v) for v in voice_list()]
-    page = {"id": "voice", "name": "Voice changer", "buttons": keys + [None] * (n - len(keys))}
+    def_c, def_r = int(t.get("cols", 5)), int(t.get("rows", 3))
+    keys = [voice_key(v) for v in voice_list()][:MAX_KEYS]
+    c, r = _fit_grid(len(keys), def_c, def_r)
+    page = {"id": "voice", "name": "Voice changer", "buttons": keys + [None] * (c * r - len(keys))}
+    if (c, r) != (def_c, def_r):  # room for every voice
+        page["cols"], page["rows"] = c, r
     idx = next((i + 1 for i, p in enumerate(config["pages"]) if p.get("id") == "sounds"), len(config["pages"]))
     config["pages"].insert(idx, page)
     config_rev += 1
@@ -1019,10 +1207,10 @@ def _finish_vb_pending(is_resume=False):
                 # Defaults are restored at most once; drop prevDefaults immediately and keep only the
                 # configure flag until post-reboot resume in case Windows registers an endpoint after restart.
                 settings["vbPending"] = {"configure": True}
-            save_json(SETTINGS_PATH, settings)
+            save_json(SETTINGS_PATH, settings, backup=True)
         elif is_resume:
             settings.pop("vbPending", None)
-            save_json(SETTINGS_PATH, settings)
+            save_json(SETTINGS_PATH, settings, backup=True)
         return res
 
 
@@ -1032,7 +1220,7 @@ def _vb_clear_if_absent():
             import vbcable
             if not vbcable.has_vbcable_endpoints():
                 settings.pop("vbPending", None)
-                save_json(SETTINGS_PATH, settings)
+                save_json(SETTINGS_PATH, settings, backup=True)
 
 
 def _vb():
@@ -1057,7 +1245,7 @@ def _setup_skipped(add=(), clear=()):
         new = [p for p in SETUP_PARTS if (p in old or p in add) and p not in clear]
         if new != old:
             settings["setupSkipped"] = new
-            save_json(SETTINGS_PATH, settings)
+            save_json(SETTINGS_PATH, settings, backup=True)
         return new
 
 
@@ -1116,7 +1304,7 @@ def _api_setup(self, method, ep, q):
                 settings.pop("vbPending", None)
             settings["setupStep"] = "mic"
             settings["setupResume"] = True
-            save_json(SETTINGS_PATH, settings)
+            save_json(SETTINGS_PATH, settings, backup=True)
         startup.set_resume_once(True)
         vb.start()
         return self.send(200, {"ok": True})
@@ -1131,7 +1319,7 @@ def _api_setup(self, method, ep, q):
             if not (VB and VB.running()):
                 with _vb_lock:
                     settings.pop("vbPending", None)
-        save_json(SETTINGS_PATH, settings)
+        save_json(SETTINGS_PATH, settings, backup=True)
         return self.send(200, {"ok": True})
     if ep == "setup/skip" and method == "POST":
         b = self.body()
@@ -1139,7 +1327,7 @@ def _api_setup(self, method, ep, q):
     if ep == "setup/restartpc" and method == "POST":
         settings["setupStep"] = "mic"
         settings["setupResume"] = True
-        save_json(SETTINGS_PATH, settings)
+        save_json(SETTINGS_PATH, settings, backup=True)
         startup.set_resume_once(True)
         import subprocess
         subprocess.Popen(["shutdown", "/r", "/t", "5", "/c",
@@ -1161,7 +1349,7 @@ def _api_setup(self, method, ep, q):
         if not (VB and VB.running()):
             with _vb_lock:
                 settings.pop("vbPending", None)
-        save_json(SETTINGS_PATH, settings)
+        save_json(SETTINGS_PATH, settings, backup=True)
         startup.set_resume_once(False)
         return self.send(200, {"ok": True})
     return self.err(404, "Unknown API")
@@ -1306,16 +1494,16 @@ def save_icon(png):
 def check_config(c):
     if not isinstance(c, dict) or not isinstance(c.get("pages"), list) or not isinstance(c.get("theme"), dict):
         raise ValueError("Bad config")
-    if not c["pages"] or len(c["pages"]) > 50:
+    if not c["pages"] or len(c["pages"]) > MAX_PAGES:
         raise ValueError("Need 1-50 pages")
     for p in c["pages"]:
-        if not isinstance(p, dict) or not isinstance(p.get("buttons"), list) or len(p["buttons"]) > 64:
+        if not isinstance(p, dict) or not isinstance(p.get("buttons"), list) or len(p["buttons"]) > MAX_KEYS:
             raise ValueError("Bad page")
         for b in p["buttons"]:
             if b is None:
                 continue
             a = b.get("action") or {}
-            if a.get("type") == "ha" and a.get("entity") in HA_BLOCKLIST:
+            if a.get("type") == "ha" and ha_blocked(a.get("entity")):
                 raise ValueError("%s can't be put on the deck" % a.get("entity"))
 
 
@@ -1353,7 +1541,7 @@ def get_state(q):
     want = [e for e in (q.get("ha", [""])[0]).split(",") if e]
     if want:
         try:
-            st = ha.states()
+            st = ha.states(wait=0.2 if ha.last_err else 1.0)
             out["ha"] = {e: ha_brief(e, st[e]) for e in want if e in st}
         except Exception as e:
             out["haError"] = str(e)

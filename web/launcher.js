@@ -344,12 +344,20 @@
     $('#foot-tip').textContent = state.local ? 'Closing this window keeps TapDeck running quietly in your system tray.' : '';
   }
 
+  // A box is only drawn again when what it shows changed: a button replaced mid-click would lose the click.
+  var drawn = {};
+  function draw(name, shows, fn) {
+    var key = JSON.stringify(shows);
+    if (drawn[name] === key) return;
+    drawn[name] = key;
+    fn();
+  }
   function renderAll() {
     if (!state) return;
     renderNav();
-    renderMic();
-    renderTablet();
-    renderSystem();
+    draw('mic', state.mic, renderMic);
+    draw('tablet', [state.addresses, state.port], renderTablet);
+    draw('system', [state.update, state.startup, state.local, state.mic && state.mic.available], renderSystem);
     var u = state.update;
     if (u && (u.state === 'downloading' || u.state === 'verifying' || u.state === 'installing') && !updPoll) {
       pollUpdate(u.current);
