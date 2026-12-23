@@ -44,13 +44,14 @@
   function status(kind, text) { return h('div', { class: 'status ' + (kind || '') }, h('span', { class: 'dot' }), h('div', null, text)); }
 
   var info = null, step = 0, timers = [], opened = Date.now() / 1000, resumedSession = false;
-  var STEPS = [welcome, tablet, mic, homeAssistant, mixerGuide, deckGuide, finish];
-  var STEP_IDS = ['welcome', 'tablet', 'mic', 'ha', 'mixer', 'deck', 'finish'];
+  var STEPS = [welcome, tablet, mic, homeAssistant, birthday, mixerGuide, deckGuide, finish];
+  var STEP_IDS = ['welcome', 'tablet', 'mic', 'ha', 'birthday', 'mixer', 'deck', 'finish'];
   // the steps that can be left out; the PC remembers which (settings.setupSkipped) so Setup can offer them later
   var PARTS = [
     { id: 'tablet', name: 'Connect a phone or tablet', text: 'Shows the address and QR code to open on it. Devices can connect even if you skip this.' },
     { id: 'mic', name: 'Microphone & soundboard', text: 'Installs a virtual audio cable if you need one, and sets up your mic and sounds for Discord or other voice chat.' },
     { id: 'ha', name: 'Home Assistant', text: 'Connects TapDeck to your Home Assistant, for lights, plugs, scenes and sensors.' },
+    { id: 'birthday', name: 'Birthday surprise', text: 'Share your birthday if you like, and TapDeck will have something for you on the day.' },
     { id: 'mixer', guide: true, name: 'Mixer guide', text: 'Explains what each part of Mic & Soundboard does.' },
     { id: 'deck', guide: true, name: 'TapDeck guide', text: 'Explains getting around, editing keys and adding pages.' }
   ];
@@ -75,7 +76,7 @@
     saving = saving.then(function () { return api('POST', 'setup/skip', { add: add, clear: clear }); }).then(null, function () {});
   }
   function isSetUp(id) {
-    return id === 'tablet' ? !!info.tablet : id === 'mic' ? info.mic.enabled : id === 'ha' ? info.ha : false;
+    return id === 'tablet' ? !!info.tablet : id === 'mic' ? info.mic.enabled : id === 'ha' ? info.ha : id === 'birthday' ? info.birthdays.length > 0 : false;
   }
   // Leaving a step forwards. "Next" without having set the thing up counts as leaving it out too. Once setup has been
   // finished, going through it again only ever ticks things off.
@@ -141,20 +142,25 @@
   function nav(page, opts) {
     opts = opts || {};
     var id = STEP_IDS[step];
+    function forward(fn) { // a page with something to save does that first, and stays put if it can't
+      return function () { if (opts.save) opts.save().then(fn, function () {}); else fn(); };
+    }
     if (solo) {
       add(page, h('div', { class: 'nav' },
         h('div', { class: 'left' }, h('button', { text: 'Back to Setup', onclick: openOverview })),
-        h('button', { class: 'primary', text: 'Done', onclick: function () { leave([id], false); openOverview(); } })));
+        h('button', { class: 'primary', text: 'Done', onclick: forward(function () { leave([id], false); openOverview(); }) })));
       return;
     }
     add(page, h('div', { class: 'nav' },
       h('div', { class: 'left' }, step > 0 ? h('button', { text: 'Back', onclick: function () { go(near(-1)); } }) : null),
       opts.skip ? h('button', { text: opts.skip, onclick: opts.onSkip || function () { leave([id], true); go(near(1)); } }) : null,
-      h('button', { class: 'primary', text: opts.next || 'Next', onclick: opts.onNext || function () { leave([id], false); go(near(1)); } })));
+      h('button', { class: 'primary', text: opts.next || 'Next', onclick: opts.onNext || forward(function () { leave([id], false); go(near(1)); }) })));
   }
   function refresh() {
     var n = skipSeq;
-    return api('GET', 'setup').then(function (r) {
+    return Promise.all([api('GET', 'setup'), api('GET', 'config')]).then(function (both) {
+      var r = both[0], b = both[1].config.birthdays;
+      r.birthdays = Array.isArray(b) ? b : [];
       if (n !== skipSeq) r.setupSkipped = info.setupSkipped;  // asked before the last change here: ours is newer
       info = r;
       return r;
@@ -168,7 +174,7 @@
       h('p', { class: 'lead', text: 'TapDeck turns a tablet or phone into a touch control panel for this PC: media keys, volume, apps, a soundboard, your smart home and more.' }),
       h('p', { text: 'This takes a couple of minutes. Tick what you want to go through now. Unticking only skips that page. It never turns anything off, and you can come back to it later in the Setup tab of the TapDeck Launcher.' }),
       h('h3', { class: 'group', text: 'Set up' }),
-      h('div', { class: 'note', text: 'These connect or install something.' }),
+      h('div', { class: 'note', text: 'These connect, install or save something.' }),
       PARTS.filter(function (p) { return !p.guide; }).map(tick),
       h('h3', { class: 'group', text: 'Guides' }),
       h('div', { class: 'note', text: 'These only explain how TapDeck works.' }),
@@ -196,7 +202,7 @@
     var rest = PARTS.filter(function (p) { return !isSkipped(p.id); });
     function row(p) {
       var none = p.id === 'mic' && !info.mic.available, on = isSetUp(p.id), skipped = isSkipped(p.id);
-      var optional = p.id === 'mic' || p.id === 'ha';
+      var optional = p.id === 'mic' || p.id === 'ha' || p.id === 'birthday';
       var tag = none ? 'Not available' : on ? (p.id === 'tablet' ? 'Connected' : 'Set up') : skipped ? 'Skipped' : optional ? 'Not set up' : '';
       return h('div', { class: 'part' },
         h('div', { class: 'grow' }, h('b', { text: p.name }), h('div', { class: 'note', text: p.text })),
@@ -584,7 +590,48 @@
     nav(page, { skip: 'Skip' });
   }
 
-  // ------------------------------------------------------------------ 7. finish
+  // ------------------------------------------------------------------ 7. birthday (optional)
+  // Kept in config.json with the pages; the deck's Settings > Christmas & birthdays edits the same list.
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  function birthday(page) {
+    function two(n) { return (n < 10 ? '0' : '') + n; }
+    function pick(first, names) {
+      var s = h('select', { 'aria-label': first }, h('option', { value: '', text: first }));
+      names.forEach(function (x, i) { add(s, h('option', { value: two(i + 1), text: String(x) })); });
+      return s;
+    }
+    var days = [], msg = h('div');
+    for (var i = 1; i <= 31; i++) days.push(i);
+    var name = h('input', { type: 'text', maxlength: 40, placeholder: 'Your name (optional)' }), day = pick('Day', days), month = pick('Month', MONTHS);
+    function problem(text) { msg.innerHTML = ''; add(msg, status('bad', text)); return Promise.reject(new Error(text)); }
+    function save() {
+      var who = name.value.trim(), date = month.value + '-' + day.value;
+      if (!day.value && !month.value && !who) return Promise.resolve();
+      if (!day.value || !month.value) return problem('Pick both a day and a month, or clear the boxes to leave this out.');
+      if (+day.value > new Date(2024, +month.value, 0).getDate()) return problem(MONTHS[month.value - 1] + ' doesn\'t have ' + (+day.value) + ' days.');
+      return api('GET', 'config').then(function (r) {
+        var c = r.config, list = Array.isArray(c.birthdays) ? c.birthdays : [];
+        if (!list.some(function (b) { return b.name === who && b.date === date; })) list = list.concat([{ name: who, date: date }]);
+        c.birthdays = list;
+        return api('PUT', 'config', c).then(function () { info.birthdays = list; });
+      }).then(null, function (e) { return problem('Not saved: ' + e.message); });
+    }
+    add(page, [
+      h('h2', { text: 'When\'s your birthday?' }),
+      h('p', { class: 'lead', text: 'Optional. Tell TapDeck the day and it will have a little surprise for you.' }),
+      info.birthdays.length ? status('ok', 'Saved: ' + info.birthdays.map(function (b) {
+        var md = String(b.date).split('-');
+        return (b.name ? b.name + ', ' : '') + (+md[1]) + ' ' + (MONTHS[md[0] - 1] || '');
+      }).join(' · ') + '. You can add someone else below.') : null,
+      h('div', { class: 'row' }, h('label', { text: 'Name' }), h('div', { class: 'grow' }, name)),
+      h('div', { class: 'row' }, h('label', { text: 'Birthday' }), h('div', { class: 'grow', style: 'display:flex' }, day, h('span', { style: 'width:10px;flex:none' }), month)),
+      msg,
+      h('div', { class: 'note', text: 'No year needed. It stays on your own devices: TapDeck keeps it with your pages on this PC and doesn\'t send it to anyone. To change or remove it, open Settings > Christmas & birthdays on the deck.' })
+    ]);
+    nav(page, { skip: 'Skip', save: save });
+  }
+
+  // ------------------------------------------------------------------ 8. finish
   function finish(page) {
     var cb = h('input', { type: 'checkbox' });
     cb.checked = info.startup || !info.setupDone;

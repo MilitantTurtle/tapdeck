@@ -50,6 +50,8 @@ body {
 .hbtn .svg { width: 22px; height: 22px; display: block; }
 .hbtn.active { background: var(--accent); color: #fff; }
 #btn-xmas { color: #166534; background: rgba(34,197,94,.22); }
+#btn-bday { color: #9d2463; background: rgba(236,72,153,.22); }
+.dark #btn-bday { color: #f9a8d4; background: rgba(236,72,153,.22); }
 .dark #btn-xmas { color: #86efac; background: rgba(34,197,94,.2); }
 /* Not enough width for everything: stats that don't fit wrap onto a hidden second line instead of covering the dots.
    A mouse means a PC window, which gets this sooner; a landscape iPad (1024) keeps its layout. */

@@ -29,6 +29,8 @@ phone/tablet. Home Assistant support is there if you want it, and stays out of t
   text on the PC itself (offline, on the graphics card if there is one) and types it where the cursor is
 - **Camera keys**: show an RTSP stream (an IP camera) full screen on the phone/tablet; the PC converts it with ffmpeg
   while you watch
+- **Birthdays and Christmas**: share a birthday (optional, kept on your own PC) and a birthday screen opens by itself on the
+  day; there's a Christmas screensaver in December, and both can be shown any time from Settings
 - Multiple pages, swipe left/right between them
 - Everything is edited on the phone/tablet: long-press a key, pick an action, an icon (built-in symbols,
   emoji, a photo, or the app's icon) and colours
@@ -60,7 +62,8 @@ phone/tablet. Home Assistant support is there if you want it, and stays out of t
    - **Microphone & soundboard** (optional): installs [VB-CABLE](https://vb-audio.com/Cable/) for you (downloaded
      from VB-Audio, signature checked; you click *Yes* and *Install Driver*), picks your mic, sets the sound,
      removes whine and tells you what to choose in Discord.
-   - **Home Assistant** (optional) and **Start with Windows**.
+   - **Home Assistant** (optional), **your birthday** (optional, for a surprise on the day; it stays on your own
+     devices) and **Start with Windows**.
 
    Untick what you don't want to go through on the first page (this only skips the page, it turns nothing off), or press *Skip* on a step. TapDeck remembers what you left out
    and lists it in the Launcher's **Setup** tab for later.
@@ -236,3 +239,6 @@ Safari: no `?.`, `??` or flex `gap`), `tools/make_icons.py` (home-screen icon).
 
 ## License
 GPL-3.0. See [LICENSE](LICENSE).
+
+The birthday screen's lettering is [Dancing Script](https://github.com/googlefonts/DancingScript), under the
+[SIL Open Font License](web/birthday-font-OFL.txt).

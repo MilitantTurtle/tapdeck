@@ -279,6 +279,7 @@
       render();
       resetSleepTimer(true);
       shareLayout();
+      syncBirthday(true);
     });
   }
   // A shell hosted on Home Assistant keeps a copy of the layout for when the PC is off.
@@ -1523,6 +1524,46 @@
     }
     drawStatsBox();
 
+    // Christmas and birthday screens: show one now, and the list of birthdays
+    var bdayBox = h('div'), bdayShow = h('div', { class: 'chips' });
+    function setBirthdays(list) { cfg.birthdays = list; save(); syncBirthday(true); }
+    function drawBdayShow() {
+      bdayShow.innerHTML = '';
+      add(bdayShow, h('button', { class: 'btn', html: tdSvg('tree') + 'Christmas', onclick: function () { closeSheet(); maybeAutoFs(); openSaver(''); } }));
+      birthdays().forEach(function (b) {
+        var bt = h('button', { class: 'btn', html: tdSvg('cake'), onclick: function () { closeSheet(); maybeAutoFs(); openBirthday([b.name]); } });
+        add(bt, (b.name || 'Birthday') + (b.name ? '\'s birthday' : ''));
+        add(bdayShow, bt);
+      });
+    }
+    function drawBdays() {
+      var MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+      bdayBox.innerHTML = '';
+      drawBdayShow();
+      birthdays().forEach(function (b, i) {
+        var md = /^(\d\d)-(\d\d)$/.exec(b.date || '') || [0, '01', '01'], days = [], nm;
+        function change(m, d) {
+          var most = new Date(2024, +m, 0).getDate(); // a leap year, so 29 February can be picked
+          b.date = m + '-' + two(Math.min(+d, most));
+          setBirthdays(birthdays()); drawBdays();
+        }
+        for (var n = 1; n <= new Date(2024, +md[1], 0).getDate(); n++) days.push([two(n), String(n)]);
+        nm = h('input', { type: 'text', value: b.name || '', placeholder: 'Name', maxlength: 40, onchange: function () {
+          b.name = nm.value.trim(); setBirthdays(birthdays()); drawBdayShow();
+        } });
+        add(bdayBox, h('div', { class: 'pagerow' }, nm,
+          h('div', { style: 'width:72px;margin-right:6px' }, select(days, md[2], function (v) { change(md[1], v); })),
+          h('div', { style: 'width:130px' }, select(MON.map(function (x, k) { return [two(k + 1), x]; }), md[1], function (v) { change(v, md[2]); })),
+          h('button', { class: 'btn icon', html: tdSvg('trash'), 'aria-label': 'Remove ' + (b.name || 'birthday'), onclick: function () {
+            setBirthdays(birthdays().filter(function (x) { return x !== b; })); drawBdays();
+          } })));
+      });
+      if (birthdays().length < 30) add(bdayBox, h('button', { class: 'btn small', style: 'margin-left:0', html: tdSvg('plus') + 'Add a birthday', onclick: function () {
+        setBirthdays(birthdays().concat([{ name: '', date: '01-01' }])); drawBdays();
+      } }));
+    }
+    drawBdays();
+
     // PC-off mode: only when this deck runs inside a shell hosted on Home Assistant
     var fbNote = h('div', { class: 'note' }), fbButtons = h('div');
     if (!REMOTE_SHELL) {
@@ -1581,6 +1622,10 @@
         h('div', { class: 'chips' },
           h('button', { class: 'btn small', text: 'Test black screen now', onclick: function () { closeSheet(); enterSleep(); } })),
         h('div', { class: 'note', text: 'Turns the deck pure black when idle or when your PC monitors sleep (and wakes with them). Tap the tablet anytime to wake TapDeck without waking the monitors.' })),
+      sec('Christmas & birthdays',
+        h('div', { class: 'note', style: 'margin-top:0', text: 'Show one now, on any day of the year:' }), bdayShow,
+        h('h3', { text: 'Birthdays', style: 'font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:rgba(30,40,50,.55);margin:14px 0 8px' }), bdayBox,
+        h('div', { class: 'note', text: 'On the day, the birthday screen opens by itself on each tablet and a cake button stays in the top bar. Both are gone the next day.' })),
       sec('Layout', row('Columns', num([3, 4, 5, 6, 7, 8], 'cols')), row('Rows', num([2, 3, 4, 5], 'rows')),
         row('Stats bar', seg([['1', 'Show'], ['0', 'Hide']], t.showStats === false ? '0' : '1', function (v) { t.showStats = v === '1'; changed(); renderStats(); })),
         row('Labels', seg([['1', 'Show'], ['0', 'Icons only']], t.showLabels === false ? '0' : '1', function (v) { t.showLabels = v === '1'; changed(); })),
@@ -1695,32 +1740,72 @@
   // ------------------------------------------------------------------ embedded screensaver (works in PC-on & HA mode)
   var saverEl = $('#saver-frame'), saverOpen = false;
   function openSaver(scene) {
+    showSaver('christmas.html', scene ? '&scene=' + encodeURIComponent(scene) : '', '#0b0809');
+  }
+  function showSaver(file, extra, color) {
     if (!saverEl) return;
     saverOpen = true;
+    saverDay = ''; saverAuto = false;
     var verM = /[?&]v=([^&]+)/.exec(location.search || '');
-    var q = 'embed=1';
-    if (scene) q += '&scene=' + encodeURIComponent(scene);
-    if (verM) q += '&v=' + verM[1];
-    saverEl.src = 'christmas.html?' + q;
+    saverEl.src = file + '?embed=1' + (verM ? '&v=' + verM[1] : '') + extra;
     saverEl.className = '';
-    document.documentElement.style.setProperty('--bgend', '#0b0809');
-    toShell({ td: 'bg', color: '#0b0809' });
+    document.documentElement.style.setProperty('--bgend', color);
+    toShell({ td: 'bg', color: color });
     clearTimeout(sleepT); sleepT = null;
   }
   function closeSaver() {
     if (!saverEl || !saverOpen) return;
     saverOpen = false;
+    saverDay = ''; saverAuto = false;
     saverEl.className = 'hidden';
     saverEl.src = 'about:blank';
     if (cfg) { applyTheme(); showLive(); }
     resetSleepTimer(true);
   }
+  function dismissSaver() { // closed by a person: today's birthday screen won't open by itself here again
+    if (saverDay) { try { localStorage.setItem('td-bday-seen', saverDay); } catch (e) { bdaySeen = saverDay; } }
+    closeSaver();
+  }
   window.addEventListener('message', function (e) {
-    if (e.data && e.data.td === 'saver-close') closeSaver();
+    if (!e.data || !saverEl || e.source !== saverEl.contentWindow) return;
+    if (e.data.td === 'saver-close') dismissSaver();
+    else if (e.data.td === 'saver-touch') { lastTouch = Date.now(); if (saverAuto) resetSleepTimer(true); }
   });
   document.addEventListener('keydown', function (e) {
-    if (saverOpen && e.key === 'Escape') closeSaver();
+    if (saverOpen && e.key === 'Escape') dismissSaver();
   });
+
+  // ------------------------------------------------------------------ birthdays (Settings > Christmas & birthdays)
+  // cfg.birthdays = [{ name, date: 'MM-DD' }]. On the day the birthday screen opens by itself, once per device,
+  // and a cake button stays in the top bar; both are gone the next day.
+  var saverDay = '', saverAuto = false, bdaySeen = '', lastTouch = 0;
+  function birthdays() { return cfg && Array.isArray(cfg.birthdays) ? cfg.birthdays : []; }
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  function dayKey(d) { return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()); }
+  function birthdayNames(d) {
+    var md = dayKey(d).slice(5), leap = new Date(d.getFullYear(), 1, 29).getMonth() === 1;
+    return birthdays().filter(function (b) {
+      return b && (b.date === md || (b.date === '02-29' && !leap && md === '02-28')); // 29 February in other years
+    }).map(function (b) { return String(b.name || '').trim(); });
+  }
+  function openBirthday(names, day, auto) {
+    showSaver('birthday.html', '#name=' + encodeURIComponent(names.filter(Boolean).join(' & ')), '#160d24');
+    saverDay = day || ''; saverAuto = !!auto;
+    if (saverAuto) resetSleepTimer(true);
+  }
+  function syncBirthday(quiet) {
+    var now = new Date(), day = dayKey(now), names = birthdayNames(now), b = $('#btn-bday');
+    if (b) {
+      if (names.length && !b.innerHTML) b.innerHTML = tdSvg('cake');
+      b.className = 'hbtn' + (names.length ? '' : ' hidden');
+    }
+    if (saverOpen && saverDay && (saverDay !== day || !names.length)) closeSaver();
+    if (!names.length || IN_LAUNCHER || asleep || saverOpen || !canSleepNow()) return; // opening it again would restart the black-screen timer
+    if (quiet && Date.now() - lastTouch < 20000) return; // not while someone is pressing keys
+    var seen = bdaySeen;
+    try { seen = localStorage.getItem('td-bday-seen') || seen; } catch (e) { /* private mode */ }
+    if (seen !== day) openBirthday(names, day, true);
+  }
 
   // ------------------------------------------------------------------ camera (RTSP) full screen
   // The PC turns the stream into JPEGs (stream.py). Each picture is asked for once the last one is on screen,
@@ -1799,7 +1884,7 @@
     }
   }
   function canSleepNow() {
-    if (editing || moving || saverOpen || cam || document.hidden) return false;
+    if (editing || moving || (saverOpen && !saverAuto) || cam || document.hidden) return false;
     var sw = $('#sheet-wrap'), tr = $('#tour');
     if (sw && sw.className.indexOf('hidden') < 0) return false;
     if (tr && tr.className.indexOf('hidden') < 0) return false;
@@ -1809,6 +1894,7 @@
     if (!sleepEl || asleep) return;
     clearTimeout(sleepT); sleepT = null;
     clearTimeout(sleepHideT); sleepHideT = null;
+    if (saverOpen) closeSaver(); // a birthday screen nobody closed: it's back after waking
     asleep = true;
     sleepEl.className = '';
     document.documentElement.style.setProperty('--bgend', '#000000');
@@ -1826,7 +1912,7 @@
     if (cfg) applyTheme();
     clearTimeout(sleepHideT);
     // Keep overlay swallowing any trailing click/tap for 350 ms so waking never triggers a key underneath
-    sleepHideT = setTimeout(function () { if (!asleep) sleepEl.className = 'hidden'; }, 350);
+    sleepHideT = setTimeout(function () { if (!asleep) { sleepEl.className = 'hidden'; syncBirthday(); } }, 350);
     resetSleepTimer(true);
   }
   function resetSleepTimer(force) {
@@ -1850,13 +1936,14 @@
   }
   ['touchstart', 'mousedown', 'keydown', 'mousemove'].forEach(function (ev) {
     document.addEventListener(ev, function () {
+      lastTouch = Date.now();
       if (asleep && ev === 'keydown') { wakeSleep(); return; }
       resetSleepTimer(false);
     }, true);
   });
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && !asleep) resetSleepTimer(true);
-    if (!document.hidden) syncXmasBtn();
+    if (!document.hidden) { syncXmasBtn(); syncBirthday(); }
   });
 
   function isChristmasSeason() {
@@ -1883,6 +1970,14 @@
     syncXmasBtn();
     $('#btn-xmas').addEventListener('click', function () { maybeAutoFs(); openSaver(''); });
     setInterval(syncXmasBtn, 3600000);
+  }
+  if ($('#btn-bday')) {
+    $('#btn-bday').addEventListener('click', function () {
+      var now = new Date();
+      maybeAutoFs();
+      openBirthday(birthdayNames(now), dayKey(now), false);
+    });
+    setInterval(function () { syncBirthday(true); }, 20000);
   }
   if ($('#btn-fs')) {
     syncFsBtn();
@@ -1972,6 +2067,7 @@
     toShell({ td: 'ready' });
     resetSleepTimer(true);
     poll();
+    syncBirthday();
   }
   function pollHa() {
     polling = true;
@@ -2001,6 +2097,7 @@
       resetSleepTimer(true);
       poll();
       if (/[?&]tour=1\b/.test(location.search)) startTour(0);
+      syncBirthday();
     }, function (e) {
       setOnline(false);
       $('#pagename').textContent = 'Waiting for the PC…';

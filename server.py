@@ -484,7 +484,8 @@ def run_action(a):
 # ---------------------------------------------------------------- HTTP
 MIME = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
         ".css": "text/css; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml",
-        ".json": "application/json", ".webmanifest": "application/manifest+json", ".ico": "image/x-icon"}
+        ".json": "application/json", ".webmanifest": "application/manifest+json", ".ico": "image/x-icon",
+        ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"}
 
 
 def web_version():
@@ -1044,7 +1045,7 @@ def _vb():
     return VB
 
 
-SETUP_PARTS = ("tablet", "mic", "mixer", "deck", "ha")  # the wizard steps that can be left out (PARTS in setup.js)
+SETUP_PARTS = ("tablet", "mic", "mixer", "deck", "ha", "birthday")  # the wizard steps that can be left out (PARTS in setup.js)
 _skip_lock = threading.Lock()
 
 
@@ -1069,7 +1070,8 @@ def setup_info():
     dev = mic.devices() if micfx.HAVE else {}
     st = mic.status()
     # set up elsewhere since (the mixer, the deck's Settings): no longer left out
-    have = [p for p, on in (("mic", micfx.HAVE and mic.s["enabled"]), ("ha", ha.ready())) if on]
+    have = [p for p, on in (("mic", micfx.HAVE and mic.s["enabled"]), ("ha", ha.ready()),
+                              ("birthday", config.get("birthdays"))) if on]
     return {"setupSkipped": _setup_skipped(clear=have), "setupDone": bool(settings.get("setupDone")), "setupStep": settings.get("setupStep") or "",
             "setupResume": bool(settings.get("setupResume")), "firstRun": FIRST_RUN, "port": port, "addresses": addrs,
             "startup": startup.is_on(), "frozen": paths.FROZEN, "dataDir": DATA,
