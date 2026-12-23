@@ -78,6 +78,9 @@
   h3.group + .note { margin: 0 0 8px; }
   .kind { font-size: 13px; color: var(--mut); margin: 0 0 4px; }
   label.part { cursor: pointer; }
+  .days { display: flex; flex-wrap: wrap; margin: 0 -4px 6px; }
+  .days label.part { flex: 1 1 230px; margin: 0 4px 8px; padding: 10px 14px; }
+  .daymore { border-left: 3px solid var(--line); padding: 2px 0 2px 14px; margin: 4px 0 14px; }
   .part input { width: 18px; height: 18px; margin: 0 14px 0 0; flex: none; }
   .part .grow { flex: 1; min-width: 0; }
   .part .note { margin: 1px 0 0; }
@@ -93,6 +96,7 @@
     <div class="head"><img src="/icon-180.png" alt=""><h1>Set up TapDeck</h1><div class="steps" id="steps"></div></div>
     <div class="card" id="page"></div>
   </div>
+  <script src="/specialdays.js?v={{v}}"></script>
   <script src="/setup.js?v={{v}}"></script>
 </body>
 </html>

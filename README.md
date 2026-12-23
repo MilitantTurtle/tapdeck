@@ -29,8 +29,10 @@ phone/tablet. Home Assistant support is there if you want it, and stays out of t
   text on the PC itself (offline, on the graphics card if there is one) and types it where the cursor is
 - **Camera keys**: show an RTSP stream (an IP camera) full screen on the phone/tablet; the PC converts it with ffmpeg
   while you watch
-- **Birthdays and Christmas**: share a birthday (optional, kept on your own PC) and a birthday screen opens by itself on the
-  day; there's a Christmas screensaver in December, and both can be shown any time from Settings
+- **Special days** (optional): pick the days you'd like a surprise on, and an animated screen opens by itself on the day:
+  birthdays, Pancake Day, Valentine's Day, Mother's Day, St Patrick's Day, April Fools' Day, Easter, Star Wars Day,
+  Father's Day, Halloween, Bonfire Night and New Year's Eve. There's a Christmas screensaver in December too, and any of
+  them can be shown any time from Settings. Names and birthdays stay on your own devices
 - Multiple pages, swipe left/right between them
 - Everything is edited on the phone/tablet: long-press a key, pick an action, an icon (built-in symbols,
   emoji, a photo, or the app's icon) and colours
@@ -62,8 +64,8 @@ phone/tablet. Home Assistant support is there if you want it, and stays out of t
    - **Microphone & soundboard** (optional): installs [VB-CABLE](https://vb-audio.com/Cable/) for you (downloaded
      from VB-Audio, signature checked; you click *Yes* and *Install Driver*), picks your mic, sets the sound,
      removes whine and tells you what to choose in Discord.
-   - **Home Assistant** (optional), **your birthday** (optional, for a surprise on the day; it stays on your own
-     devices) and **Start with Windows**.
+   - **Home Assistant** (optional), **special day surprises** (optional: birthdays, Halloween, New Year's Eve and
+     more; names and dates stay on your own devices) and **Start with Windows**.
 
    Untick what you don't want to go through on the first page (this only skips the page, it turns nothing off), or press *Skip* on a step. TapDeck remembers what you left out
    and lists it in the Launcher's **Setup** tab for later.
@@ -234,11 +236,11 @@ keep `allow` narrow.
 `web/setup.html` + `web/setup.js` (setup wizard), `build.ps1` + `packaging/` (exe and installer), `web/mixer.html` + `web/mixer.js` (the mixer),
 `stats.py` (AIDA64 shared memory/registry, fallback psutil + NVML), `appicons.py` (shell icons to
 PNG), `defaults.py` (first-run pages and settings), `web/index.html` + `web/shell.js` (the shell),
-`web/app.html` + `web/app.js` (the deck), `make-ha-bundle.ps1` (PC-off mode files), `web/` (front-end, plain ES2017 for iOS 12
+`web/app.html` + `web/app.js` (the deck), `web/specialdays.js` (which days, and when), `web/days.html` + `web/days.js` (their screens), `make-ha-bundle.ps1` (PC-off mode files), `web/` (front-end, plain ES2017 for iOS 12
 Safari: no `?.`, `??` or flex `gap`), `tools/make_icons.py` (home-screen icon).
 
 ## License
 GPL-3.0. See [LICENSE](LICENSE).
 
-The birthday screen's lettering is [Dancing Script](https://github.com/googlefonts/DancingScript), under the
+The birthday and special day screens' lettering is [Dancing Script](https://github.com/googlefonts/DancingScript), under the
 [SIL Open Font License](web/birthday-font-OFL.txt).

@@ -1071,7 +1071,7 @@ def setup_info():
     st = mic.status()
     # set up elsewhere since (the mixer, the deck's Settings): no longer left out
     have = [p for p, on in (("mic", micfx.HAVE and mic.s["enabled"]), ("ha", ha.ready()),
-                              ("birthday", config.get("birthdays"))) if on]
+                              ("birthday", config.get("birthdays") or (config.get("days") or {}).get("on"))) if on]
     return {"setupSkipped": _setup_skipped(clear=have), "setupDone": bool(settings.get("setupDone")), "setupStep": settings.get("setupStep") or "",
             "setupResume": bool(settings.get("setupResume")), "firstRun": FIRST_RUN, "port": port, "addresses": addrs,
             "startup": startup.is_on(), "frozen": paths.FROZEN, "dataDir": DATA,

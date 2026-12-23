@@ -279,7 +279,7 @@
       render();
       resetSleepTimer(true);
       shareLayout();
-      syncBirthday(true);
+      syncDays(true);
     });
   }
   // A shell hosted on Home Assistant keeps a copy of the layout for when the PC is off.
@@ -1524,12 +1524,43 @@
     }
     drawStatsBox();
 
-    // Christmas and birthday screens: show one now, and the list of birthdays
-    var bdayBox = h('div'), bdayShow = h('div', { class: 'chips' });
-    function setBirthdays(list) { cfg.birthdays = list; save(); syncBirthday(true); }
+    // Special days: pick the ones that open by themselves, show one now, and the list of birthdays
+    var dayBox = h('div'), bdayBox = h('div'), bdayShow = h('div', { class: 'chips' });
+    function dayPrefs() {
+      if (!cfg.days || typeof cfg.days !== 'object') cfg.days = {};
+      if (!Array.isArray(cfg.days.on)) cfg.days.on = [];
+      if (!cfg.days.names) cfg.days.names = {};
+      if (cfg.days.country === undefined) cfg.days.country = TD_DAYS.guess();
+      return cfg.days;
+    }
+    function drawDays() {
+      var now = new Date(), P = cfg.days || {}, place = P.country === undefined ? TD_DAYS.guess() : P.country;
+      dayBox.innerHTML = '';
+      function show(id) { return h('button', { class: 'btn small', text: 'Show', onclick: function () { closeSheet(); maybeAutoFs(); if (id) openDay(id); else openSaver(''); } }); }
+      add(dayBox, h('div', { class: 'dayrow' }, h('div', { class: 'grow' }, h('b', { text: 'Christmas' }), h('span', { text: 'A tree button in the top bar, 1 to 26 December' })), show('')));
+      TD_DAYS.list.forEach(function (d) {
+        var on = TD_DAYS.chosen(P, d.id), w = TD_DAYS.next(d.id, now, place), nm;
+        add(dayBox, h('div', { class: 'dayrow' },
+          h('div', { class: 'grow' }, h('b', { text: d.name }), h('span', { text: w.getDate() + ' ' + MONTHS[w.getMonth()] + ' ' + w.getFullYear() + (d.note ? '. ' + d.note : '') })),
+          h('div', { class: 'onoff' }, seg([['1', 'On'], ['0', 'Off']], on ? '1' : '0', function (v) {
+            var p = dayPrefs();
+            p.on = p.on.filter(function (x) { return x !== d.id; });
+            if (v === '1') p.on.push(d.id);
+            save(); syncDays(true); drawDays();
+          })), show(d.id)));
+        if (!on || !d.card) return;
+        nm = h('input', { type: 'text', value: (P.names || {})[d.id] || '', placeholder: 'Name on the card, such as ' + d.card, maxlength: 40, onchange: function () {
+          dayPrefs().names[d.id] = nm.value.trim(); save();
+        } });
+        add(dayBox, h('div', { class: 'daymore' }, nm));
+      });
+      if (TD_DAYS.chosen(P, 'mother') || TD_DAYS.chosen(P, 'father')) add(dayBox, row('Country', select(TD_DAYS.countries, place, function (v) { dayPrefs().country = v; save(); syncDays(true); drawDays(); })),
+        h('div', { class: 'note', style: 'margin-top:0', text: 'Mother\'s Day and Father\'s Day fall on different dates around the world.' }));
+    }
+    drawDays();
+    function setBirthdays(list) { cfg.birthdays = list; save(); syncDays(true); }
     function drawBdayShow() {
       bdayShow.innerHTML = '';
-      add(bdayShow, h('button', { class: 'btn', html: tdSvg('tree') + 'Christmas', onclick: function () { closeSheet(); maybeAutoFs(); openSaver(''); } }));
       birthdays().forEach(function (b) {
         var bt = h('button', { class: 'btn', html: tdSvg('cake'), onclick: function () { closeSheet(); maybeAutoFs(); openBirthday([b.name]); } });
         add(bt, (b.name || 'Birthday') + (b.name ? '\'s birthday' : ''));
@@ -1537,7 +1568,6 @@
       });
     }
     function drawBdays() {
-      var MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
       bdayBox.innerHTML = '';
       drawBdayShow();
       birthdays().forEach(function (b, i) {
@@ -1553,7 +1583,7 @@
         } });
         add(bdayBox, h('div', { class: 'pagerow' }, nm,
           h('div', { style: 'width:72px;margin-right:6px' }, select(days, md[2], function (v) { change(md[1], v); })),
-          h('div', { style: 'width:130px' }, select(MON.map(function (x, k) { return [two(k + 1), x]; }), md[1], function (v) { change(v, md[2]); })),
+          h('div', { style: 'width:130px' }, select(MONTHS.map(function (x, k) { return [two(k + 1), x]; }), md[1], function (v) { change(v, md[2]); })),
           h('button', { class: 'btn icon', html: tdSvg('trash'), 'aria-label': 'Remove ' + (b.name || 'birthday'), onclick: function () {
             setBirthdays(birthdays().filter(function (x) { return x !== b; })); drawBdays();
           } })));
@@ -1622,10 +1652,10 @@
         h('div', { class: 'chips' },
           h('button', { class: 'btn small', text: 'Test black screen now', onclick: function () { closeSheet(); enterSleep(); } })),
         h('div', { class: 'note', text: 'Turns the deck pure black when idle or when your PC monitors sleep (and wakes with them). Tap the tablet anytime to wake TapDeck without waking the monitors.' })),
-      sec('Christmas & birthdays',
-        h('div', { class: 'note', style: 'margin-top:0', text: 'Show one now, on any day of the year:' }), bdayShow,
-        h('h3', { text: 'Birthdays', style: 'font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:rgba(30,40,50,.55);margin:14px 0 8px' }), bdayBox,
-        h('div', { class: 'note', text: 'On the day, the birthday screen opens by itself on each tablet and a cake button stays in the top bar. Both are gone the next day.' })),
+      sec('Special days',
+        h('div', { class: 'note', style: 'margin:0 0 8px', text: 'The days that are on open by themselves on each tablet, once, and leave a button in the top bar until the day is over. Show opens one now.' }), dayBox,
+        h('h3', { text: 'Birthdays', style: 'font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:rgba(30,40,50,.55);margin:18px 0 8px' }), bdayShow, bdayBox,
+        h('div', { class: 'note', text: 'Birthdays open by themselves in the same way.' })),
       sec('Layout', row('Columns', num([3, 4, 5, 6, 7, 8], 'cols')), row('Rows', num([2, 3, 4, 5], 'rows')),
         row('Stats bar', seg([['1', 'Show'], ['0', 'Hide']], t.showStats === false ? '0' : '1', function (v) { t.showStats = v === '1'; changed(); renderStats(); })),
         row('Labels', seg([['1', 'Show'], ['0', 'Icons only']], t.showLabels === false ? '0' : '1', function (v) { t.showLabels = v === '1'; changed(); })),
@@ -1745,40 +1775,45 @@
   function showSaver(file, extra, color) {
     if (!saverEl) return;
     saverOpen = true;
-    saverDay = ''; saverAuto = false;
+    saverDay = ''; saverKey = ''; saverAuto = false;
     var verM = /[?&]v=([^&]+)/.exec(location.search || '');
     saverEl.src = file + '?embed=1' + (verM ? '&v=' + verM[1] : '') + extra;
     saverEl.className = '';
-    document.documentElement.style.setProperty('--bgend', color);
-    toShell({ td: 'bg', color: color });
+    saverEl.style.background = color ? '' : 'transparent'; // April Fools' cracks show over the deck
+    if (color) {
+      document.documentElement.style.setProperty('--bgend', color);
+      toShell({ td: 'bg', color: color });
+    }
     clearTimeout(sleepT); sleepT = null;
   }
   function closeSaver() {
     if (!saverEl || !saverOpen) return;
     saverOpen = false;
-    saverDay = ''; saverAuto = false;
+    saverDay = ''; saverKey = ''; saverAuto = false;
     saverEl.className = 'hidden';
     saverEl.src = 'about:blank';
     if (cfg) { applyTheme(); showLive(); }
     resetSleepTimer(true);
   }
-  function dismissSaver() { // closed by a person: today's birthday screen won't open by itself here again
+  function dismissSaver() { // closed by a person: today's screen won't open by itself here again
+    if (saverKey) markSeen(saverKey);
     if (saverDay) { try { localStorage.setItem('td-bday-seen', saverDay); } catch (e) { bdaySeen = saverDay; } }
     closeSaver();
   }
   window.addEventListener('message', function (e) {
     if (!e.data || !saverEl || e.source !== saverEl.contentWindow) return;
     if (e.data.td === 'saver-close') dismissSaver();
-    else if (e.data.td === 'saver-touch') { lastTouch = Date.now(); if (saverAuto) resetSleepTimer(true); }
+    else if (e.data.td === 'saver-touch') { lastUse = Date.now(); if (saverAuto) resetSleepTimer(true); }
   });
   document.addEventListener('keydown', function (e) {
     if (saverOpen && e.key === 'Escape') dismissSaver();
   });
 
-  // ------------------------------------------------------------------ birthdays (Settings > Christmas & birthdays)
+  // ------------------------------------------------------------------ birthdays (Settings > Special days)
   // cfg.birthdays = [{ name, date: 'MM-DD' }]. On the day the birthday screen opens by itself, once per device,
   // and a cake button stays in the top bar; both are gone the next day.
-  var saverDay = '', saverAuto = false, bdaySeen = '', lastTouch = 0;
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var saverDay = '', saverKey = '', saverAuto = false, bdaySeen = '', lastUse = 0; // lastUse: any touch, mouse or key (lastTouch, further up, is fingers only)
   function birthdays() { return cfg && Array.isArray(cfg.birthdays) ? cfg.birthdays : []; }
   function two(n) { return (n < 10 ? '0' : '') + n; }
   function dayKey(d) { return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()); }
@@ -1801,10 +1836,52 @@
     }
     if (saverOpen && saverDay && (saverDay !== day || !names.length)) closeSaver();
     if (!names.length || IN_LAUNCHER || asleep || saverOpen || !canSleepNow()) return; // opening it again would restart the black-screen timer
-    if (quiet && Date.now() - lastTouch < 20000) return; // not while someone is pressing keys
+    if (quiet && Date.now() - lastUse < 20000) return; // not while someone is pressing keys
     var seen = bdaySeen;
     try { seen = localStorage.getItem('td-bday-seen') || seen; } catch (e) { /* private mode */ }
     if (seen !== day) openBirthday(names, day, true);
+  }
+
+  // ------------------------------------------------------------------ other special days (specialdays.js has the dates, days.html the screens)
+  // cfg.days = { on: [ids], country, names }. Same idea as birthdays: a day that's on opens by itself once per device and
+  // keeps a button in the top bar. New Year's Eve may open once more just before midnight.
+  var daysSeen = '', dayBtns = '';
+  function seenDays() { try { return localStorage.getItem('td-days-seen') || daysSeen; } catch (e) { return daysSeen; } }
+  function wasSeen(key) { return (',' + seenDays() + ',').indexOf(',' + key + ',') >= 0; }
+  function markSeen(key) {
+    if (wasSeen(key)) return;
+    daysSeen = seenDays().split(',').filter(Boolean).slice(-15).concat([key]).join(',');
+    try { localStorage.setItem('td-days-seen', daysSeen); } catch (e) { /* private mode: until it's reopened */ }
+    syncDays(true);
+  }
+  function dayStamp(a, now) { return a.day.id + a.year + (a.day.id === 'newyear' && now >= new Date(a.year, 11, 31, 23, 50) ? '-midnight' : ''); }
+  function openDay(id, key, auto) {
+    var d = TD_DAYS.get(id), who = d.card && cfg.days && cfg.days.names ? cfg.days.names[id] : '';
+    showSaver('days.html', '&day=' + id + (who ? '#name=' + encodeURIComponent(who) : ''), d.color);
+    saverKey = key || ''; saverAuto = !!auto;
+    if (saverAuto) resetSleepTimer(true);
+  }
+  function syncSpecial(quiet) {
+    var now = new Date(), act = TD_DAYS.active(now, cfg && cfg.days), box = $('#btn-days'), i;
+    // no button gives April Fools' away before it has been seen
+    var shown = act.filter(function (a) { return a.day.id !== 'fools' || wasSeen(dayStamp(a, now)); });
+    var ids = shown.map(function (a) { return a.day.id; }).join();
+    if (box && ids !== dayBtns) {
+      dayBtns = ids;
+      box.innerHTML = '';
+      shown.forEach(function (a) {
+        add(box, h('button', { class: 'hbtn day', html: tdSvg(a.day.icon), title: a.day.name, 'aria-label': a.day.name, onclick: function () { maybeAutoFs(); openDay(a.day.id, dayStamp(a, new Date()), false); } }));
+      });
+    }
+    if (saverOpen && saverKey && !act.some(function (a) { return saverKey.indexOf(a.day.id + a.year) === 0; })) closeSaver();
+    if (IN_LAUNCHER || asleep || saverOpen || !canSleepNow()) return;
+    if (quiet && Date.now() - lastUse < 20000) return; // not while someone is pressing keys
+    for (i = 0; i < act.length; i++) if (!wasSeen(dayStamp(act[i], now))) { openDay(act[i].day.id, dayStamp(act[i], now), true); return; }
+  }
+  function syncDays(quiet) { syncBirthday(quiet); syncSpecial(quiet); }
+  function countingDown() { // the idle black screen waits for midnight on New Year's Eve
+    var d = new Date(), m = d.getHours() * 60 + d.getMinutes();
+    return saverOpen && saverKey.indexOf('newyear') === 0 && (d.getMonth() === 11 && d.getDate() === 31 && m >= 1430 || d.getMonth() === 0 && d.getDate() === 1 && m < 10);
   }
 
   // ------------------------------------------------------------------ camera (RTSP) full screen
@@ -1912,7 +1989,7 @@
     if (cfg) applyTheme();
     clearTimeout(sleepHideT);
     // Keep overlay swallowing any trailing click/tap for 350 ms so waking never triggers a key underneath
-    sleepHideT = setTimeout(function () { if (!asleep) { sleepEl.className = 'hidden'; syncBirthday(); } }, 350);
+    sleepHideT = setTimeout(function () { if (!asleep) { sleepEl.className = 'hidden'; syncDays(); } }, 350);
     resetSleepTimer(true);
   }
   function resetSleepTimer(force) {
@@ -1925,7 +2002,7 @@
     clearTimeout(sleepT);
     sleepT = setTimeout(function () {
       sleepT = null;
-      if (canSleepNow()) enterSleep();
+      if (canSleepNow() && !countingDown()) enterSleep();
       else resetSleepTimer(true);
     }, sec * 1000);
   }
@@ -1936,14 +2013,14 @@
   }
   ['touchstart', 'mousedown', 'keydown', 'mousemove'].forEach(function (ev) {
     document.addEventListener(ev, function () {
-      lastTouch = Date.now();
+      lastUse = Date.now();
       if (asleep && ev === 'keydown') { wakeSleep(); return; }
       resetSleepTimer(false);
     }, true);
   });
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && !asleep) resetSleepTimer(true);
-    if (!document.hidden) { syncXmasBtn(); syncBirthday(); }
+    if (!document.hidden) { syncXmasBtn(); syncDays(); }
   });
 
   function isChristmasSeason() {
@@ -1977,7 +2054,7 @@
       maybeAutoFs();
       openBirthday(birthdayNames(now), dayKey(now), false);
     });
-    setInterval(function () { syncBirthday(true); }, 20000);
+    setInterval(function () { syncDays(true); }, 20000);
   }
   if ($('#btn-fs')) {
     syncFsBtn();
@@ -2067,7 +2144,7 @@
     toShell({ td: 'ready' });
     resetSleepTimer(true);
     poll();
-    syncBirthday();
+    syncDays();
   }
   function pollHa() {
     polling = true;
@@ -2097,7 +2174,7 @@
       resetSleepTimer(true);
       poll();
       if (/[?&]tour=1\b/.test(location.search)) startTour(0);
-      syncBirthday();
+      syncDays();
     }, function (e) {
       setOnline(false);
       $('#pagename').textContent = 'Waiting for the PC…';

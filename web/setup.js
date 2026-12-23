@@ -51,7 +51,7 @@
     { id: 'tablet', name: 'Connect a phone or tablet', text: 'Shows the address and QR code to open on it. Devices can connect even if you skip this.' },
     { id: 'mic', name: 'Microphone & soundboard', text: 'Installs a virtual audio cable if you need one, and sets up your mic and sounds for Discord or other voice chat.' },
     { id: 'ha', name: 'Home Assistant', text: 'Connects TapDeck to your Home Assistant, for lights, plugs, scenes and sensors.' },
-    { id: 'birthday', name: 'Birthday surprise', text: 'Share your birthday if you like, and TapDeck will have something for you on the day.' },
+    { id: 'birthday', name: 'Special day surprises', text: 'Pick days for TapDeck to do something special on: birthdays, Halloween, New Year\'s Eve and more.' },
     { id: 'mixer', guide: true, name: 'Mixer guide', text: 'Explains what each part of Mic & Soundboard does.' },
     { id: 'deck', guide: true, name: 'TapDeck guide', text: 'Explains getting around, editing keys and adding pages.' }
   ];
@@ -76,7 +76,7 @@
     saving = saving.then(function () { return api('POST', 'setup/skip', { add: add, clear: clear }); }).then(null, function () {});
   }
   function isSetUp(id) {
-    return id === 'tablet' ? !!info.tablet : id === 'mic' ? info.mic.enabled : id === 'ha' ? info.ha : id === 'birthday' ? info.birthdays.length > 0 : false;
+    return id === 'tablet' ? !!info.tablet : id === 'mic' ? info.mic.enabled : id === 'ha' ? info.ha : id === 'birthday' ? info.birthdays.length > 0 || (info.days.on || []).length > 0 : false;
   }
   // Leaving a step forwards. "Next" without having set the thing up counts as leaving it out too. Once setup has been
   // finished, going through it again only ever ticks things off.
@@ -160,6 +160,7 @@
     var n = skipSeq;
     return Promise.all([api('GET', 'setup'), api('GET', 'config')]).then(function (both) {
       var r = both[0], b = both[1].config.birthdays;
+      r.days = both[1].config.days || {};
       r.birthdays = Array.isArray(b) ? b : [];
       if (n !== skipSeq) r.setupSkipped = info.setupSkipped;  // asked before the last change here: ours is newer
       info = r;
@@ -590,8 +591,8 @@
     nav(page, { skip: 'Skip' });
   }
 
-  // ------------------------------------------------------------------ 7. birthday (optional)
-  // Kept in config.json with the pages; the deck's Settings > Christmas & birthdays edits the same list.
+  // ------------------------------------------------------------------ 7. surprises for special days (optional)
+  // Kept in config.json with the pages (birthdays, and days: see specialdays.js); the deck's Settings > Special days edits the same.
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   function birthday(page) {
     function two(n) { return (n < 10 ? '0' : '') + n; }
@@ -600,34 +601,75 @@
       names.forEach(function (x, i) { add(s, h('option', { value: two(i + 1), text: String(x) })); });
       return s;
     }
-    var days = [], msg = h('div');
-    for (var i = 1; i <= 31; i++) days.push(i);
-    var name = h('input', { type: 'text', maxlength: 40, placeholder: 'Your name (optional)' }), day = pick('Day', days), month = pick('Month', MONTHS);
+    var P = info.days, had = info.birthdays.length > 0, nums = [], msg = h('div'), ticks = {}, cards = {}, now = new Date();
+    for (var i = 1; i <= 31; i++) nums.push(i);
+    var name = h('input', { type: 'text', maxlength: 40, placeholder: 'Name (optional)' }), day = pick('Day', nums), month = pick('Month', MONTHS);
+    var country = h('select', { 'aria-label': 'Country', onchange: dates });
+    TD_DAYS.countries.forEach(function (c) { add(country, h('option', { value: c[0], text: c[1] })); });
+    country.value = P.country === undefined ? TD_DAYS.guess() : P.country;
+
+    var bday = h('input', { type: 'checkbox', onchange: sync });
+    bday.checked = had;
+    bday.disabled = had; // saved ones are removed on the deck, not by unticking
+    var bdayMore = h('div', { class: 'daymore' },
+      had ? status('ok', 'Saved: ' + info.birthdays.map(function (b) {
+        var md = String(b.date).split('-');
+        return (b.name ? b.name + ', ' : '') + (+md[1]) + ' ' + (MONTHS[md[0] - 1] || '');
+      }).join(' · ') + '. You can add someone else here.') : null,
+      h('div', { class: 'row' }, h('label', { text: 'Name' }), h('div', { class: 'grow' }, name)),
+      h('div', { class: 'row' }, h('label', { text: 'Birthday' }), h('div', { class: 'grow', style: 'display:flex' }, day, h('span', { style: 'width:10px;flex:none' }), month)));
+    var whens = {};
+    var grid = h('div', { class: 'days' }, h('label', { class: 'part' }, bday, h('div', { class: 'grow' }, h('b', { text: 'Birthdays' }), h('div', { class: 'note', text: 'Yours, or anyone\'s' }))),
+      TD_DAYS.list.map(function (d) {
+        var cb = ticks[d.id] = h('input', { type: 'checkbox', onchange: sync });
+        cb.checked = TD_DAYS.chosen(P, d.id);
+        whens[d.id] = h('div', { class: 'note' });
+        return h('label', { class: 'part' }, cb, h('div', { class: 'grow' }, h('b', { text: d.name }), whens[d.id]));
+      }));
+    var rows = {}, familyMore = h('div', { class: 'daymore' });
+    TD_DAYS.list.forEach(function (d) {
+      if (!d.card) return;
+      cards[d.id] = h('input', { type: 'text', maxlength: 40, placeholder: 'Such as ' + d.card + ' (optional)', value: (P.names || {})[d.id] || '' });
+      add(familyMore, rows[d.id] = h('div', { class: 'row' }, h('label', { text: d.name + ' card for' }), h('div', { class: 'grow' }, cards[d.id])));
+    });
+    add(familyMore, [h('div', { class: 'row' }, h('label', { text: 'Country' }), h('div', { class: 'grow' }, country)),
+      h('div', { class: 'note', text: 'Mother\'s Day and Father\'s Day fall on different dates around the world. This is a guess from your PC\'s time zone, so change it if it\'s wrong.' })]);
+    function dates() {
+      TD_DAYS.list.forEach(function (d) {
+        var w = TD_DAYS.next(d.id, now, country.value);
+        whens[d.id].textContent = w.getDate() + ' ' + MONTHS[w.getMonth()] + ' ' + w.getFullYear();
+      });
+    }
+    function sync() {
+      bdayMore.className = 'daymore' + (bday.checked ? '' : ' hidden');
+      rows.mother.className = 'row' + (ticks.mother.checked ? '' : ' hidden');
+      rows.father.className = 'row' + (ticks.father.checked ? '' : ' hidden');
+      familyMore.className = 'daymore' + (ticks.mother.checked || ticks.father.checked ? '' : ' hidden');
+      all.textContent = anyOff() ? 'Tick them all' : 'Untick them all';
+    }
+    function anyOff() { return TD_DAYS.list.some(function (d) { return !ticks[d.id].checked; }); }
+    var all = h('button', { onclick: function () { var on = anyOff(); TD_DAYS.list.forEach(function (d) { ticks[d.id].checked = on; }); sync(); } });
     function problem(text) { msg.innerHTML = ''; add(msg, status('bad', text)); return Promise.reject(new Error(text)); }
     function save() {
-      var who = name.value.trim(), date = month.value + '-' + day.value;
-      if (!day.value && !month.value && !who) return Promise.resolve();
-      if (!day.value || !month.value) return problem('Pick both a day and a month, or clear the boxes to leave this out.');
-      if (+day.value > new Date(2024, +month.value, 0).getDate()) return problem(MONTHS[month.value - 1] + ' doesn\'t have ' + (+day.value) + ' days.');
+      var who = name.value.trim(), date = month.value + '-' + day.value, adding = bday.checked && (day.value || month.value || who);
+      if (adding && (!day.value || !month.value)) return problem('Pick both a day and a month for the birthday, or clear the boxes to leave it out.');
+      if (adding && +day.value > new Date(2024, +month.value, 0).getDate()) return problem(MONTHS[month.value - 1] + ' doesn\'t have ' + (+day.value) + ' days.');
       return api('GET', 'config').then(function (r) {
-        var c = r.config, list = Array.isArray(c.birthdays) ? c.birthdays : [];
-        if (!list.some(function (b) { return b.name === who && b.date === date; })) list = list.concat([{ name: who, date: date }]);
-        c.birthdays = list;
-        return api('PUT', 'config', c).then(function () { info.birthdays = list; });
+        var c = r.config, list = Array.isArray(c.birthdays) ? c.birthdays : [], names = {}, on;
+        if (adding && !list.some(function (b) { return b.name === who && b.date === date; })) { list = list.concat([{ name: who, date: date }]); c.birthdays = list; }
+        on = TD_DAYS.list.filter(function (d) { return ticks[d.id].checked; }).map(function (d) { return d.id; });
+        for (var k in cards) if (cards[k].value.trim()) names[k] = cards[k].value.trim();
+        if (on.length || c.days) c.days = { on: on, names: names, country: country.value };
+        return api('PUT', 'config', c).then(function () { info.birthdays = list; info.days = c.days || {}; });
       }).then(null, function (e) { return problem('Not saved: ' + e.message); });
     }
     add(page, [
-      h('h2', { text: 'When\'s your birthday?' }),
-      h('p', { class: 'lead', text: 'Optional. Tell TapDeck the day and it will have a little surprise for you.' }),
-      info.birthdays.length ? status('ok', 'Saved: ' + info.birthdays.map(function (b) {
-        var md = String(b.date).split('-');
-        return (b.name ? b.name + ', ' : '') + (+md[1]) + ' ' + (MONTHS[md[0] - 1] || '');
-      }).join(' · ') + '. You can add someone else below.') : null,
-      h('div', { class: 'row' }, h('label', { text: 'Name' }), h('div', { class: 'grow' }, name)),
-      h('div', { class: 'row' }, h('label', { text: 'Birthday' }), h('div', { class: 'grow', style: 'display:flex' }, day, h('span', { style: 'width:10px;flex:none' }), month)),
-      msg,
-      h('div', { class: 'note', text: 'No year needed. It stays on your own devices: TapDeck keeps it with your pages on this PC and doesn\'t send it to anyone. To change or remove it, open Settings > Christmas & birthdays on the deck.' })
+      h('h2', { text: 'Which days would you like a surprise on?' }),
+      h('p', { class: 'lead', text: 'Optional. On the days you tick, TapDeck opens something special on your phone or tablet, and it\'s gone when the day is over.' }),
+      grid, h('div', null, all), bdayMore, familyMore, msg,
+      h('div', { class: 'note', text: 'Names and dates stay on your own devices: TapDeck keeps them with your pages on this PC and doesn\'t send them to anyone. To change these later, open Settings > Special days on the deck.' })
     ]);
+    dates(); sync();
     nav(page, { skip: 'Skip', save: save });
   }
 

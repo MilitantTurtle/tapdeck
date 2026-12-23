@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0a0f24">
+<title>TapDeck special days</title>
+<!-- The special-day screens (New Year's Eve, Halloween, Bonfire Night...), one page for all of them. The scenes are in days.js.
+     TapDeck opens it in a frame as days.html?embed=1&day=newyear, with an optional #name=Mum (after the #, so the name isn't sent
+     anywhere). Plain ES5 for iOS 12. -->
+<style>
+  /* Dancing Script Bold, SIL Open Font License (birthday-font-OFL.txt), shared with the birthday screen */
+  @font-face { font-family: "TapDeck Birthday"; font-weight: 700; src: url(birthday-font.woff2) format("woff2"); }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; overflow: hidden; color: #fff3e2;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-user-select: none; user-select: none; touch-action: manipulation;
+  }
+  #scene { position: fixed; top: 0; left: 0; width: 100%; height: 100%; display: block; }
+  #title { position: fixed; left: 0; right: 0; top: 0; z-index: 3; text-align: center; pointer-events: none; }
+  #t1, #t2 { font-family: "TapDeck Birthday", "Snell Roundhand", "Segoe Script", "Dancing Script", "Brush Script MT", cursive; font-weight: 700;
+    line-height: 1.2; white-space: nowrap; text-shadow: 0 2px 12px rgba(0, 0, 0, .55); }
+  #when { margin-top: 2px; font-size: 14px; font-weight: 500; letter-spacing: 1.5px; opacity: .75; text-shadow: 0 1px 5px rgba(0, 0, 0, .5); }
+  #dimmer { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: #000; opacity: 0; pointer-events: none; z-index: 4;
+    -webkit-transition: opacity .45s ease; transition: opacity .45s ease; }
+  #hud { position: fixed; left: 0; right: 0; bottom: 18px; z-index: 10; text-align: center; padding: 0 8px; pointer-events: none;
+    -webkit-transition: opacity .45s ease; transition: opacity .45s ease; }
+  #hud.hidden { opacity: 0; }
+  .hud-bar { display: inline-block; max-width: 100%; white-space: nowrap; background: rgba(16, 14, 28, .86);
+    border: 1px solid rgba(255, 235, 210, .24); border-radius: 999px; padding: 6px 8px; pointer-events: auto; }
+  #hud.hidden .hud-bar { pointer-events: none; }
+  .btn { display: inline-block; vertical-align: middle; min-height: 42px; padding: 0 15px; margin: 0 2px; border: 1px solid transparent;
+    border-radius: 999px; background: transparent; color: rgba(255, 244, 230, .92); font: 500 14px -apple-system, "Segoe UI", Roboto, sans-serif;
+    cursor: pointer; outline: none; }
+  .btn.active { background: rgba(255, 200, 120, .26); border-color: rgba(255, 215, 160, .5); color: #fff; }
+  @media (max-width: 480px) { .btn { padding: 0 8px; font-size: 12px; margin: 0; } }
+</style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div id="title"><div id="t1"></div><div id="t2"></div><div id="when"></div></div>
+  <div id="dimmer"></div>
+  <div id="hud" class="hidden"><div class="hud-bar">
+    <button class="btn" id="btn-back" style="display:none">&larr; Back</button>
+    <button class="btn" id="btn-act"></button>
+    <button class="btn" id="btn-sound"></button>
+    <button class="btn" id="btn-dim">Dim: Off</button>
+  </div></div>
+<script>
+  // days.js with the same ?v= as this page, so an update brings both
+  document.write('<script src="days.js' + (/[?&]v=[\w.-]+/.exec(location.search) || ['']).toString().replace(/^&/, '?') + '"><\/script>');
+</script>
+</body>
+</html>
