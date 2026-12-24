@@ -264,6 +264,10 @@
   .yt-box input[type=text] { font-size: 14px; padding: 6px 9px; }
   .yt-box .yt-t { width: 88px; flex: none; margin-right: 8px; }
   .yt-box .yt-name { flex: 1; min-width: 140px; margin-right: 8px; }
+  .ex-list { max-height: 230px; overflow-y: auto; margin: 8px 0; -webkit-overflow-scrolling: touch; }
+  .ex-list label { display: flex; align-items: center; padding: 4px 2px; font-size: 14px; cursor: pointer; }
+  .ex-list input { flex: none; width: 17px; height: 17px; margin: 0 9px 0 0; }
+  .ex-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .drop {
     border: 2px dashed var(--line2); border-radius: 11px; padding: 13px; text-align: center;
     color: var(--mut); margin: 10px 0; background: rgba(255, 255, 255, .012);
@@ -418,7 +422,7 @@
           </div>
           <div class="card-body">
             <div id="snd-ctl"></div>
-            <div id="drop" class="drop">Drop sound files here, or <label class="upload"><button class="small" style="margin:0">choose files…</button><input type="file" id="file" multiple accept="audio/*,.wav,.mp3,.ogg,.opus,.flac,.m4a"></label></div>
+            <div id="drop" class="drop">Drop sound files or a zip of them here, or <label class="upload"><button class="small" style="margin:0">choose files…</button><input type="file" id="file" multiple accept="audio/*,.wav,.mp3,.ogg,.opus,.flac,.m4a,.zip"></label></div>
             <button type="button" id="snd-toggle" class="snd-toggle hidden"></button>
             <div id="sounds-hint" class="sort-hint hidden"></div>
             <div id="sounds"></div>

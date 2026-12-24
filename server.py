@@ -13,7 +13,9 @@ import logging.handlers
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -25,6 +27,7 @@ import dictate
 import layoutmerge
 import micfx
 import paths
+import soundpack
 import stream
 import winactions as wa
 from defaults import DEFAULT_CONFIG, DEFAULT_SETTINGS
@@ -705,6 +708,28 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(n) if n else b""
         return json.loads(raw or b"{}")
 
+    def body_file(self, limit):
+        """The request's body as an open temporary file (for uploads too big to keep in memory)."""
+        self.got_body = True
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > limit:
+            self.close_connection = True
+            raise ValueError("Too big (%d MB max)" % (limit // 1048576) if n > 0 else "Nothing was sent")
+        f = tempfile.TemporaryFile()
+        try:
+            while n:
+                part = self.rfile.read(min(n, 1024 * 1024))
+                if not part:
+                    self.close_connection = True
+                    raise ValueError("The upload stopped halfway")
+                f.write(part)
+                n -= len(part)
+            f.seek(0)
+            return f
+        except Exception:
+            f.close()
+            raise
+
     def err(self, code, msg):
         self.send(code, {"ok": False, "error": msg})
 
@@ -1045,7 +1070,8 @@ def _api_mic(self, method, ep, q=None):
         return self.send(200, {"ok": True, "msg": mic.play(self.body().get("file", ""))})
     if ep == "sounds/peaks" and method == "GET":
         f = ((q or {}).get("file") or [""])[0]
-        return self.send(200, mic.sound_peaks(f))
+        rate = ((q or {}).get("rate") or ["0"])[0]
+        return self.send(200, mic.sound_peaks(f, rate=int(rate) if rate.isdigit() else 0))
     if ep == "sounds/preview" and method == "POST":
         b = self.body()
         mic.preview_sound(b.get("file", ""), b.get("start"), b.get("end"))
@@ -1154,6 +1180,26 @@ def _api_mic(self, method, ep, q=None):
         r = mic.import_youtube(b.get("url", ""), b.get("name", ""), b.get("start"), b.get("end"))
         return self.send(200, {"ok": True, "file": r["file"], "name": r["name"],
                                "msg": "Added \"%s\" from YouTube" % r["name"], "sounds": mic.sounds()})
+    if ep == "sounds/export" and method == "POST":
+        r = soundpack.export(mic, self.body().get("files"))
+        if self.client_address[0].startswith(("127.", "::1", "::ffff:127.")):  # show it, ready to send
+            subprocess.Popen('explorer /select,"%s"' % r["path"])
+        n = r["count"]
+        msg = "Exported %d sound%s to %s" % (n, "" if n == 1 else "s", r["path"])
+        if r["failed"]:
+            msg += ". Couldn't read: " + ", ".join(r["failed"][:5])
+        return self.send(200, {"ok": True, "msg": msg, "count": n, "failed": r["failed"], "path": r["path"]})
+    if ep == "sounds/import" and method == "POST":
+        with self.body_file(soundpack.MAX_ZIP) as f:
+            r = soundpack.import_zip(mic, f)
+        n, k = len(r["added"]), r["skipped"]
+        msg = "Added %d sound%s" % (n, "" if n == 1 else "s") if n else "No new sounds"
+        if k:
+            msg += ", skipped %d you already have" % k
+        if r["failed"]:
+            msg += ". Couldn't add: " + ", ".join(r["failed"][:5])
+        return self.send(200, {"ok": True, "msg": msg, "added": r["added"], "skipped": k, "failed": r["failed"],
+                               "sounds": mic.sounds()})
     if ep == "sounds/folder" and method == "POST":
         os.startfile(mic.dir)
         return self.send(200, {"ok": True})

@@ -4,7 +4,7 @@ pycaw>=20240210
 # TapDeck Mic + soundboard (optional: without them those parts are switched off)
 numpy>=1.26
 sounddevice>=0.4.6
-soundfile>=0.12
+soundfile>=0.13
 imageio-ffmpeg>=0.5
 yt-dlp>=2025.1
 scipy>=1.10

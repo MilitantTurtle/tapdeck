@@ -37,7 +37,7 @@
       };
       x.onerror = function () { reject(new Error("Can't reach TapDeck")); };
       x.ontimeout = function () { reject(new Error('TapDeck took too long to answer')); };
-      x.send(body ? JSON.stringify(body) : null);
+      x.send(body instanceof Blob ? body : body ? JSON.stringify(body) : null);
     });
   }
   var toastT;
@@ -704,7 +704,7 @@
 
   // ------------------------------------------------------------------ soundboard
   function drawSoundCtl() {
-    var box = $('#snd-ctl'), ytBox, ytUrl;
+    var box = $('#snd-ctl'), ytBox, ytUrl, exBox;
     box.innerHTML = '';
     add(box, [
       slider('To Discord', S.soundsMic, 0, 200, 1, pct, set('soundsMic')),
@@ -744,7 +744,14 @@
         h('button', { class: 'small', text: 'Add from YouTube', title: 'Pull audio (or a short clip) from a YouTube link', onclick: function () {
           ytBox.className = ytBox.className.indexOf('hidden') >= 0 ? 'yt-box' : 'yt-box hidden';
           if (ytBox.className.indexOf('hidden') < 0) ytUrl.focus();
-        } })),
+        } }),
+        h('button', { class: 'small', text: 'Export to zip', title: 'Saves sounds, already trimmed, as a zip to share', onclick: function () {
+          if (exBox.className.indexOf('hidden') < 0) exBox.className = 'yt-box hidden';
+          else drawExport(exBox);
+        } }),
+        h('label', { class: 'upload' }, h('button', { class: 'small', text: 'Import zip', title: 'Adds the sounds in a zip that you don\'t have yet' }),
+          h('input', { type: 'file', accept: '.zip', onchange: function () { upload(this.files); this.value = ''; } }))),
+      (exBox = h('div', { class: 'yt-box hidden' })),
       (function () {
         ytUrl = h('input', { type: 'text', placeholder: 'Paste a YouTube link (youtube.com/watch?v=... or youtu.be/...)' });
         var ytName = h('input', { type: 'text', class: 'yt-name', placeholder: 'Name (optional — defaults to video title)' });
@@ -774,6 +781,41 @@
       })(),
       h('div', { class: 'note', text: 'Import from Discord: Discord keeps your favourites online, but every sound it plays is cached on this PC. Play or preview your favourites in Discord once, then press Import. Built-in sounds keep their names; server sounds come in as "Discord sound 1234": rename them below.' })
     ]);
+  }
+  // Pick the sounds to share; the PC writes the zip to its Downloads folder
+  function drawExport(box) {
+    var list = info.sounds || [], boxes = [], go, all;
+    if (!list.length) { toast('No sounds to export yet', true); return; }
+    function count() {
+      var n = boxes.filter(function (c) { return c.checked; }).length;
+      go.textContent = 'Export ' + n + (n === 1 ? ' sound' : ' sounds');
+      go.disabled = !n;
+      all.textContent = n === boxes.length ? 'Untick all' : 'Tick all';
+    }
+    all = h('button', { class: 'small', onclick: function () {
+      var on = boxes.some(function (c) { return !c.checked; });
+      boxes.forEach(function (c) { c.checked = on; });
+      count();
+    } });
+    go = h('button', { class: 'small primary', onclick: function () {
+      var files = boxes.filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+      go.disabled = true; go.textContent = 'Exporting…';
+      api('POST', 'sounds/export', { files: files }, 300000).then(function (r) {
+        box.className = 'yt-box hidden';
+        toast(r.msg, !!r.failed.length);
+      }, function (e) { count(); toast(e.message, true); });
+    } });
+    box.innerHTML = '';
+    add(box, [
+      h('div', { class: 'note', style: 'margin:0', text: 'Trimmed sounds (✂) are saved as just the trimmed part. The zip goes to this PC\'s Downloads folder.' }),
+      h('div', { class: 'ex-list' }, list.map(function (s) {
+        var c = h('input', { type: 'checkbox', value: s.file, checked: true, onchange: count });
+        boxes.push(c);
+        return h('label', null, c, h('span', { text: s.name + (s.trimmed ? ' ✂' : '') }));
+      })),
+      h('div', { class: 'trim-btns' }, go, all)]);
+    count();
+    box.className = 'yt-box';
   }
   var soundsCollapsed = false;
   try { soundsCollapsed = localStorage.getItem('td-sounds-collapsed') === '1'; } catch (e) { /* private mode */ }
@@ -823,12 +865,37 @@
     var box = h('div', { class: 'trim-box' }, h('div', { class: 'note', text: 'Loading waveform…' }));
     if (rowEl.nextSibling) rowEl.parentNode.insertBefore(box, rowEl.nextSibling);
     else rowEl.parentNode.appendChild(box);
-    api('GET', 'sounds/peaks?file=' + encodeURIComponent(s.file), null, 30000).then(function (d) {
+    api('GET', 'sounds/peaks?rate=100&file=' + encodeURIComponent(s.file), null, 30000).then(function (d) {
       if (openTrimFile !== s.file) return;
       var dur = Math.max(0.05, d.duration || 0.05), peaks = d.peaks || [];
       var tS = d.start !== null && d.start !== undefined ? Math.max(0, Math.min(dur - 0.05, +d.start)) : 0;
       var tE = d.end !== null && d.end !== undefined ? Math.max(tS + 0.05, Math.min(dur, +d.end)) : dur;
       var cvs = h('canvas');
+      // The part of the sound on screen (all of it until zoomed), and the handle moved last
+      var v0 = 0, v1 = dur, minSpan = Math.min(dur, 0.5), last = 's';
+      function zoomed() { return v1 - v0 < dur - 0.001; }
+      function setView(from, span) {
+        span = Math.max(minSpan, Math.min(dur, span));
+        v0 = Math.max(0, Math.min(dur - span, from)); v1 = v0 + span;
+        zOut.disabled = zAll.disabled = !zoomed();
+        zIn.disabled = span <= minSpan + 0.001;
+        drawWave();
+      }
+      // Zoom by f, keeping the time t at the same place on screen
+      function zoomAt(t, f) {
+        var was = v1 - v0, span = Math.max(minSpan, Math.min(dur, was / f));
+        setView(t - (t - v0) * span / was, span);
+      }
+      function zoomBtn(f) {
+        return function () {
+          var t = last === 's' ? tS : tE;
+          if (t < v0 || t > v1) setView(t - (v1 - v0) / 2, v1 - v0);
+          zoomAt(t, f);
+        };
+      }
+      var zOut = h('button', { class: 'small', text: '−', title: 'Zoom out', disabled: true, onclick: zoomBtn(0.5) });
+      var zIn = h('button', { class: 'small', text: '+', title: 'Zoom in on the handle you moved last (or Ctrl + mouse wheel on the waveform)', onclick: zoomBtn(2) });
+      var zAll = h('button', { class: 'small', text: 'Show all', title: 'Show the whole sound', disabled: true, onclick: function () { setView(0, dur); } });
       var inS = h('input', { type: 'text', title: 'Start time, like 1:05.50 or 65.5 (up and down arrows nudge it)' });
       var inE = h('input', { type: 'text', title: 'End time, like 1:05.50 or 65.5 (up and down arrows nudge it)' });
       var tinfo = h('span', { class: 'tinfo' });
@@ -856,6 +923,11 @@
       function tick() {
         raf = 0;
         if (play && playPos() >= play.to) play = null;
+        if (play && !drag) { // zoomed in: turn the page when the marker runs off the right side
+          var pos = playPos();
+          if (play.seen && pos > v1) setView(pos, v1 - v0);
+          play.seen = pos >= v0 && pos <= v1;
+        }
         drawWave();
         if (play) raf = requestAnimationFrame(tick);
       }
@@ -885,23 +957,27 @@
         var ctx = cvs.getContext('2d');
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, w, ch);
-        var x1 = (tS / dur) * w, x2 = (tE / dur) * w;
+        function xOf(t) { return (t - v0) / (v1 - v0) * w; }
+        var x1 = xOf(tS), x2 = xOf(tE), seeS = tS >= v0 && tS <= v1, seeE = tE >= v0 && tE <= v1;
         ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
         ctx.fillRect(x1, 0, Math.max(1, x2 - x1), ch);
-        var n = peaks.length || 1, bw = w / n;
-        for (var i = 0; i < n; i++) {
-          var bx = i * bw, frac = (i + 0.5) / n, inside = (frac * dur) >= tS && (frac * dur) <= tE;
-          var bh = Math.max(2, (peaks[i] / 100) * (ch - 14));
+        // One bar per 2 px at most: each shows the loudest of the k peaks it covers
+        var n = peaks.length || 1, pd = dur / n, k = Math.max(1, Math.ceil((v1 - v0) / pd / (w / 2))), bw = xOf(v0 + k * pd);
+        for (var i = Math.floor(v0 / pd / k) * k; i < n && i * pd < v1; i += k) {
+          var bx = xOf(i * pd), mid = (i + k / 2) * pd, inside = mid >= tS && mid <= tE, pk = 0;
+          for (var j = i; j < i + k && j < n; j++) if (peaks[j] > pk) pk = peaks[j];
+          var bh = Math.max(2, (pk / 100) * (ch - 14));
           ctx.fillStyle = inside ? '#38bdf8' : '#39414a';
           ctx.fillRect(bx, (ch - bh) / 2, Math.max(1, bw - 0.6), bh);
         }
         // Start handle (green) and End handle (amber)
-        ctx.fillStyle = '#22c55e';
-        ctx.fillRect(Math.max(0, x1 - 1.5), 0, 3, ch);
-        ctx.fillRect(Math.max(0, x1 - 5), 0, 10, 9);
-        ctx.fillStyle = '#fbbf24';
-        ctx.fillRect(Math.min(w - 3, x2 - 1.5), 0, 3, ch);
-        ctx.fillRect(Math.min(w - 10, x2 - 5), 0, 10, 9);
+        function grip(x, color) {
+          ctx.fillStyle = color;
+          ctx.fillRect(Math.max(0, Math.min(w - 3, x - 1.5)), 0, 3, ch);
+          ctx.fillRect(Math.max(0, Math.min(w - 10, x - 5)), 0, 10, 9);
+        }
+        if (seeS) grip(x1, '#22c55e');
+        if (seeE) grip(x2, '#fbbf24');
         // Their times, on the outer side of each handle where there's room
         ctx.font = '600 11px system-ui, sans-serif';
         ctx.textBaseline = 'middle';
@@ -912,38 +988,64 @@
         }
         var ts = clock(tS), te = clock(tE), sw_ = tagW(ts), ew = tagW(te);
         var sx = Math.max(0, x1 - sw_), ex = Math.min(w - ew, x2);
-        if (ex < sx + sw_ + 2) { if (sx < w / 2) ex = sx + sw_ + 2; else sx = ex - sw_ - 2; }
-        tag(ts, sx, ch - 15, '#22c55e');
-        tag(te, ex, ch - 15, '#fbbf24');
-        if (play) {
-          var pos = Math.min(playPos(), play.to), px = (pos / dur) * w, pt = clock(pos);
+        if (seeS && seeE && ex < sx + sw_ + 2) { if (sx < w / 2) ex = sx + sw_ + 2; else sx = ex - sw_ - 2; }
+        var ty = ch - (zoomed() ? 19 : 15);
+        if (seeS) tag(ts, sx, ty, '#22c55e');
+        if (seeE) tag(te, ex, ty, '#fbbf24');
+        if (zoomed()) { // which part of the sound is on screen
+          ctx.fillStyle = '#262c32'; ctx.fillRect(0, ch - 3, w, 3);
+          ctx.fillStyle = '#93a1ad'; ctx.fillRect(Math.min(w - 8, v0 / dur * w), ch - 3, Math.max(8, (v1 - v0) / dur * w), 3);
+        }
+        var pos = play ? Math.min(playPos(), play.to) : -1;
+        if (pos >= v0 && pos <= v1) {
+          var px = xOf(pos), pt = clock(pos);
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(Math.max(0, Math.min(w - 2, px - 1)), 0, 2, ch);
           tag(pt, Math.max(0, Math.min(w - tagW(pt), px - tagW(pt) / 2)), 0, '#ffffff');
         }
       }
-      var drag = null;
+      var drag = null, dragX = 0, edgeT = null;
       function clientX(ev) { return ev.touches && ev.touches.length ? ev.touches[0].clientX : ev.clientX; }
-      function posToTime(ev) {
+      function timeAt(x) {
         var r = cvs.getBoundingClientRect();
-        var f = Math.max(0, Math.min(1, (clientX(ev) - r.left) / Math.max(1, r.width)));
-        return f * dur;
+        return v0 + Math.max(0, Math.min(1, (x - r.left) / Math.max(1, r.width))) * (v1 - v0);
       }
+      function posToTime(ev) { return timeAt(clientX(ev)); }
       function startDrag(ev) {
         ev.preventDefault();
         var t = posToTime(ev);
-        drag = Math.abs(t - tS) <= Math.abs(t - tE) ? 's' : 'e';
+        drag = last = Math.abs(t - tS) <= Math.abs(t - tE) ? 's' : 'e';
         moveDrag(ev);
+        clearInterval(edgeT);
+        edgeT = setInterval(function () { // zoomed in and held at a side: keep going that way
+          var r = cvs.getBoundingClientRect(), by = dragX <= r.left + 6 ? -1 : dragX >= r.right - 6 ? 1 : 0;
+          if (!drag || !by || !zoomed()) return;
+          setView(v0 + by * (v1 - v0) * 0.03, v1 - v0);
+          moveTo(timeAt(dragX));
+        }, 50);
       }
       function moveDrag(ev) {
         if (!drag) return;
         if (ev.cancelable) ev.preventDefault();
-        var t = posToTime(ev);
+        dragX = clientX(ev);
+        moveTo(posToTime(ev));
+      }
+      function moveTo(t) {
         if (drag === 's') tS = Math.max(0, Math.min(tE - 0.05, t));
         else tE = Math.min(dur, Math.max(tS + 0.05, t));
         syncText(); drawWave();
       }
-      function endDrag() { if (drag) follow(drag); drag = null; }
+      function endDrag() { clearInterval(edgeT); if (drag) follow(drag); drag = null; }
+      cvs.addEventListener('wheel', function (ev) {
+        var unit = ev.deltaMode === 1 ? 33 : ev.deltaMode === 2 ? 300 : 1, dx = ev.deltaX * unit, dy = ev.deltaY * unit;
+        if (ev.ctrlKey || ev.metaKey) { // also a pinch on a touchpad
+          ev.preventDefault();
+          zoomAt(timeAt(ev.clientX), Math.exp(-Math.max(-300, Math.min(300, dy)) * 0.0025));
+        } else if (zoomed() && (ev.shiftKey || Math.abs(dx) > Math.abs(dy))) {
+          ev.preventDefault();
+          setView(v0 + (dx || dy) * 0.0015 * (v1 - v0), v1 - v0);
+        }
+      }, { passive: false });
       cvs.addEventListener('mousedown', startDrag);
       window.addEventListener('mousemove', moveDrag);
       window.addEventListener('mouseup', endDrag);
@@ -959,7 +1061,7 @@
         window.removeEventListener('touchend', endDrag);
         window.removeEventListener('touchcancel', endDrag);
         window.removeEventListener('resize', drawWave);
-        cancelAnimationFrame(raf); clearTimeout(replayT);
+        cancelAnimationFrame(raf); clearTimeout(replayT); clearInterval(edgeT);
         play = null; playSeq++;
       };
       trimLive = {
@@ -972,8 +1074,9 @@
         },
         levels: function (playing, asked) { if (play && asked > play.at && playing.indexOf(play.key) < 0) { play = null; drawWave(); } }
       };
-      function setS(v) { if (!isNaN(v)) { tS = Math.max(0, Math.min(tE - 0.05, v)); follow('s'); } syncText(); drawWave(); }
-      function setE(v) { if (!isNaN(v)) { tE = Math.min(dur, Math.max(tS + 0.05, v)); follow('e'); } syncText(); drawWave(); }
+      function show(t) { if (t < v0 || t > v1) setView(t - (v1 - v0) / 2, v1 - v0); } // bring it on screen
+      function setS(v) { if (!isNaN(v)) { tS = Math.max(0, Math.min(tE - 0.05, v)); last = 's'; follow('s'); show(tS); } syncText(); drawWave(); }
+      function setE(v) { if (!isNaN(v)) { tE = Math.min(dur, Math.max(tS + 0.05, v)); last = 'e'; follow('e'); show(tE); } syncText(); drawWave(); }
       function nudge(set, get) {
         return function (ev) {
           var by = ev.key === 'ArrowUp' ? 0.05 : ev.key === 'ArrowDown' ? -0.05 : 0;
@@ -990,9 +1093,9 @@
         h('div', { class: 'trim-ctl' },
           h('label', { text: 'Start' }), inS,
           h('label', { text: 'End' }), inE,
-          tinfo),
+          tinfo, h('span', { style: 'white-space:nowrap' }, zOut, ' ', zIn, ' ', zAll)),
         h('div', { class: 'trim-btns' },
-          h('button', { class: 'small', text: '▶ Preview (me only)', title: 'Plays only the selected part on your speakers (not sent to Discord)', onclick: function () { preview(tS, tE); } }),
+          h('button', { class: 'small', text: '▶ Preview (me only)', title: 'Plays only the selected part on your speakers (not sent to Discord)', onclick: function () { show(tS); preview(tS, tE); } }),
           h('button', { class: 'small', text: '■ Stop', onclick: function () { playSeq++; play = null; clearTimeout(replayT); drawWave(); api('POST', 'sounds/stop'); } }),
           h('button', { class: 'small primary', text: 'Save trim', onclick: function () {
             var full = tS <= 0.01 && tE >= dur - 0.01;
@@ -1013,7 +1116,7 @@
             }, function (e) { toast(e.message, true); });
           } }) : null,
           h('button', { class: 'small', text: 'Close', onclick: closeTrimmer })),
-        h('div', { class: 'note', style: 'margin:6px 0 0', text: 'Drag the green (start) and amber (end) handles on the waveform; the white line shows where it\'s playing. Move a handle during a preview and it plays the new part. Trimming is non-destructive — click Reset anytime to restore the full sound.' })
+        h('div', { class: 'note', style: 'margin:6px 0 0', text: 'Drag the green (start) and amber (end) handles on the waveform; the white line shows where it\'s playing. Move a handle during a preview and it plays the new part. Ctrl + mouse wheel zooms in and out, Shift + mouse wheel moves along. Trimming is non-destructive — click Reset anytime to restore the full sound.' })
       ]);
       syncText();
       setTimeout(drawWave, 0);
@@ -1146,16 +1249,26 @@
   function upload(files) {
     files = Array.prototype.slice.call(files || []);
     if (!files.length) return;
-    var done = 0, added = [];
+    var done = 0, added = [], zips = 0;
     function next() {
       if (!files.length) {
         if (added.length) {
           toast('Added ' + added.length + ' sound' + (added.length > 1 ? 's' : '') + '. Click "Sync Soundboard" to add keys.');
           load();
-        }
+        } else if (zips) load();
         return;
       }
       var f = files.shift();
+      if (/\.zip$/i.test(f.name)) {
+        if (f.size > 300 * 1024 * 1024) { toast(f.name + ' is too big (300 MB max)', true); next(); return; }
+        toast('Importing ' + f.name + '…');
+        api('POST', 'sounds/import', f, 600000).then(function (r) {
+          zips++;
+          toast(r.msg + (r.added.length ? '. Click "Sync Soundboard" to add keys.' : ''), !!r.failed.length);
+          if (files.length || added.length) setTimeout(next, 1500); else next();
+        }, function (e) { toast(f.name + ': ' + e.message, true); setTimeout(next, 1500); });
+        return;
+      }
       if (f.size > 30 * 1024 * 1024) { toast(f.name + ' is too big (30 MB max)', true); next(); return; }
       toast('Adding ' + f.name + '…');
       var rd = new FileReader();

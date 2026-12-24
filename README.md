@@ -126,6 +126,8 @@ driver create one, and TapDeck doesn't install drivers.
    [ffmpeg](https://ffmpeg.org) is on the PATH). **Import from Discord** copies soundboard sounds from the
    Discord app's cache on this PC (play or preview them in Discord first; built-in sounds keep their names).
    **Put new sounds on the deck** fills the Soundboard page.
+   **Export to zip** saves the sounds you pick, already trimmed, to your Downloads folder to share; they're ordinary
+   audio files, so they also play without TapDeck. **Import zip** (or dropping the zip in) adds only the ones you don't have.
 4. In Discord: User Settings > Voice & Video > Input Device: the cable's recording side (the mixer
    names it, e.g. "CABLE Output" or "TapDeck Mic").
 

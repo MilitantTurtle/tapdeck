@@ -1351,8 +1351,8 @@ class MicEngine:
             self.cache.pop(self.cache_order.pop(0), None)
         return data
 
-    def sound_peaks(self, f, bins=220):
-        """Return waveform peaks (0..100), full duration (s), and current trim bounds for the trimmer UI."""
+    def sound_peaks(self, f, bins=220, rate=0):
+        """Return waveform peaks (0..100; `rate` a second, at least `bins`), full duration (s), and current trim bounds for the trimmer UI."""
         if not HAVE:
             raise RuntimeError(WHY)
         p = os.path.join(self.dir, f)
@@ -1361,6 +1361,7 @@ class MicEngine:
         data = self._decode_raw(p)
         n = len(data)
         dur = n / float(RATE)
+        bins = max(bins, int(dur * min(rate, 100)))
         if n == 0:
             peaks = [0] * bins
         else:
