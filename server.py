@@ -583,6 +583,11 @@ MIME = {".html": "text/html; charset=utf-8", ".js": "application/javascript; cha
         ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"}
 
 
+def lang():
+    """TapDeck's own language, "en" or "de" (web/lang.js has the German); "" until someone picks one."""
+    return settings.get("lang") if settings.get("lang") in ("en", "de") else ""
+
+
 def web_version():
     m = 0
     for n in os.listdir(WEB):
@@ -738,7 +743,7 @@ class Handler(BaseHTTPRequestHandler):
         with open(path, "rb") as f:
             data = f.read()
         if path.endswith(".html"):
-            data = data.replace(b"{{v}}", web_version().encode())
+            data = data.replace(b"{{v}}", web_version().encode()).replace(b"{{lang}}", (lang() or "unset").encode())
         self.send(200, data, MIME.get(ext, "application/octet-stream"),
                   {"Cache-Control": cache} if cache else None)
 
@@ -907,6 +912,13 @@ class Handler(BaseHTTPRequestHandler):
                 ents.append(e)
             ents.sort(key=lambda e: (e["id"].split(".")[0], e["name"].lower()))
             return self.send(200, {"ok": True, "entities": ents})
+        if ep == "lang" and method == "PUT":
+            b = self.body()
+            if not isinstance(b, dict) or b.get("lang") not in ("en", "de"):
+                return self.err(400, "Unknown option")
+            settings["lang"] = b["lang"]
+            save_json(SETTINGS_PATH, settings, backup=True)
+            return self.send(200, {"ok": True, "lang": lang()})
         if ep == "settings" and method == "GET":
             aida = stats.raw_aida()
             return self.send(200, {"haUrl": settings.get("haUrl", ""), "haToken": bool(settings.get("haToken")),
@@ -1568,7 +1580,7 @@ def ha_brief(entity, s):
 
 
 def get_state(q):
-    out = {"t": time.time(), "rev": config_rev, "web": web_version()}
+    out = {"t": time.time(), "rev": config_rev, "web": web_version(), "lang": lang()}
     try:
         out["stats"] = stats.get()
     except Exception as e:

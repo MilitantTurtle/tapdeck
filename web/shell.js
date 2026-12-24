@@ -78,6 +78,7 @@
       if (tc) tc.setAttribute('content', d.color);
     }
     else if (d.td === 'offline' && current === 'pc' && canFallback()) show('ha');
+    else if (PC && fromPc && d.td === 'lang' && /^(en|de)$/.test(d.lang)) store('td-lang', d.lang); // for the PC-off deck
     // only the PC's deck may hand over the layout and the Home Assistant token
     else if (PC && fromPc && d.td === 'layout' && d.cfg) {
       store('td-layout', JSON.stringify(d.cfg));

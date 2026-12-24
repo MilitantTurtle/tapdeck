@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-lang="{{lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
@@ -327,6 +327,7 @@
         <div class="status" id="status">Loading…</div>
       </div>
       <div class="top-act">
+        <div class="seg compact" id="lang-seg" data-lang-switch title="TapDeck's language, on every device that uses it"></div>
         <button id="btn-fx" class="small">Effects: on</button>
         <div class="seg compact" id="layout-seg" title="Switch between side-by-side and single-column layout">
           <button type="button" data-layout="2" class="on">2 cols</button>
@@ -461,6 +462,7 @@
   </div>
   <div id="tour" class="hidden"></div>
   <div id="toast"></div>
+  <script src="/lang.js?v={{v}}"></script>
   <script src="/mixer.js?v={{v}}"></script>
 </body>
 </html>

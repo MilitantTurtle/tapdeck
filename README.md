@@ -221,6 +221,13 @@ the PC-off deck matches. Pictures uploaded as key icons live on the PC, so they 
   **Grid** gives the current page its own number of columns and rows (otherwise it uses Settings > Layout).
   In a key's editor, **Move** lets you tap another slot, on any page, to swap with it.
 
+### Language
+
+TapDeck speaks English and German. Switch with **English | Deutsch** at the top of the mixer, the launcher and the setup
+wizard, or in the deck's Settings. It applies to every device, and to the tray menu. Names you chose yourself (keys, pages,
+sounds) stay as they are, and the special day screens are in English. The German texts are in `web/lang.js`; a text that is
+missing there shows in English.
+
 ## Settings file
 `data/settings.json` is created on first run. Things you may want to change:
 
@@ -247,7 +254,7 @@ keep `allow` narrow.
 `web/setup.html` + `web/setup.js` (setup wizard), `build.ps1` + `packaging/` (exe and installer), `web/mixer.html` + `web/mixer.js` (the mixer),
 `stats.py` (AIDA64 shared memory/registry, fallback psutil + NVML), `appicons.py` (shell icons to
 PNG), `defaults.py` (first-run pages and settings), `web/index.html` + `web/shell.js` (the shell),
-`web/app.html` + `web/app.js` (the deck), `web/specialdays.js` (which days, and when), `web/days.html` + `web/days.js` (their screens), `make-ha-bundle.ps1` (PC-off mode files), `web/` (front-end, plain ES2017 for iOS 12
+`web/app.html` + `web/app.js` (the deck), `web/lang.js` (the German texts and the language switch), `web/specialdays.js` (which days, and when), `web/days.html` + `web/days.js` (their screens), `make-ha-bundle.ps1` (PC-off mode files), `web/` (front-end, plain ES2017 for iOS 12
 Safari: no `?.`, `??` or flex `gap`), `tools/make_icons.py` (home-screen icon).
 
 ## License

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-lang="{{lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
@@ -60,6 +60,9 @@
     display: inline-flex; align-items: center;
     -webkit-transition: background .12s, border-color .12s; transition: background .12s, border-color .12s;
   }
+  .lang { display: inline-flex; flex: none; border: 1px solid #39465a; border-radius: 9px; overflow: hidden; margin-left: 6px; }
+  .lang button { margin: 0; border: 0; background: transparent; color: #9fb0c3; padding: 6px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .lang button.on { background: var(--acc-bg); color: #fff; }
   .nav-btn:hover { background: #2c3643; border-color: #495668; }
   .nav-btn.primary { background: var(--acc-bg); border-color: var(--acc-bd); color: #fff; }
   .nav-btn.primary:hover { background: #127ba5; }
@@ -238,6 +241,7 @@
         <button type="button" class="tab" data-tab="setup">Setup</button>
       </div>
       <div class="nav-right">
+        <div class="lang" data-lang-switch title="TapDeck's language, on every device that uses it"></div>
         <button type="button" class="nav-btn hidden" id="nav-mic" title="Toggle TapDeck Mic on/off"><span class="dot"></span><span id="nav-mic-lbl">Mic</span></button>
         <button type="button" class="nav-btn primary hidden" id="nav-upd"></button>
         <button type="button" class="nav-btn" id="nav-browser" title="Open the current view in your default web browser">↗ Browser</button>
@@ -278,6 +282,7 @@
     </div>
   </div>
   <div id="toast"></div>
+  <script src="/lang.js?v={{v}}"></script>
   <script src="/launcher.js?v={{v}}"></script>
 </body>
 </html>

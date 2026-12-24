@@ -633,6 +633,7 @@
       var kind = b.live && b.live !== 'auto' ? b.live : autoLive(b);
       var sub = $('.sub', el);
       var txt = kind === 'none' ? '' : liveText(kind, b);
+      if (window.TD_LANG) txt = TD_LANG.t(txt, 'key'); // here, not by its watcher, which would make every poll write it again
       if (sub && sub.textContent !== txt) sub.textContent = txt;
       var st = keyState(b);
       var on = st === 'on' || st === 'alert', na = st === 'na';
@@ -713,6 +714,7 @@
       setOnline(true);
       // TapDeck itself was updated: load the new code (an iPad home-screen app never reloads by itself)
       if (s.web && WEB_V && s.web !== WEB_V && !busyEditing()) offerUpdate(s.web);
+      if (s.lang && window.TD_LANG && !busyEditing() && !saverOpen && !cam) TD_LANG.follow(s.lang);
       if (s.rev && cfgRev && s.rev !== cfgRev && !busyEditing() && !sliding()) return reloadConfig();
       dictateNews(s.dictate);
       syncMonitorSleep(s.monitorsOn);
@@ -1024,6 +1026,7 @@
     s.value = value;
     return s;
   }
+  function named(el) { el.setAttribute('translate', 'no'); return el; } // holds names people chose: lang.js leaves them alone
   function row(label, ctl) { return h('div', { class: 'row' }, h('label', { text: label }), h('div', { class: 'grow' }, ctl)); }
   function sec(title) { var s = h('div', { class: 'sec' }, h('h3', { text: title })); for (var i = 1; i < arguments.length; i++) add(s, arguments[i]); return s; }
 
@@ -1138,7 +1141,7 @@
           h('div', { class: 'note', text: 'Opens the offline Christmas screensaver right inside TapDeck (works on iPad iOS 12, Fire tablets, and even when the PC is off). Tap the screensaver and press ← Back to return.' })
         ]);
       } else if (a.type === 'page') {
-        add(actionBox, row('Page', select(cfg.pages.map(function (p) { return [p.id, p.name]; }), a.page, function (v) { a.page = v; })));
+        add(actionBox, row('Page', named(select(cfg.pages.map(function (p) { return [p.id, p.name]; }), a.page, function (v) { a.page = v; }))));
       }
     }
     function buildLaunch(a) {
@@ -1154,7 +1157,7 @@
         (appsCache || []).forEach(function (ap) {
           if (n >= 80 || (q && ap.name.toLowerCase().indexOf(q) < 0)) return;
           n++;
-          list.appendChild(h('div', { class: 'it' + (a.target === ap.target ? ' on' : ''), text: ap.name, onclick: function () {
+          list.appendChild(h('div', { translate: 'no', class: 'it' + (a.target === ap.target ? ' on' : ''), text: ap.name, onclick: function () {
             a.target = ap.target; path.value = ap.target;
             labelIn.value = ap.name; b.label = ap.name;
             fill(); refreshPreview(); grabAppIcon(a.target);
@@ -1173,7 +1176,7 @@
       function fill(snds) {
         list.innerHTML = '';
         snds.forEach(function (sd) {
-          list.appendChild(h('div', { class: 'it' + (a.file === sd.file ? ' on' : ''), onclick: function () {
+          list.appendChild(h('div', { translate: 'no', class: 'it' + (a.file === sd.file ? ' on' : ''), onclick: function () {
             a.file = sd.file;
             if (!labelIn.value || isNew) { labelIn.value = sd.name; b.label = sd.name; }
             fill(snds); refreshPreview();
@@ -1201,7 +1204,7 @@
           if (p && p.emoji && (!b.icon || b.icon.type !== 'img')) b.icon = { type: 'emoji', value: p.emoji };
           refreshPreview(); buildIcon();
         }
-        add(holder, row('Preset', select(ps.map(function (p) { return [p.id, (p.emoji ? p.emoji + '  ' : '') + p.name]; }), a.preset || ps[0].id, pick)));
+        add(holder, row('Preset', named(select(ps.map(function (p) { return [p.id, (p.emoji ? p.emoji + '  ' : '') + p.name]; }), a.preset || ps[0].id, pick))));
         if (isNew || !a.preset) pick(a.preset || ps[0].id);
       }, function (e) { holder.innerHTML = ''; add(holder, h('div', { class: 'empty', text: e.message })); });
     }
@@ -1326,7 +1329,7 @@
         (haCache || []).forEach(function (e) {
           if (n >= 120 || (q && (e.name + ' ' + e.id).toLowerCase().indexOf(q) < 0)) return;
           n++;
-          list.appendChild(h('div', { class: 'it' + (a.entity === e.id ? ' on' : ''), onclick: function () {
+          list.appendChild(h('div', { translate: 'no', class: 'it' + (a.entity === e.id ? ' on' : ''), onclick: function () {
             a.entity = e.id; cur.textContent = 'Selected: ' + e.id;
             var dom = e.id.split('.')[0];
             var info = INFO_DOMAINS.indexOf(dom) >= 0;
@@ -1685,6 +1688,7 @@
     }
 
     var body = [
+      window.TD_LANG ? sec('Language', TD_LANG.switcher(), h('div', { class: 'note', text: 'TapDeck\'s language, on every device that uses it. Names you chose yourself stay as they are.' })) : null,
       sec('Background', themes, customBox),
       sec('Accent colour', accents),
       sec('Key style', seg([['metal', 'Metal'], ['glass', 'Glass'], ['solid', 'Solid']], t.buttonStyle || 'metal', function (v) { t.buttonStyle = v; changed(); })),

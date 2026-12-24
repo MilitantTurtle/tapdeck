@@ -44,6 +44,46 @@ ERROR_ALREADY_EXISTS = 183
 WAIT_TIMEOUT = 0x102
 
 
+GERMAN = {  # the tray's own texts; the pages have theirs in web/lang.js
+    "Open TapDeck Launcher": "TapDeck Launcher öffnen",
+    "Update to v%s...": "Auf v%s aktualisieren...",
+    "Updating...": "Aktualisiert...",
+    "Check for updates...": "Nach Updates suchen...",
+    "Start with Windows": "Mit Windows starten",
+    "Restart": "Neu starten",
+    "Quit TapDeck": "TapDeck beenden",
+    "That didn't work: %s": "Das ging nicht: %s",
+    "Won't start with Windows any more.": "Startet nicht mehr mit Windows.",
+    "Will start when you sign in.": "Startet, wenn du dich anmeldest.",
+    "Updating TapDeck": "TapDeck wird aktualisiert",
+    "Update in progress…": "Das Update läuft…",
+    "Checking for updates…": "Sucht nach Updates…",
+    "Update check failed": "Update-Suche fehlgeschlagen",
+    "Couldn't reach GitHub.": "GitHub ist nicht erreichbar.",
+    "TapDeck is up to date.": "TapDeck ist aktuell.",
+    "TapDeck update": "TapDeck-Update",
+    "TapDeck update failed": "TapDeck-Update fehlgeschlagen",
+    "Update failed": "Update fehlgeschlagen",
+    "Downloading v%s… TapDeck will restart automatically.": "Lädt v%s… TapDeck startet automatisch neu.",
+    "TapDeck v%s is available": "TapDeck v%s ist verfügbar",
+    "Right-click the TapDeck tray icon and choose Update to v%s.":
+        "Klicke mit der rechten Maustaste auf das TapDeck-Symbol und wähle „Auf v%s aktualisieren“.",
+    "TapDeck v%s is available (you have v%s).\n\nOpen the GitHub release page?":
+        "TapDeck v%s ist verfügbar (du hast v%s).\n\nDie GitHub-Seite dieser Version öffnen?",
+    "TapDeck v%s is available (you have v%s).\n\nDownload and install it now? "
+    "TapDeck will restart automatically and keep all your settings and sounds.":
+        "TapDeck v%s ist verfügbar (du hast v%s).\n\nJetzt herunterladen und installieren? "
+        "TapDeck startet automatisch neu und behält alle Einstellungen und Sounds.",
+}
+
+
+def tr(text):
+    """The text in the language picked for TapDeck."""
+    server = sys.modules.get("server")
+    settings = getattr(server, "settings", None) or {}
+    return GERMAN.get(text, text) if settings.get("lang") == "de" else text
+
+
 class WNDCLASSW(ctypes.Structure):
     _fields_ = [("style", wt.UINT), ("lpfnWndProc", WNDPROC), ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
                 ("hInstance", wt.HINSTANCE), ("hIcon", wt.HICON), ("hCursor", wt.HANDLE), ("hbrBackground", wt.HBRUSH),
@@ -197,23 +237,23 @@ class Tray:
 
     def menu(self):
         m = user32.CreatePopupMenu()
-        user32.AppendMenuW(m, MF_STRING, self.ID_LAUNCHER, "Open TapDeck Launcher")
+        user32.AppendMenuW(m, MF_STRING, self.ID_LAUNCHER, tr("Open TapDeck Launcher"))
         user32.SetMenuDefaultItem(m, self.ID_LAUNCHER, 0)
         user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
         upd = self.updater()
         ust = upd.info() if upd else {}
         if ust.get("state") == "available" and ust.get("latest"):
-            upd_label = "Update to v%s..." % ust["latest"]
+            upd_label = tr("Update to v%s...") % ust["latest"]
         elif ust.get("state") in ("downloading", "verifying", "installing"):
-            upd_label = ust.get("msg") or "Updating..."
+            upd_label = tr("Updating...")
         else:
-            upd_label = "Check for updates..."
+            upd_label = tr("Check for updates...")
         user32.AppendMenuW(m, MF_STRING, self.ID_UPDATE, upd_label)
         user32.AppendMenuW(m, MF_STRING | (MF_CHECKED if startup.is_on() else 0), self.ID_STARTUP,
-                           "Start with Windows")
+                           tr("Start with Windows"))
         user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
-        user32.AppendMenuW(m, MF_STRING, self.ID_RESTART, "Restart")
-        user32.AppendMenuW(m, MF_STRING, self.ID_QUIT, "Quit TapDeck")
+        user32.AppendMenuW(m, MF_STRING, self.ID_RESTART, tr("Restart"))
+        user32.AppendMenuW(m, MF_STRING, self.ID_QUIT, tr("Quit TapDeck"))
         pt = POINT()
         user32.GetCursorPos(ctypes.byref(pt))
         user32.SetForegroundWindow(self.hwnd)  # so the menu closes when clicking elsewhere
@@ -224,7 +264,7 @@ class Tray:
             try:
                 self.command(cmd)
             except Exception as e:  # an exception in a window callback would otherwise vanish
-                self.notify("TapDeck", "That didn't work: %s" % e)
+                self.notify("TapDeck", tr("That didn't work: %s") % e)
 
     @staticmethod
     def updater():
@@ -250,7 +290,7 @@ class Tray:
         elif cmd == self.ID_STARTUP:
             on = startup.is_on()
             threading.Thread(target=startup.set_on, args=(not on,), daemon=True).start()
-            self.notify("TapDeck", "Won't start with Windows any more." if on else "Will start when you sign in.")
+            self.notify("TapDeck", tr("Won't start with Windows any more." if on else "Will start when you sign in."))
         elif cmd == self.ID_RESTART:
             subprocess.Popen(paths.launch_command() + ["--restarted"], cwd=ROOT,
                              creationflags=DETACHED_PROCESS, close_fds=True)
@@ -264,42 +304,42 @@ class Tray:
             return
         st = upd.info()
         if st["state"] in ("downloading", "verifying", "installing"):
-            self.notify("Updating TapDeck", st.get("msg") or "Update in progress…")
+            self.notify(tr("Updating TapDeck"), tr("Update in progress…"))
             return
         if st["state"] != "available":
-            self.notify("TapDeck", "Checking for updates…")
+            self.notify("TapDeck", tr("Checking for updates…"))
             st = upd.check(force=True)
         if st["state"] == "error":
-            self.notify("Update check failed", st.get("msg") or "Couldn't reach GitHub.")
+            self.notify(tr("Update check failed"), st.get("msg") or tr("Couldn't reach GitHub."))
             return
         if st["state"] != "available":
-            self.notify("TapDeck", st.get("msg") or "TapDeck is up to date.")
+            self.notify("TapDeck", tr("TapDeck is up to date."))
             return
         if not paths.FROZEN:
             ans = message_box(
-                "TapDeck v%s is available (you have v%s).\n\nOpen the GitHub release page?"
+                tr("TapDeck v%s is available (you have v%s).\n\nOpen the GitHub release page?")
                 % (st["latest"], st["current"]),
-                "TapDeck update", MB_YESNO | MB_ICONINFO,
+                tr("TapDeck update"), MB_YESNO | MB_ICONINFO,
             )
             if ans == IDYES:
                 webbrowser.open(st["url"])
             return
         ans = message_box(
-            "TapDeck v%s is available (you have v%s).\n\nDownload and install it now? "
-            "TapDeck will restart automatically and keep all your settings and sounds."
+            tr("TapDeck v%s is available (you have v%s).\n\nDownload and install it now? "
+               "TapDeck will restart automatically and keep all your settings and sounds.")
             % (st["latest"], st["current"]),
-            "TapDeck update", MB_YESNO | MB_ICONINFO,
+            tr("TapDeck update"), MB_YESNO | MB_ICONINFO,
         )
         if ans != IDYES:
             return
         try:
             upd.start_install(
                 on_quit=self.request_quit,
-                on_error=lambda msg: self.notify("TapDeck update failed", msg),
+                on_error=lambda msg: self.notify(tr("TapDeck update failed"), msg),
             )
-            self.notify("Updating TapDeck", "Downloading v%s… TapDeck will restart automatically." % st["latest"])
+            self.notify(tr("Updating TapDeck"), tr("Downloading v%s… TapDeck will restart automatically.") % st["latest"])
         except Exception as e:
-            self.notify("Update failed", str(e))
+            self.notify(tr("Update failed"), str(e))
 
     def request_quit(self):
         """Thread-safe quit: posts WM_APP_QUIT so DestroyWindow runs on the window's owning thread."""
@@ -427,8 +467,8 @@ def main():
     server.ON_QUIT = tray.request_quit
     def _on_update(st):
         if paths.FROZEN:
-            tray.notify("TapDeck v%s is available" % st["latest"],
-                        "Right-click the TapDeck tray icon and choose Update to v%s." % st["latest"])
+            tray.notify(tr("TapDeck v%s is available") % st["latest"],
+                        tr("Right-click the TapDeck tray icon and choose Update to v%s.") % st["latest"])
     server._updater().start_background(on_available=_on_update)
     if not server.settings.get("setupDone") or server.settings.get("setupResume"):  # first run or resuming after restart
         tray.open_launcher("setup")

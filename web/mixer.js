@@ -275,9 +275,10 @@
     });
   })();
 
-  function setMeta(id, text, on) {
+  function setMeta(id, text, on, named) { // named = it's a name someone chose, not to be translated
     var el = $('#' + id);
     if (!el) return;
+    el.setAttribute('translate', named ? 'no' : 'yes');
     el.textContent = text || '';
     el.className = 'card-meta' + (on ? ' on' : '');
   }
@@ -287,7 +288,7 @@
     setMeta('meta-levels', st.on ? 'Live' : 'Off', !!st.on);
     var mps = info.micPresets || [], curMp = info.micPreset || '';
     var mpObj = mps.filter(function (p) { return p.id === curMp; })[0];
-    setMeta('meta-mpresets', mpObj ? ((mpObj.emoji ? mpObj.emoji + ' ' : '') + mpObj.name) : (mps.length ? mps.length + ' saved' : ''), !!mpObj);
+    setMeta('meta-mpresets', mpObj ? ((mpObj.emoji ? mpObj.emoji + ' ' : '') + mpObj.name) : (mps.length ? mps.length + ' saved' : ''), !!mpObj, !!mpObj);
     setMeta('meta-mon', S.monitor && S.monitor.on ? ('On · ' + Math.round(S.monitor.vol) + '%') : 'Off', !!(S.monitor && S.monitor.on));
     var c = S.clean || {}, cn = (c.denoise ? 1 : 0) + (c.notch ? 1 : 0) + (c.lowCut ? 1 : 0) + (c.highCut ? 1 : 0);
     setMeta('meta-clean', cn ? (cn + ' on') : 'Off', cn > 0);
@@ -295,7 +296,7 @@
     var sc = (info.sounds || []).length;
     setMeta('meta-sounds', sc ? (sc + (sc === 1 ? ' sound' : ' sounds')) : 'Empty', false);
     var v = S.voice || {}, vObj = (info.voices || []).filter(function (x) { return x.id === v.preset; })[0];
-    setMeta('meta-voice', v.on && vObj ? (vObj.emoji + ' ' + vObj.name) : 'Normal', !!v.on);
+    setMeta('meta-voice', v.on && vObj ? (vObj.emoji + ' ' + vObj.name) : 'Normal', !!v.on, !!(v.on && vObj && vObj.custom));
     var cab = cableNow();
     setMeta('meta-devs', cab ? short(cab) : 'No cable', !!cab);
   }
@@ -399,7 +400,7 @@
     var chips = h('div', { class: 'chips' });
     list.forEach(function (p) {
       add(chips, h('span', { class: 'notch', style: 'padding:0;margin:0 6px 6px 0;border-radius:8px' },
-        h('button', { class: 'small vbtn' + (p.id === cur ? ' on' : ''), style: 'margin:0;border:0', text: (p.emoji ? p.emoji + ' ' : '') + p.name, onclick: function () {
+        h('button', { translate: 'no', class: 'small vbtn' + (p.id === cur ? ' on' : ''), style: 'margin:0;border:0', text: (p.emoji ? p.emoji + ' ' : '') + p.name, onclick: function () {
           api('POST', 'mic/presetapply', { id: p.id }).then(function (r) { info = r; S = r.settings; redrawMic(); drawMicPresets(); toast(r.msg); },
             function (e) { toast(e.message, true); });
         } }),
@@ -523,7 +524,7 @@
       var on = x.id === 'off' ? !v.on : v.on && v.preset === x.id;
       if (x.custom) {
         add(chips, h('span', { class: 'notch', style: 'padding:0;margin:0 6px 6px 0;border-radius:8px' },
-          h('button', { class: 'small vbtn' + (on ? ' on' : ''), style: 'margin:0;border:0', text: x.emoji + ' ' + x.name, onclick: function () { pickVoice(x); } }),
+          h('button', { translate: 'no', class: 'small vbtn' + (on ? ' on' : ''), style: 'margin:0;border:0', text: x.emoji + ' ' + x.name, onclick: function () { pickVoice(x); } }),
           h('button', { text: '×', title: 'Delete this preset', onclick: function () {
             if (!confirm('Delete your preset "' + x.name + '"? (Its deck keys go too.)')) return;
             api('POST', 'mic/voicedelete', { id: x.id }).then(function (r) { info = r; S = r.settings; drawVoice(); toast('Deleted'); }, function (e) { toast(e.message, true); });
@@ -811,7 +812,7 @@
       h('div', { class: 'ex-list' }, list.map(function (s) {
         var c = h('input', { type: 'checkbox', value: s.file, checked: true, onchange: count });
         boxes.push(c);
-        return h('label', null, c, h('span', { text: s.name + (s.trimmed ? ' ✂' : '') }));
+        return h('label', null, c, h('span', { translate: 'no', text: s.name + (s.trimmed ? ' ✂' : '') }));
       })),
       h('div', { class: 'trim-btns' }, go, all)]);
     count();
