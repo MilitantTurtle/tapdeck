@@ -102,7 +102,7 @@ def export(mic, files=None, folder=None):
                     raw, ext = _read(p), os.path.splitext(s["file"])[1].lower()
                     ids = [_sid(raw, s["start"], s["end"])]
                     if s["trimmed"]:
-                        cut = mic._slice_audio(mic._decode_raw(p), s["start"], s["end"])
+                        cut = mic._decode_cut(p, s["start"], s["end"])
                         if not len(cut):
                             raise ValueError("the trimmed part is empty")
                         raw, ext = _mp3(cut), ".mp3"
@@ -141,7 +141,7 @@ def _is_audio(raw):
     try:
         inf = micfx.sf.info(io.BytesIO(raw))
         # a tiny file can claim to be hours of many-channel sound
-        return inf.channels <= 2 or inf.frames * inf.channels <= 2 * micfx.MAX_SOUND_S * 192000
+        return inf.channels <= 2 or inf.frames * inf.channels <= 2 * 180 * 192000
     except Exception:
         return ok
 

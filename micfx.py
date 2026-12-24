@@ -46,8 +46,8 @@ CHUNK = 48             # detectors run every 1 ms
 DT = CHUNK / RATE
 SOUND_EXT = (".wav", ".mp3", ".ogg", ".oga", ".opus", ".flac", ".aif", ".aiff", ".m4a", ".aac", ".webm", ".wma")
 WIN_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % i for i in range(1, 10)} | {"LPT%d" % i for i in range(1, 10)}
-MAX_SOUND_S = 180      # longer files are cut (they're kept decoded in memory)
-CACHE_FRAMES = RATE * 60 * 10
+MAX_SOUND_S = 600      # longer files are cut (what's played is kept decoded in memory: 23 MB a minute)
+CACHE_FRAMES = RATE * 60 * 12  # all sounds together
 CREATE_NO_WINDOW = 0x08000000
 
 DEFAULTS = {
@@ -1281,57 +1281,99 @@ class MicEngine:
             out[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
         return out
 
-    @staticmethod
-    def _slice_audio(data, start_s=None, end_s=None):
-        """Slice float32 stereo audio to [start_s, end_s] seconds with 2 ms edge fades to prevent clicks."""
-        n = len(data)
-        if not n:
-            return data
-        s_idx = max(0, min(n, int(round(float(start_s) * RATE)))) if start_s is not None else 0
-        e_idx = max(0, min(n, int(round(float(end_s) * RATE)))) if end_s is not None else n
-        if e_idx <= s_idx:
-            return data[:0]
-        if s_idx == 0 and e_idx == n:
-            return data
-        out = np.ascontiguousarray(data[s_idx:e_idx].copy())
-        fade = min(len(out) // 2, int(0.002 * RATE))
-        if fade > 1:
-            if s_idx > 0:
-                out[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
-            if e_idx < n:
-                out[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)[:, None]
-        return out
+    def _decode_raw(self, path, start=None, end=None):
+        """Decode an audio file, or only start..end seconds of it, into a 48 kHz stereo float32 array.
 
-    def _decode_raw(self, path):
-        """Decode an audio file into a 48 kHz stereo float32 array without trimming."""
+        Works through the file in 10 s pieces, so a short part of a long file never needs memory for all of it.
+        """
+        first = int(round(max(0.0, float(start or 0)) * RATE))
+        last = MAX_SOUND_S * RATE if end is None else min(MAX_SOUND_S * RATE, int(round(float(end) * RATE)))
+        if last <= first:
+            return np.zeros((0, 2), np.float32)
         try:
-            data, sr = sf.read(path, dtype="float32", always_2d=True, frames=MAX_SOUND_S * 192000)
+            with sf.SoundFile(path) as fh:
+                return self._read_part(fh, first, last)
         except Exception as e:
             ff = self._ffmpeg()
             if not ff:
                 raise RuntimeError("Can't read %s (%s). Use wav, mp3, ogg or flac, or install ffmpeg"
                                    % (os.path.basename(path), e))
-            r = subprocess.run([ff, "-v", "error", "-i", path, "-t", str(MAX_SOUND_S), "-f", "f32le", "-ac", "2",
-                                "-ar", str(RATE), "-"], capture_output=True, timeout=60, creationflags=CREATE_NO_WINDOW)
-            if r.returncode or not r.stdout:
+            # -ss after -i: slower than before it, but exact
+            r = subprocess.run([ff, "-v", "error", "-i", path, "-ss", "%.6f" % (first / RATE),
+                                "-t", "%.6f" % ((last - first) / RATE), "-f", "f32le", "-ac", "2",
+                                "-ar", str(RATE), "-"], capture_output=True, timeout=120, creationflags=CREATE_NO_WINDOW)
+            if r.returncode or not (r.stdout or first):
                 raise RuntimeError("ffmpeg couldn't read %s" % os.path.basename(path))
-            return np.frombuffer(r.stdout, np.float32).reshape(-1, 2).copy()
-        if data.shape[1] == 1:
-            data = np.repeat(data, 2, axis=1)
-        elif data.shape[1] > 2:
-            data = data[:, :2]
-        if sr != RATE and len(data):
-            n = int(round(len(data) * RATE / sr))
-            src = np.arange(len(data))
-            t = np.linspace(0, len(data) - 1, n)
-            data = np.stack([np.interp(t, src, data[:, c]) for c in range(2)], axis=1).astype(np.float32)
-        return np.ascontiguousarray(data[:MAX_SOUND_S * RATE])
+            return np.frombuffer(r.stdout, np.float32).reshape(-1, 2)
+
+    @staticmethod
+    def _read_part(fh, first, last):
+        """Frames first..last (counted at 48 kHz) of an open sound file."""
+        step = fh.samplerate / float(RATE)
+        last = min(last, int(round(fh.frames / step)))
+        if last <= first:
+            return np.zeros((0, 2), np.float32)
+        out = np.empty((last - first, 2), np.float32)
+        at = int(first * step)  # the source frame buf starts at
+        if fh.format == "MP3":
+            # Seeking in a variable bitrate MP3 lands in the wrong place, and soundfile also seeks after every read
+            # unless it thinks it can't. So read straight through, up to the part that's wanted.
+            fh.seekable = lambda: False
+            skip = at
+            while skip:
+                got = len(fh.read(min(skip, 10 * fh.samplerate), dtype="float32", always_2d=True))
+                if not got:
+                    return out[:0]
+                skip -= got
+        else:
+            fh.seek(at)
+        buf, done, eof = np.zeros((0, 2), np.float32), 0, False
+        while done < len(out):
+            n = min(10 * RATE, len(out) - done)
+            pos = (np.arange(n) + first + done) * step  # where these frames are in the source
+            need = int(pos[-1]) + 2
+            while not eof and at + len(buf) < need:
+                part = fh.read(need - at - len(buf), dtype="float32", always_2d=True)
+                eof = not len(part)
+                if not eof:
+                    part = np.repeat(part, 2, axis=1) if part.shape[1] == 1 else part[:, :2]
+                    buf = np.concatenate([buf, part])
+            if eof:  # the file is shorter than it said
+                n = int(np.count_nonzero(pos < at + len(buf)))
+                if not n:
+                    break
+                pos = pos[:n]
+            if step == 1:
+                out[done:done + n] = buf[:n]
+            else:
+                src = np.arange(at, at + len(buf))
+                for c in range(2):
+                    out[done:done + n, c] = np.interp(pos, src, buf[:, c])
+            done += n
+            keep = min(len(buf), int((first + done) * step) - at)
+            buf, at = buf[keep:].copy(), at + keep
+            if eof:
+                break
+        return out if done == len(out) else out[:done].copy()
+
+    def _decode_cut(self, path, start=None, end=None):
+        """Only start..end of a file (None = from the beginning / to the end), with 2 ms fades where it was cut."""
+        data = self._decode_raw(path, start, end)
+        fade = min(len(data) // 2, int(0.002 * RATE))
+        if fade > 1 and (start or end is not None):
+            if not data.flags.writeable:
+                data = data.copy()
+            if start:
+                data[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
+            if end is not None:
+                data[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)[:, None]
+        return data
 
     def _decode(self, path, name=None):
-        data = self._decode_raw(path)
         m = (self.s["sounds"].get(name) or {}) if name else {}
         if m.get("start") is not None or m.get("end") is not None:
-            return self._slice_audio(data, m.get("start"), m.get("end"))
+            return self._decode_cut(path, m.get("start"), m.get("end"))
+        data = self._decode_raw(path)
         return self._trim_start(data) if self.s.get("trimSilence") else data
 
     def _get(self, f):
@@ -1365,11 +1407,9 @@ class MicEngine:
         if n == 0:
             peaks = [0] * bins
         else:
-            mono = np.max(np.abs(data), axis=1)
-            idx = np.linspace(0, n, bins + 1, dtype=int)
-            raw = [float(mono[idx[i]:max(idx[i] + 1, idx[i + 1])].max()) for i in range(bins)]
-            mx = max(raw) or 1.0
-            peaks = [int(round(v / mx * 100)) for v in raw]
+            idx = np.linspace(0, n, bins + 1, dtype=int)[:-1]
+            raw = np.maximum(np.maximum.reduceat(data, idx).max(axis=1), -np.minimum.reduceat(data, idx).min(axis=1))
+            peaks = np.rint(raw / (float(raw.max()) or 1.0) * 100).astype(int).tolist()
         m = self.s["sounds"].get(f) or {}
         return {"file": f, "duration": round(dur, 3), "peaks": peaks,
                 "start": m.get("start"), "end": m.get("end")}
@@ -1381,10 +1421,9 @@ class MicEngine:
         p = os.path.join(self.dir, f)
         if os.path.basename(f) != f or not os.path.isfile(p):
             raise RuntimeError("No sound called %s" % f)
-        data = self._decode_raw(p)
         s_val = float(start) if start is not None and str(start).strip() != "" else None
         e_val = float(end) if end is not None and str(end).strip() != "" else None
-        clipped = self._slice_audio(data, s_val, e_val)
+        clipped = self._decode_cut(p, s_val, e_val)
         if not len(clipped):
             raise ValueError("Selected trim range is empty")
         self.mix_local.stop("__preview__")
