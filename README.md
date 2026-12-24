@@ -129,6 +129,9 @@ driver create one, and TapDeck doesn't install drivers.
 4. In Discord: User Settings > Voice & Video > Input Device: the cable's recording side (the mixer
    names it, e.g. "CABLE Output" or "TapDeck Mic").
 
+**Voice changer:** the *Natural* voices move the pitch and the size of the voice separately, so they don't sound like a
+chipmunk or a slowed-down tape (30 ms of extra delay).
+
 ![Mixer: levels, mic presets, clean-up and soundboard](docs/mixer.png)
 
 ![Mixer: effects, voice changer and devices](docs/mixer-voice.png)
@@ -163,6 +166,11 @@ what to type after the text (a space, nothing, or Enter to send a chat message) 
 memory (10 idle minutes by default). Whisper runs in its own process (`dictate_worker.py`), so loading it never
 slows the deck and freeing it gives all its memory back. Text can't be typed into windows running as
 administrator, and some games ignore typed text.
+
+To decide yourself when the model is in memory, use separate keys: under *This key* in the same sheet pick
+*Loads the speech model*, *Unloads the speech model* or *Only listens*. A model loaded with the Load key stays until
+the Unload key (the idle timer doesn't apply); the listening key starts at once, stops when tapped again, types as
+you talk, and never loads the model by itself.
 
 ### Camera keys
 Long-press a key > *Camera (RTSP stream)* and paste the camera's `rtsp://` address. Tapping the key shows the camera
@@ -233,7 +241,7 @@ keep `allow` narrow.
 
 ## Files
 `tray.py` (tray icon; runs the server), `server.py` (HTTP server and API), `winactions.py` (audio, keys, windows, app list),
-`micfx.py` (TapDeck Mic: mic effects, voice changer, soundboard mixing), `dictate.py` + `dictate_worker.py` (voice typing), `stream.py` (camera keys), `discordcache.py` (sounds from Discord's cache), `vbcable.py` (VB-CABLE installer), `paths.py` (where files live, source or exe), `netinfo.py`, `startup.py`,
+`micfx.py` (TapDeck Mic: mic effects, voice changer, soundboard mixing), `voiceshift.py` (natural voices), `dictate.py` + `dictate_worker.py` (voice typing), `stream.py` (camera keys), `discordcache.py` (sounds from Discord's cache), `vbcable.py` (VB-CABLE installer), `paths.py` (where files live, source or exe), `netinfo.py`, `startup.py`,
 `web/setup.html` + `web/setup.js` (setup wizard), `build.ps1` + `packaging/` (exe and installer), `web/mixer.html` + `web/mixer.js` (the mixer),
 `stats.py` (AIDA64 shared memory/registry, fallback psutil + NVML), `appicons.py` (shell icons to
 PNG), `defaults.py` (first-run pages and settings), `web/index.html` + `web/shell.js` (the shell),

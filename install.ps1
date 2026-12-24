@@ -18,7 +18,7 @@ if ($Dest.TrimEnd('\') -ieq $src.TrimEnd('\')) { throw 'Dest is this folder; pic
 New-Item -ItemType Directory -Force $Dest | Out-Null
 
 # app files
-$files = 'server.py', 'layoutmerge.py', 'stream.py', 'micfx.py', 'dictate.py', 'dictate_worker.py', 'requirements-dictation.txt', 'discordcache.py', 'paths.py', 'netinfo.py', 'startup.py', 'vbcable.py', 'updater.py', 'nettls.py', 'version.py', 'winactions.py', 'stats.py', 'appicons.py', 'defaults.py', 'launcher.py', 'requirements.txt',
+$files = 'server.py', 'layoutmerge.py', 'stream.py', 'micfx.py', 'voiceshift.py', 'dictate.py', 'dictate_worker.py', 'requirements-dictation.txt', 'discordcache.py', 'paths.py', 'netinfo.py', 'startup.py', 'vbcable.py', 'updater.py', 'nettls.py', 'version.py', 'winactions.py', 'stats.py', 'appicons.py', 'defaults.py', 'launcher.py', 'requirements.txt',
          'tray.py', 'start.ps1', 'stop.ps1', 'install-startup.ps1', 'make-ha-bundle.ps1', 'LICENSE', 'README.md'
 foreach ($f in $files) { Copy-Item (Join-Path $src $f) (Join-Path $Dest $f) -Force }
 # web\ is mirrored, so files removed here go there too

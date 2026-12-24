@@ -497,9 +497,12 @@
       case 'tdmic': var tm = live.mic || {}; return tm.on ? 'On' : tm.enabled ? 'Not running' : 'Off';
       case 'dictate':
         var dc = live.dictate || {};
+        if (a.do === 'load') return dc.unloading ? 'Unloading…' : ({ ready: 'Loaded', loading: 'Loading…', off: 'Not loaded', error: 'Didn\'t load' })[dc.model] || '';
+        if (a.do === 'unload') return dc.unloading ? 'Unloading…' : '';
         if (dc.state === 'recording') return 'Listening ' + Math.round(dc.secs || 0) + 's';
         if (dc.state === 'transcribing') return dc.model === 'loading' ? 'Loading model…' : 'Writing…';
-        return dc.model === 'loading' ? 'Loading model…' : '';
+        if (dc.model === 'loading') return dc.unloading ? 'Unloading…' : 'Loading model…';
+        return a.do === 'listen' && dc.model ? (dc.model === 'ready' ? 'Ready' : 'Not loaded') : '';
       case 'ha':
         var st = (live.ha || {})[a.entity];
         if (!st) return haReady ? '' : 'Set up HA';
@@ -596,6 +599,8 @@
     }
     if (a.type === 'sound') return ((live.mic || {}).playing || []).indexOf(a.file) >= 0 ? 'on' : '';
     if (a.type === 'micpreset') return (live.mic || {}).micPreset === a.preset ? 'on' : '';
+    if (a.type === 'dictate' && a.do === 'load') { var dm = live.dictate || {}; return dm.model === 'ready' ? 'on' : dm.model === 'error' ? 'alert' : ''; }
+    if (a.type === 'dictate' && a.do === 'unload') return '';
     if (a.type === 'dictate') { var ds = (live.dictate || {}).state; return ds === 'recording' ? 'alert' : ds === 'transcribing' ? 'on' : ''; }
     if (a.type === 'voice') { var vc = (live.mic || {}).voice || ''; return vc === a.preset || (a.preset === 'off' && live.mic && !vc) ? 'on' : ''; }
     if (a.type === 'ha') {
@@ -1202,7 +1207,26 @@
     }
     function buildDictate(a) {
       var holder = h('div', null, h('div', { class: 'empty', text: 'Loading voice typing…' }));
-      add(actionBox, [holder, h('div', { class: 'note', text: 'Click into a text box on the PC, tap this key and talk. Tap again when you\'re done (or just stop talking) and the words are typed where the cursor is. It listens with the PC\'s mic and runs Whisper on the PC itself: nothing goes online. "As I talk" types words a second or two behind you, but they can\'t be corrected once typed, so it\'s a little less accurate.' })]);
+      var ABOUT = {
+        toggle: null,
+        listen: 'Click into a text box on the PC, tap this key and talk. It only stops when you tap it again (or at the longest time). It doesn\'t load the speech model: press a Load key first.',
+        load: 'Loads the speech model so a Dictate key starts at once. It stays loaded, using the graphics card\'s memory, until you press an Unload key.',
+        unload: 'Unloads the speech model and gives the graphics card its memory back. While you\'re dictating it does nothing, so no words are lost.'
+      };
+      var LOOK = { toggle: ['Dictate', 'mic'], listen: ['Dictate', 'mic'], load: ['Load voice', 'download'], unload: ['Unload voice', 'x'] };
+      function setDo(v) {
+        var old = LOOK[a.do || 'toggle'], now = LOOK[v];
+        if (v === 'toggle') delete a.do; else a.do = v;
+        if (v === 'listen') { a.live = true; a.maxSec = 600; }
+        // the label and icon follow, unless they were changed by hand
+        if (!labelIn.value || labelIn.value === old[0]) { labelIn.value = now[0]; b.label = now[0]; }
+        if (!b.icon || (b.icon.type === 'svg' && b.icon.value === old[1])) b.icon = { type: 'svg', value: now[1] };
+        buildAction(); refreshPreview(); buildIcon();
+      }
+      add(actionBox, row('This key', select([['toggle', 'Dictates (loads by itself)'], ['listen', 'Only listens: tap to start, tap to stop'],
+        ['load', 'Loads the speech model'], ['unload', 'Unloads the speech model']], a.do || 'toggle', setDo)));
+      var speaks = a.do !== 'load' && a.do !== 'unload'; // the other two have no settings of their own
+      add(actionBox, [holder, h('div', { class: 'note', text: ABOUT[a.do] || 'Click into a text box on the PC, tap this key and talk. Tap again when you\'re done (or just stop talking) and the words are typed where the cursor is. It listens with the PC\'s mic and runs Whisper on the PC itself: nothing goes online. "As I talk" types words a second or two behind you, but they can\'t be corrected once typed, so it\'s a little less accurate.' })]);
       var KEYS = ['live', 'autoStop', 'maxSec', 'after', 'language', 'prompt'];
       function saveShared(patch) {
         api('PUT', 'dictate', patch).then(function (r) { draw(r); }, function (e) { toast(e.message, true); });
@@ -1210,29 +1234,32 @@
       function draw(r) {
         var st = r.settings, stat = r.status || {};
         // this key's own settings (saved with the key); a key made before they existed starts from the shared ones
-        KEYS.forEach(function (k) { if (a[k] === undefined) a[k] = st[k]; });
+        if (speaks) KEYS.forEach(function (k) { if (a[k] === undefined) a[k] = st[k]; });
         holder.innerHTML = '';
         if (!r.available) add(holder, h('div', { class: 'note', html: '<b>Voice typing isn\'t installed on the PC.</b> ' + (r.why || '') }));
         var size = '';
         r.models.forEach(function (m) { if (m.id === st.model) size = m.size; });
         var pIn = h('input', { type: 'text', value: a.prompt || '', placeholder: 'Names or words it should know (optional)', autocapitalize: 'off',
           oninput: function () { a.prompt = pIn.value; } });
-        add(holder, [
+        if (speaks) add(holder, [
           h('div', { class: 'note', html: '<b>This key</b> (saved with the key)' }),
           row('Typing', select([['end', 'When I stop (most accurate)'], ['live', 'As I talk (test)']], a.live ? 'live' : 'end',
             function (v) { a.live = v === 'live'; })),
-          row('Stops', select([['0', 'When I tap again'], ['1.5', 'After 1.5 s of quiet'], ['2', 'After 2 s of quiet'], ['3', 'After 3 s of quiet'],
+          a.do === 'listen' ? null : row('Stops', select([['0', 'When I tap again'], ['1.5', 'After 1.5 s of quiet'], ['2', 'After 2 s of quiet'], ['3', 'After 3 s of quiet'],
             ['5', 'After 5 s of quiet'], ['8', 'After 8 s of quiet'], ['10', 'After 10 s of quiet'], ['15', 'After 15 s of quiet'], ['20', 'After 20 s of quiet'], ['30', 'After 30 s of quiet'], ['60', 'After 1 minute of quiet']], String(+a.autoStop), function (v) { a.autoStop = parseFloat(v); })),
           row('Longest', select([['120', '2 minutes'], ['300', '5 minutes'], ['600', '10 minutes'], ['1200', '20 minutes'], ['1800', '30 minutes']],
             String(+a.maxSec), function (v) { a.maxSec = parseFloat(v); })),
           row('Then type', select([['space', 'A space'], ['none', 'Nothing'], ['enter', 'Enter (sends a chat message)']], a.after, function (v) { a.after = v; })),
           row('Language', select([['en', 'English'], ['', 'Detect it'], ['de', 'German'], ['fr', 'French'], ['es', 'Spanish'], ['it', 'Italian'],
             ['nl', 'Dutch'], ['pl', 'Polish'], ['pt', 'Portuguese'], ['ja', 'Japanese']], a.language, function (v) { a.language = v; })),
-          row('Expect', pIn),
+          row('Expect', pIn)
+        ]);
+        add(holder, [
           h('div', { class: 'note', html: '<b>All voice typing</b> (keys and the Discord button share one model)' }),
           row('Model', select(r.models.map(function (m) { return [m.id, m.name]; }), st.model, function (v) { saveShared({ model: v }); })),
           row('Free memory', select([['0', 'Never (stays loaded)'], ['5', 'After 5 idle minutes'], ['10', 'After 10 idle minutes'], ['30', 'After 30 idle minutes'],
-            ['60', 'After an hour idle']], String(+st.unloadMin), function (v) { saveShared({ unloadMin: parseFloat(v) }); }))
+            ['60', 'After an hour idle']], String(+st.unloadMin), function (v) { saveShared({ unloadMin: parseFloat(v) }); })),
+          h('div', { class: 'note', text: 'Once a Load key has loaded it, it stays until you unload it, whatever this says.' })
         ]);
         var eng = r.engine && r.engine.device ? ' on the ' + (r.engine.device === 'cuda' ? 'GPU' : 'CPU') : '';
         var what = stat.model === 'ready' ? 'Model loaded' + eng + '.' : stat.model === 'loading' ? (r.downloaded ? 'Loading the model…' : 'Downloading the model (' + size + ')…')

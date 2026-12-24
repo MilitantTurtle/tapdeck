@@ -45,6 +45,7 @@ DEFAULTS = {
     "maxSec": 600,          # never record longer than this
     "after": "space",       # what to type after the text: space | none | enter
     "unloadMin": 10,        # free the model's memory after this many idle minutes; 0 = keep it loaded
+                            # (a model loaded with a Load key stays until it's unloaded)
     "prompt": "",           # words Whisper should expect (names, jargon)
 }
 # settings each key (or the Discord button) can bring along; the rest (model, memory) is shared
@@ -167,6 +168,7 @@ class Dictation:
         self.worker = Worker()
         self.load_done = threading.Event()
         self.cancel_load = False     # "free memory" pressed while it was still loading
+        self.held = False            # loaded with a Load key: stays loaded until it's unloaded by hand
         self.stream = None
         self.pcm, self.levels = Pcm(), []
         self.cur = {k: self.s[k] for k in PER_USE}  # the running recording's settings
@@ -229,6 +231,7 @@ class Dictation:
 
     def brief(self):
         return {"state": self.state, "model": self.model_state, "error": self.err, "msg": self.msg, "seq": self.seq,
+                "unloading": self.model_state == "loading" and self.cancel_load,
                 "secs": round(time.monotonic() - self.t_start, 1) if self.state == "recording" else 0}
 
     # ---- the model (in the worker process)
@@ -262,6 +265,8 @@ class Dictation:
             self.worker.stop()
             self.model_state, self.err = "error", "Couldn't load the speech model: %s" % e
             log.warning("Voice typing: %s", self.err)
+            if self.held and self.state == "idle":  # a Load key started this: the deck shows what went wrong
+                self.seq += 1
         finally:
             self.last_used = time.monotonic()
             self.load_done.set()
@@ -270,6 +275,7 @@ class Dictation:
         with self.lock:
             if self.state != "idle":
                 return
+            self.held = False
             if self.model_state == "loading":  # the loader frees it as soon as it's done
                 self.cancel_load = True
                 return
@@ -277,6 +283,54 @@ class Dictation:
                 log.info("Voice typing: model unloaded")
             self.worker.stop()
             self.model_state = "off"
+
+    # ---- separate keys: one loads the model, one unloads it, one only listens
+    def press(self, do, opts=None):
+        """A voice typing key: do = "load" | "unload" | "listen"; anything else is the all-in-one key."""
+        if do == "load":
+            return self.load_key()
+        if do == "unload":
+            return self.unload_key()
+        if do == "listen":
+            return self.listen(opts)
+        return self.toggle(opts)
+
+    def load_key(self):
+        """Load the model and keep it loaded (no idle timer) until it's unloaded by hand."""
+        if not HAVE:
+            raise RuntimeError(WHY)
+        with self.lock:
+            self.held = True
+            if self.model_state == "ready" and self.worker.alive():
+                return "Voice typing is already loaded"
+            self.ensure_model()
+        return ("Loading voice typing…" if self.info()["downloaded"] else
+                "Downloading the speech model: give it a few minutes")
+
+    def unload_key(self):
+        with self.lock:
+            if self.state == "recording":
+                raise RuntimeError("Still listening: press Dictate to stop first")
+            if self.state != "idle":
+                raise RuntimeError("Still writing the last bit: try again in a moment")
+            was = self.model_state
+            self.unload()
+            self.err = ""
+        return ("It unloads as soon as it has finished loading" if was == "loading" else
+                "Voice typing unloaded" if was == "ready" else "Voice typing isn't loaded")
+
+    def listen(self, opts=None):
+        """Start or stop listening with a model that's already loaded. It never loads one, and only stops when
+        it's pressed again (or at the longest time)."""
+        with self.lock:
+            if self.state == "idle":
+                loading = self.model_state == "loading" and not self.cancel_load
+                if not loading and not (self.model_state == "ready" and self.worker.alive()):
+                    raise RuntimeError("Voice typing isn't loaded: press your Load key first")
+                self.start(dict({"live": True, "maxSec": 600}, **dict(opts or {}, autoStop=0)))
+                return ("Listening… your words appear once the model has loaded" if loading else
+                        "Listening… press again to stop")
+        return self.toggle()
 
     # ---- recording
     def toggle(self, opts=None):
@@ -604,7 +658,10 @@ class Dictation:
                             self.stop()
                         elif self.heard < 15 and secs >= 12:  # nothing said at all
                             self.stop()
-                elif (self.state == "idle" and self.model_state == "ready" and self.s["unloadMin"] > 0
+                elif self.state == "idle" and self.model_state == "ready" and self.worker.p is not None and not self.worker.alive():
+                    log.warning("Voice typing: the engine stopped by itself")
+                    self.unload()  # so the keys don't say it's still loaded
+                elif (self.state == "idle" and self.model_state == "ready" and not self.held and self.s["unloadMin"] > 0
                       and now - self.last_used > self.s["unloadMin"] * 60):
                     self.unload()
             except Exception as e:

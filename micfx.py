@@ -2,7 +2,7 @@
 Discord (or anything else) uses as its microphone.
 
     real mic -> clean-up (low cut, whine notches, high cut, noise reduction) -> gain -> gate -> compressor -> normaliser
-             -> voice changer (pitch, ring mod, echo, grit, radio) ------------------------------------------------+
+             -> voice changer (pitch, voice size, ring mod, echo, grit, radio) ------------------------------------------------+
                                                                               +-> limiter -> cable ("TapDeck Mic")
     soundboard sounds --------------------------------------------------------+
     soundboard sounds (+ "hear myself") ---------------------------------------------> your speakers / headphones
@@ -30,6 +30,7 @@ try:
     import numpy as np
     import sounddevice as sd
     import soundfile as sf
+    import voiceshift
     HAVE, WHY = True, ""
 except Exception as e:  # pragma: no cover - missing packages
     HAVE, WHY = False, "Mic & soundboard need numpy, sounddevice and soundfile (%s)" % e
@@ -76,7 +77,8 @@ DEFAULTS = {
     "trimSilence": False,   # cut leading silence when decoding sounds so they start straight away
     # voice changer, last in the mic chain (see VOICES for the presets)
     "voice": {"on": False, "preset": "deep", "pitch": -5.0, "ring": 0.0, "ringMix": 0.0, "echoMs": 0.0,
-              "echoFb": 0.0, "echoMix": 0.0, "drive": 0.0, "radio": False},
+              "echoFb": 0.0, "echoMix": 0.0, "drive": 0.0, "radio": False,
+              "natural": False, "size": 0.0, "flat": 0.0},
     "sounds": {},           # file -> {"name": ..., "vol": 100}
     "micPresets": [],       # your own mic presets: [{"id", "name", "emoji", "settings": {MIC_KEYS...}}]
     "micPreset": "",        # the mic preset last applied ("" once you change one of its settings)
@@ -91,14 +93,19 @@ RANGES = {
     ("soundsLocal",): (0, 200), ("clean", "lowCutHz"): (20, 300), ("clean", "highCutHz"): (3000, 20000),
     ("voice", "pitch"): (-12, 12), ("voice", "ring"): (0, 2000), ("voice", "ringMix"): (0, 1),
     ("voice", "echoMs"): (0, 800), ("voice", "echoFb"): (0, 0.9), ("voice", "echoMix"): (0, 1), ("voice", "drive"): (0, 1),
+    ("voice", "size"): (-6, 6), ("voice", "flat"): (0, 300),
     ("clean", "notchWidth"): (5, 200), ("clean", "denoiseDb"): (3, 40), ("clean", "notches"): (30, RATE / 2 - 150),
 }
 
 
 MIC_KEYS = ("clean", "gain", "gate", "comp", "norm", "limiter")  # what a mic preset holds (not the voice changer)
-VOICE_KEYS = ("pitch", "ring", "ringMix", "echoMs", "echoFb", "echoMix", "drive", "radio")
+VOICE_KEYS = ("pitch", "ring", "ringMix", "echoMs", "echoFb", "echoMix", "drive", "radio",
+              "natural", "size", "flat")
 # name -> (label, emoji, settings); keys left out are 0 / off
 VOICES = [
+    ("deeper", "Deeper voice", "\U0001F9D4", {"natural": True, "pitch": -4, "size": -2}),
+    ("giant", "Giant", "\U0001F5FF", {"natural": True, "pitch": -7, "size": -5}),
+    ("android", "Android", "\U0001F9BE", {"natural": True, "flat": 110, "echoMs": 12, "echoFb": 0.3, "echoMix": 0.25}),
     ("deep", "Deep", "\U0001F43B", {"pitch": -5}),
     ("monster", "Monster", "\U0001F996", {"pitch": -9, "drive": 0.35, "echoMs": 70, "echoFb": 0.25, "echoMix": 0.25}),
     ("high", "High", "\U0001F388", {"pitch": 5}),
@@ -113,7 +120,7 @@ VOICES = [
 def voice_preset(name):
     for k, label, emoji, vals in VOICES:
         if k == name:
-            d = dict((x, False if x == "radio" else 0.0) for x in VOICE_KEYS)
+            d = dict((x, type(DEFAULTS["voice"][x])()) for x in VOICE_KEYS)  # everything off
             d.update(vals)
             return d
     return None
@@ -233,7 +240,7 @@ class Filters:
 
 
 class VoiceFX:
-    """Voice changer: delay-line pitch shifter, ring modulator, radio band-pass, grit (soft clip) and echo."""
+    """Voice changer: delay-line pitch shifter or natural voice (voiceshift.py), ring modulator, radio band-pass, grit (soft clip) and echo."""
     PW = int(0.05 * RATE)  # pitch shifter window: 50 ms (adds ~25 ms delay while pitch is shifted)
 
     def __init__(self):
@@ -246,6 +253,7 @@ class VoiceFX:
         self.echo = np.zeros(int(0.8 * RATE) + 2, np.float32)  # past output, newest last
         self.radio_sos = None
         self.radio_zi = None
+        self.shift = None  # the natural voice, while it's used
 
     def _pitch(self, x, semis):
         n, W = len(x), self.PW
@@ -280,8 +288,14 @@ class VoiceFX:
 
     def process(self, x, v):
         y = x
-        if abs(v["pitch"]) > 0.05:
-            y = self._pitch(y, v["pitch"])
+        if v["natural"]:
+            if self.shift is None:
+                self.shift = voiceshift.VoiceShift()
+            y = self.shift.process(y, v["pitch"], v["size"], v["flat"])
+        else:
+            self.shift = None
+            if abs(v["pitch"]) > 0.05:
+                y = self._pitch(y, v["pitch"])
         if v["ring"] > 0 and v["ringMix"] > 0:
             n = len(y)
             ph = self.ring_ph + 2 * np.pi * v["ring"] / RATE * np.arange(n)
@@ -432,6 +446,9 @@ class Chain:
         self.dn_on = False
         self.voice = VoiceFX()
         self.voice_on = False
+        self.reset()
+        # the first block sets up the filters, which can take 50 ms: do that now, not in the audio callback
+        self.process(np.zeros(BLOCK, np.float32), copy.deepcopy(DEFAULTS))
         self.reset()
 
     def reset(self):
@@ -824,10 +841,13 @@ class MicEngine:
         """Open the virtual cable output stream. WASAPI Exclusive Mode (if wanted) is so Windows' shared-mode
         process loopback (Discord Entire Screen share) can't capture TapDeck's feed; fall back to Shared."""
         if want_excl:
-            ws_ex = sd.WasapiSettings(exclusive=True)
             for dtype in ("float32", "int16"):
                 st = None
                 try:
+                    ws_ex = sd.WasapiSettings(exclusive=True)
+                    # Polling, not PortAudio's usual event mode: VB-CABLE garbles event-driven exclusive sound (robot
+                    # voice, whatever the block size). sounddevice has no option for paWinWasapiPolling (1 << 3).
+                    ws_ex._streaminfo.flags |= 8
                     st = sd.OutputStream(device=oi, samplerate=RATE, channels=ch, dtype=dtype,
                                          blocksize=BLOCK, latency="low", extra_settings=ws_ex,
                                          callback=self._cable_cb)

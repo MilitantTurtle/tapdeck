@@ -550,6 +550,9 @@
     function p100(x) { return Math.round(x * 100) + '%'; }
     var body = h('div', { class: 'fx-body' + (v.on ? '' : ' off'), style: 'margin-top:8px' },
       slider('Pitch', v.pitch, -12, 12, 0.1, function (x) { return (x > 0 ? '+' : '') + (Math.round(x * 10) / 10) + ' semitones'; }, vs_('pitch')),
+      h('div', { class: 'row' }, h('label', { text: 'Natural' }), h('div', { class: 'grow' }, sw(v.natural, function (on) { vs_('natural')(on); drawVoice(); }, true), h('span', { class: 'hint', style: 'margin-left:8px', text: 'changes pitch without the chipmunk sound' }))),
+      v.natural ? slider('Voice size', v.size, -6, 6, 0.1, function (x) { x = Math.round(x * 10) / 10; return x ? (x > 0 ? 'smaller +' + x : 'bigger ' + x) : 'yours'; }, vs_('size')) : null,
+      v.natural ? slider('One note', v.flat, 0, 300, 5, function (x) { return x ? Math.round(x) + ' Hz' : 'off'; }, vs_('flat')) : null,
       slider('Ring mod', v.ring, 0, 600, 5, function (x) { return x ? Math.round(x) + ' Hz' : 'off'; }, vs_('ring')),
       slider('Ring amount', v.ringMix, 0, 1, 0.05, p100, vs_('ringMix')),
       slider('Echo delay', v.echoMs, 0, 800, 5, function (x) { return x ? Math.round(x) + ' ms' : 'off'; }, vs_('echoMs')),
@@ -669,7 +672,7 @@
       if (info.status && info.status.on && exclOn && info.status.cableExclusive === false) {
         add(box, h('div', { class: 'note', style: 'color:#fbbf24', text: 'Exclusive mode wasn\'t allowed on this cable, so TapDeck fell back to shared mode (check Windows Sound > cable Properties > Advanced > Allow exclusive control).' }));
       } else {
-        add(box, h('div', { class: 'note', text: 'Leave this off unless Discord\'s "Entire Screen" share doubles your voice. It can make you sound robotic. If it does, turn it off and share a single window instead.' }));
+        add(box, h('div', { class: 'note', text: 'Leave this off unless Discord\'s "Entire Screen" share doubles your voice. It adds about 20 ms of delay.' }));
       }
     }
     if (S.input && cableIns.indexOf(S.input) >= 0) {
@@ -805,10 +808,11 @@
     try { localStorage.setItem('td-sounds-collapsed', soundsCollapsed ? '1' : '0'); } catch (e) { /* private mode */ }
     updateSoundsToggle((info && info.sounds ? info.sounds : []).length);
   });
-  var openTrimFile = '', trimCleanup = null;
+  var openTrimFile = '', trimCleanup = null, trimLive = null;
   function closeTrimmer() {
     openTrimFile = '';
     if (trimCleanup) { trimCleanup(); trimCleanup = null; }
+    trimLive = null;
     var ex = $('.trim-box');
     if (ex && ex.parentNode) ex.parentNode.removeChild(ex);
   }
@@ -825,14 +829,52 @@
       var tS = d.start !== null && d.start !== undefined ? Math.max(0, Math.min(dur - 0.05, +d.start)) : 0;
       var tE = d.end !== null && d.end !== undefined ? Math.max(tS + 0.05, Math.min(dur, +d.end)) : dur;
       var cvs = h('canvas');
-      var inS = h('input', { type: 'number', min: '0', max: String(dur), step: '0.05', value: tS.toFixed(2) });
-      var inE = h('input', { type: 'number', min: '0', max: String(dur), step: '0.05', value: tE.toFixed(2) });
+      var inS = h('input', { type: 'text', title: 'Start time, like 1:05.50 or 65.5 (up and down arrows nudge it)' });
+      var inE = h('input', { type: 'text', title: 'End time, like 1:05.50 or 65.5 (up and down arrows nudge it)' });
       var tinfo = h('span', { class: 'tinfo' });
-      function fmt(x) { return (Math.round(x * 100) / 100).toFixed(2) + 's'; }
+      // 5.20 for short clips, 1:05.20 once the sound is a minute or longer
+      function clock(x) {
+        var c = Math.round(Math.max(0, x) * 100);
+        if (dur < 60) return (c / 100).toFixed(2);
+        var m = Math.floor(c / 6000), sec = ((c % 6000) / 100).toFixed(2);
+        return m + ':' + (sec.length < 5 ? '0' : '') + sec;
+      }
+      function fmt(x) { return clock(x) + (dur < 60 ? 's' : ''); }
+      function parseTime(v) {
+        v = v.trim().replace(',', '.');
+        if (!/^(\d+:){0,2}\d*\.?\d*$/.test(v) || !/\d/.test(v)) return NaN;
+        return v.split(':').reduce(function (n, x) { return n * 60 + (parseFloat(x) || 0); }, 0);
+      }
       function syncText() {
-        inS.value = (Math.round(tS * 100) / 100).toFixed(2);
-        inE.value = (Math.round(tE * 100) / 100).toFixed(2);
+        inS.value = clock(tS);
+        inE.value = clock(tE);
         tinfo.textContent = 'Kept: ' + fmt(Math.max(0, tE - tS)) + ' of ' + fmt(dur);
+      }
+      // What's playing now: {key, from, to, at}. The place is worked out from the clock; the levels say when it stopped.
+      var play = null, raf = 0, playSeq = 0, replayT = null;
+      function playPos() { return play ? play.from + (performance.now() - play.at) / 1000 : 0; }
+      function tick() {
+        raf = 0;
+        if (play && playPos() >= play.to) play = null;
+        drawWave();
+        if (play) raf = requestAnimationFrame(tick);
+      }
+      function setPlay(p) { play = p; if (!raf) raf = requestAnimationFrame(tick); }
+      function preview(from, to) {
+        var seq = ++playSeq;
+        clearTimeout(replayT);
+        api('POST', 'sounds/preview', { file: s.file, start: from, end: to }).then(function () {
+          if (seq === playSeq) setPlay({ key: '__preview__', from: from, to: to, at: performance.now() });
+        }, function (e) { toast(e.message, true); });
+      }
+      // The trim moved during a preview: play the new part (a moved end carries on from here, or plays the last 2 s)
+      function follow(which) {
+        clearTimeout(replayT);
+        replayT = setTimeout(function () {
+          if (!play || play.key !== '__preview__') return;
+          var pos = playPos();
+          preview(which === 's' ? tS : pos >= tS && pos < tE - 0.3 ? pos : Math.max(tS, tE - 2), tE);
+        }, 150);
       }
       function drawWave() {
         var dpr = window.devicePixelRatio || 1;
@@ -860,6 +902,25 @@
         ctx.fillStyle = '#fbbf24';
         ctx.fillRect(Math.min(w - 3, x2 - 1.5), 0, 3, ch);
         ctx.fillRect(Math.min(w - 10, x2 - 5), 0, 10, 9);
+        // Their times, on the outer side of each handle where there's room
+        ctx.font = '600 11px system-ui, sans-serif';
+        ctx.textBaseline = 'middle';
+        function tagW(txt) { return Math.ceil(ctx.measureText(txt).width) + 8; }
+        function tag(txt, x, y, color) {
+          ctx.fillStyle = color; ctx.fillRect(x, y, tagW(txt), 15);
+          ctx.fillStyle = '#0b0e13'; ctx.fillText(txt, x + 4, y + 8);
+        }
+        var ts = clock(tS), te = clock(tE), sw_ = tagW(ts), ew = tagW(te);
+        var sx = Math.max(0, x1 - sw_), ex = Math.min(w - ew, x2);
+        if (ex < sx + sw_ + 2) { if (sx < w / 2) ex = sx + sw_ + 2; else sx = ex - sw_ - 2; }
+        tag(ts, sx, ch - 15, '#22c55e');
+        tag(te, ex, ch - 15, '#fbbf24');
+        if (play) {
+          var pos = Math.min(playPos(), play.to), px = (pos / dur) * w, pt = clock(pos);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(Math.max(0, Math.min(w - 2, px - 1)), 0, 2, ch);
+          tag(pt, Math.max(0, Math.min(w - tagW(pt), px - tagW(pt) / 2)), 0, '#ffffff');
+        }
       }
       var drag = null;
       function clientX(ev) { return ev.touches && ev.touches.length ? ev.touches[0].clientX : ev.clientX; }
@@ -882,29 +943,47 @@
         else tE = Math.min(dur, Math.max(tS + 0.05, t));
         syncText(); drawWave();
       }
-      function endDrag() { drag = null; }
+      function endDrag() { if (drag) follow(drag); drag = null; }
       cvs.addEventListener('mousedown', startDrag);
       window.addEventListener('mousemove', moveDrag);
       window.addEventListener('mouseup', endDrag);
       cvs.addEventListener('touchstart', startDrag);
       window.addEventListener('touchmove', moveDrag);
       window.addEventListener('touchend', endDrag);
+      window.addEventListener('touchcancel', endDrag);
+      window.addEventListener('resize', drawWave);
       trimCleanup = function () {
         window.removeEventListener('mousemove', moveDrag);
         window.removeEventListener('mouseup', endDrag);
         window.removeEventListener('touchmove', moveDrag);
         window.removeEventListener('touchend', endDrag);
+        window.removeEventListener('touchcancel', endDrag);
+        window.removeEventListener('resize', drawWave);
+        cancelAnimationFrame(raf); clearTimeout(replayT);
+        play = null; playSeq++;
       };
-      inS.addEventListener('change', function () {
-        var v = parseFloat(inS.value);
-        if (!isNaN(v)) tS = Math.max(0, Math.min(tE - 0.05, v));
-        syncText(); drawWave();
-      });
-      inE.addEventListener('change', function () {
-        var v = parseFloat(inE.value);
-        if (!isNaN(v)) tE = Math.min(dur, Math.max(tS + 0.05, v));
-        syncText(); drawWave();
-      });
+      trimLive = {
+        // The sound's own play button. With "Trim start silence" an untrimmed sound skips an unknown bit, so no marker then.
+        played: function () {
+          var cut = d.start != null || d.end != null;
+          if (!cut && S.trimSilence) return;
+          playSeq++;
+          setPlay({ key: s.file, from: d.start != null ? +d.start : 0, to: d.end != null ? Math.min(dur, +d.end) : dur, at: performance.now() });
+        },
+        levels: function (playing, asked) { if (play && asked > play.at && playing.indexOf(play.key) < 0) { play = null; drawWave(); } }
+      };
+      function setS(v) { if (!isNaN(v)) { tS = Math.max(0, Math.min(tE - 0.05, v)); follow('s'); } syncText(); drawWave(); }
+      function setE(v) { if (!isNaN(v)) { tE = Math.min(dur, Math.max(tS + 0.05, v)); follow('e'); } syncText(); drawWave(); }
+      function nudge(set, get) {
+        return function (ev) {
+          var by = ev.key === 'ArrowUp' ? 0.05 : ev.key === 'ArrowDown' ? -0.05 : 0;
+          if (by) { ev.preventDefault(); set(get() + by); }
+        };
+      }
+      inS.addEventListener('change', function () { setS(parseTime(inS.value)); });
+      inE.addEventListener('change', function () { setE(parseTime(inE.value)); });
+      inS.addEventListener('keydown', nudge(setS, function () { return tS; }));
+      inE.addEventListener('keydown', nudge(setE, function () { return tE; }));
       box.innerHTML = '';
       add(box, [
         cvs,
@@ -913,10 +992,8 @@
           h('label', { text: 'End' }), inE,
           tinfo),
         h('div', { class: 'trim-btns' },
-          h('button', { class: 'small', text: '▶ Preview (me only)', title: 'Plays only the selected part on your speakers (not sent to Discord)', onclick: function () {
-            api('POST', 'sounds/preview', { file: s.file, start: tS, end: tE }).then(null, function (e) { toast(e.message, true); });
-          } }),
-          h('button', { class: 'small', text: '■ Stop', onclick: function () { api('POST', 'sounds/stop'); } }),
+          h('button', { class: 'small', text: '▶ Preview (me only)', title: 'Plays only the selected part on your speakers (not sent to Discord)', onclick: function () { preview(tS, tE); } }),
+          h('button', { class: 'small', text: '■ Stop', onclick: function () { playSeq++; play = null; clearTimeout(replayT); drawWave(); api('POST', 'sounds/stop'); } }),
           h('button', { class: 'small primary', text: 'Save trim', onclick: function () {
             var full = tS <= 0.01 && tE >= dur - 0.01;
             var body = full ? { file: s.file, clearTrim: true } : { file: s.file, start: +tS.toFixed(3), end: +tE.toFixed(3) };
@@ -936,7 +1013,7 @@
             }, function (e) { toast(e.message, true); });
           } }) : null,
           h('button', { class: 'small', text: 'Close', onclick: closeTrimmer })),
-        h('div', { class: 'note', style: 'margin:6px 0 0', text: 'Drag the green (start) and amber (end) handles on the waveform. Trimming is non-destructive — click Reset anytime to restore the full sound.' })
+        h('div', { class: 'note', style: 'margin:6px 0 0', text: 'Drag the green (start) and amber (end) handles on the waveform; the white line shows where it\'s playing. Move a handle during a preview and it plays the new part. Trimming is non-destructive — click Reset anytime to restore the full sound.' })
       ]);
       syncText();
       setTimeout(drawWave, 0);
@@ -1024,7 +1101,7 @@
   function drawSounds() {
     var box = $('#sounds'), list = info.sounds || [];
     soundsKey = JSON.stringify(list);
-    openTrimFile = '';
+    closeTrimmer();
     box.innerHTML = '';
     updateSoundsToggle(list.length);
     updateCardMeta();
@@ -1049,7 +1126,7 @@
       var rowEl = h('div', { class: 'snd', 'data-file': s.file },
         handle,
         h('button', { class: 'play', text: '▶', title: 'Play', onclick: function () {
-          api('POST', 'sounds/play', { file: s.file }).then(null, function (e) { toast(e.message, true); });
+          api('POST', 'sounds/play', { file: s.file }).then(function (x) { if (trimLive && openTrimFile === s.file && x.msg !== 'Stopped') trimLive.played(); }, function (e) { toast(e.message, true); });
         } }),
         name, r, v,
         h('button', { class: 'small trim-btn' + (s.trimmed ? ' on' : ''), text: '✂', title: s.trimmed ? 'Trimmed (click to adjust or reset)' : 'Trim start/end of this sound', onclick: function () {
@@ -1107,6 +1184,7 @@
   function levels() {
     if (document.hidden || levelsBusy || !S) return;
     levelsBusy = true;
+    var asked = performance.now();
     api('GET', 'mic/levels', null, 3000).then(function (L) {
       levelsBusy = false;
       var on = L.on;
@@ -1123,6 +1201,7 @@
       bar('m-out', on ? (L.out + 60) / 60 : 0);
       $('#v-out').textContent = on ? Math.round(L.out) + ' dB' + (L.lim > 0.5 ? ' (lim −' + Math.round(L.lim) + ')' : '') : '';
       var playing = L.playing || [];
+      if (trimLive) trimLive.levels(playing, asked);
       Array.prototype.forEach.call(document.querySelectorAll('.snd'), function (el) {
         if (playing.indexOf(el.getAttribute('data-file')) >= 0) el.classList.add('playing');
         else el.classList.remove('playing');
@@ -1170,7 +1249,7 @@
     { el: '#card-clean', title: 'Clean-up filters', text: 'These run first and stay on even if Effects are bypassed. Low cut removes desk rumble; Find whine removes steady USB hum after 3 seconds of silence; Noise reduction cuts fan hiss.' },
     { el: '#card-fx', title: 'Effects & quick presets', text: 'Start with Natural, Boosted or Broadcast. Gain boosts quiet mics, Gate silences background noise between sentences, Compressor/Normaliser even out loudness, and Limiter prevents clipping.' },
     { el: '#card-sounds', title: 'Soundboard', text: 'Drop audio files here, import from Discord, or pull clips from YouTube. Pick Alphabetical, Date added, or Custom order (drag ⋮⋮ to reorder), trim clips with ✂, and click Sync Soundboard.' },
-    { el: '#card-voice', title: 'Voice changer', text: 'Try built-in voice presets or tweak Pitch, Echo, Grit and Radio. Save your own favourites and click Add a Voice changer page to the deck to switch voices from your tablet.' },
+    { el: '#card-voice', title: 'Voice changer', text: 'Try built-in voice presets or tweak Pitch, Voice size, Echo, Grit and Radio. Save your own favourites and click Add a Voice changer page to the deck to switch voices from your tablet.' },
     { el: '#card-devs', title: 'Devices', text: 'Pick your microphone and virtual cable here. The note underneath shows the exact Input Device name to choose in Discord > Voice & Video.' }
   ];
   var tourIdx = -1;

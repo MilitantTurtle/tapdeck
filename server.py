@@ -567,7 +567,7 @@ def run_action(a):
             raise RuntimeError(micfx.WHY)
         return mic.set_voice(a.get("preset") or "off")
     if t == "dictate":  # the key's own settings ride along in the action
-        return dictation.toggle({k: a[k] for k in dictate.PER_USE if k in a})
+        return dictation.press(a.get("do"), {k: a[k] for k in dictate.PER_USE if k in a})
     if t == "page":
         return None
     raise ValueError("Unknown action type '%s'" % t)
