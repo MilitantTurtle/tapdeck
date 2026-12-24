@@ -989,7 +989,8 @@ def sound_keys(f, fn):
 def mic_info():
     return {"available": micfx.HAVE, "why": micfx.WHY, "settings": mic.settings(), "status": mic.status(),
             "devices": mic.devices(), "sounds": mic.sounds(), "winMic": _win_mic(), "voices": voice_list(),
-            "micPresets": mic.mic_presets() if micfx.HAVE else [], "micPreset": mic.s.get("micPreset", "")}
+            "micPresets": mic.mic_presets() if micfx.HAVE else [], "micPreset": mic.s.get("micPreset", ""),
+            "plugin": mic.plugin_info()}
 
 
 def voice_list():
@@ -1176,6 +1177,15 @@ def _api_mic(self, method, ep, q=None):
         mic.delete_voice(vid)
         voice_keys_remove(vid)
         return self.send(200, dict(mic_info(), ok=True))
+    if ep == "mic/plugins" and method == "POST":  # look for plugins on this PC
+        mic.find_plugins()
+        return self.send(200, dict(mic_info(), ok=True))
+    if ep == "mic/pluginadd" and method == "POST":
+        name = mic.add_plugin(self.body().get("id", ""))
+        return self.send(200, dict(mic_info(), ok=True, msg="Added %s to the voices" % name))
+    if ep == "mic/pluginedit" and method == "POST":
+        mic.edit_plugin(self.body().get("id", ""))
+        return self.send(200, dict(mic_info(), ok=True, msg="Opened on the PC"))
     if ep == "mic/voicepage" and method == "POST":
         added = voices_to_deck()
         return self.send(200, {"ok": True, "msg": "Added a Voice changer page to the deck" if added else

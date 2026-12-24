@@ -8,6 +8,8 @@ soundfile>=0.13
 imageio-ffmpeg>=0.5
 yt-dlp>=2025.1
 scipy>=1.10
+# voice plugins (VST3) for the voice changer (optional: without it that part is switched off)
+pedalboard>=0.9.19
 qrcode>=7.4
 pywebview>=5.0
 # checks HTTPS certificates with Windows itself (update check, VB-CABLE download)

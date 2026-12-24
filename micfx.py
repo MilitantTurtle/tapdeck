@@ -2,7 +2,7 @@
 Discord (or anything else) uses as its microphone.
 
     real mic -> clean-up (low cut, whine notches, high cut, noise reduction) -> gain -> gate -> compressor -> normaliser
-             -> voice changer (pitch, voice size, ring mod, echo, grit, radio) ------------------------------------------------+
+             -> voice changer (pitch, voice size, VST3 plugin, ring mod, echo, grit, radio) ------------------------------------------------+
                                                                               +-> limiter -> cable ("TapDeck Mic")
     soundboard sounds --------------------------------------------------------+
     soundboard sounds (+ "hear myself") ---------------------------------------------> your speakers / headphones
@@ -23,6 +23,8 @@ import shutil
 import subprocess
 import threading
 import time
+
+import plugins
 
 log = logging.getLogger("tapdeck")
 
@@ -78,11 +80,12 @@ DEFAULTS = {
     # voice changer, last in the mic chain (see VOICES for the presets)
     "voice": {"on": False, "preset": "deep", "pitch": -5.0, "ring": 0.0, "ringMix": 0.0, "echoMs": 0.0,
               "echoFb": 0.0, "echoMix": 0.0, "drive": 0.0, "radio": False,
-              "natural": False, "size": 0.0, "flat": 0.0},
+              "natural": False, "size": 0.0, "flat": 0.0, "plugin": ""},
     "sounds": {},           # file -> {"name": ..., "vol": 100}
     "micPresets": [],       # your own mic presets: [{"id", "name", "emoji", "settings": {MIC_KEYS...}}]
     "micPreset": "",        # the mic preset last applied ("" once you change one of its settings)
     "customVoices": [],     # your own voice presets: [{"id", "name", "emoji", "settings"}]
+    "plugins": [],          # VST3 plugins added as voices: [{"id", "name", "path"}]
     "discordIds": [],       # Discord soundboard sounds already imported (not imported again, even if deleted)
 }
 RANGES = {
@@ -100,7 +103,7 @@ RANGES = {
 
 MIC_KEYS = ("clean", "gain", "gate", "comp", "norm", "limiter")  # what a mic preset holds (not the voice changer)
 VOICE_KEYS = ("pitch", "ring", "ringMix", "echoMs", "echoFb", "echoMix", "drive", "radio",
-              "natural", "size", "flat")
+              "natural", "size", "flat", "plugin")
 # name -> (label, emoji, settings); keys left out are 0 / off
 VOICES = [
     ("deeper", "Deeper voice", "\U0001F9D4", {"natural": True, "pitch": -4, "size": -2}),
@@ -240,7 +243,7 @@ class Filters:
 
 
 class VoiceFX:
-    """Voice changer: delay-line pitch shifter or natural voice (voiceshift.py), ring modulator, radio band-pass, grit (soft clip) and echo."""
+    """Voice changer: delay-line pitch shifter or natural voice (voiceshift.py), VST3 plugin, ring modulator, radio band-pass, grit (soft clip) and echo."""
     PW = int(0.05 * RATE)  # pitch shifter window: 50 ms (adds ~25 ms delay while pitch is shifted)
 
     def __init__(self):
@@ -286,7 +289,7 @@ class VoiceFX:
             i += m
         return (1 - mix) * x + mix * out
 
-    def process(self, x, v):
+    def process(self, x, v, plugin=None):
         y = x
         if v["natural"]:
             if self.shift is None:
@@ -296,6 +299,8 @@ class VoiceFX:
             self.shift = None
             if abs(v["pitch"]) > 0.05:
                 y = self._pitch(y, v["pitch"])
+        if v["plugin"] and plugin is not None:
+            y = plugin(y)
         if v["ring"] > 0 and v["ringMix"] > 0:
             n = len(y)
             ph = self.ring_ph + 2 * np.pi * v["ring"] / RATE * np.arange(n)
@@ -445,6 +450,7 @@ class Chain:
         self.denoise = Denoise()
         self.dn_on = False
         self.voice = VoiceFX()
+        self.plugin = None  # runs a block through the voice plugin (Mic sets it)
         self.voice_on = False
         self.reset()
         # the first block sets up the filters, which can take 50 ms: do that now, not in the audio callback
@@ -525,7 +531,7 @@ class Chain:
             if not self.voice_on:
                 self.voice.reset()
                 self.voice_on = True
-            y = self.voice.process(y, v)
+            y = self.voice.process(y, v, self.plugin)
         else:
             self.voice_on = False
         self.m.update({"in": peak_db(x), "gate": any_open, "gr": gr_max, "agc": self.agc, "out": peak_db(y)})
@@ -631,11 +637,14 @@ class MicEngine:
         self.probe = None
         self.zero_run = 0
         self.ext_streams = set()  # other code's open streams (voice typing): PortAudio mustn't restart under them
+        self.found = []  # VST3 plugins on this PC
         self.jobs, self.wake = [], threading.Event()  # work for the audio thread
         if not HAVE:
             self.err = WHY
             return
         self.chain, self.lim = Chain(), Limiter()
+        self.plugin = plugins.Plugin(data_dir, Ring)
+        self.chain.plugin = self.plugin.process
         self.ring_cable, self.ring_mon = Ring(), Ring()
         self.mix_cable = Mixer(lambda f: self._vol(f) * self.s["soundsMic"] / 100.0)
         self.mix_local = Mixer(lambda f: self._vol(f) * self.s["soundsLocal"] / 100.0)
@@ -674,6 +683,7 @@ class MicEngine:
         out.pop("discordIds", None)
         out.pop("customVoices", None)
         out.pop("micPresets", None)
+        out.pop("plugins", None)
         return out
 
     def update(self, patch, keep_preset=False):
@@ -683,7 +693,7 @@ class MicEngine:
             if not keep_preset and any(k in MIC_KEYS for k in (patch or {})):
                 self.s["micPreset"] = ""  # the settings no longer match the preset
             for k, v in (patch or {}).items():
-                if k not in DEFAULTS or k in ("sounds", "soundsOrder", "discordIds", "customVoices", "micPresets", "micPreset"):
+                if k not in DEFAULTS or k in ("sounds", "soundsOrder", "discordIds", "customVoices", "micPresets", "micPreset", "plugins"):
                     continue
                 if isinstance(DEFAULTS[k], dict):
                     if not isinstance(v, dict):
@@ -700,6 +710,10 @@ class MicEngine:
                         self.cache_order.clear()
                     self.s[k] = new
             self._save()
+        if "voice" in (patch or {}):
+            if HAVE and (patch["voice"] or {}).get("plugin") and self.plugin.state == "error":
+                self.plugin.stop()  # its voice was picked again: try again
+            self.wake.set()  # loads its plugin
         if restart:
             self._call(self.stop_mic)
             self.err = ""
@@ -1126,6 +1140,7 @@ class MicEngine:
         self.stopping = True
         if not HAVE:
             return
+        self.plugin.shutdown()
         self.wake.set()
         try:
             self._call(lambda: (self.stop_mic(), self._close_local()), timeout=1.5)
@@ -1144,6 +1159,7 @@ class MicEngine:
             for j in jobs:
                 j()
             try:
+                self._plugin_tick()
                 now = time.monotonic()
                 running = self.in_stream is not None
                 if running and not (self.in_stream.active and self.cable.active):
@@ -1848,7 +1864,59 @@ class MicEngine:
             d.update(dict((k, c["settings"][k]) for k in VOICE_KEYS if k in c.get("settings", {})))
             out.append({"id": c["id"], "name": c["name"], "emoji": c.get("emoji") or "\U0001F399\uFE0F", "settings": d,
                         "custom": True})
+        for p in self.s.get("plugins") or []:
+            d = voice_preset("deep")
+            d.update({"pitch": 0.0, "plugin": p["id"]})
+            out.append({"id": p["id"], "name": p["name"], "emoji": "\U0001F50C", "settings": d, "custom": True, "isPlugin": True})
         return out
+
+    # ---- voice plugins (VST3)
+    def plugin_info(self):
+        """What the mixer shows: the running plugin, the ones added as voices and the others found on this PC."""
+        if not HAVE:
+            return None
+        added = self.s.get("plugins") or []
+        ids = {p["id"] for p in added}
+        return dict(self.plugin.info(), available=plugins.HAVE, why=plugins.WHY,
+                    added=[{"id": p["id"], "name": p["name"]} for p in added],
+                    found=[{"id": p["id"], "name": p["name"]} for p in self.found if p["id"] not in ids])
+
+    def find_plugins(self):
+        self.found = plugins.find(self.plugin.data_dir)
+
+    def add_plugin(self, pid):
+        """Add a plugin found on this PC as a voice (by id, so a page can't make TapDeck load just any file)."""
+        if not plugins.HAVE:
+            raise RuntimeError(plugins.WHY)
+        self.find_plugins()
+        p = next((x for x in self.found if x["id"] == pid), None)
+        if p is None:
+            raise ValueError("That plugin isn't on this PC any more")
+        with self.lock:
+            self.s["plugins"] = [x for x in self.s.get("plugins") or [] if x["id"] != pid] + [p]
+            self._save()
+        return p["name"]
+
+    def edit_plugin(self, pid):
+        """Open the plugin's own window on the PC, loading it first if needed."""
+        p = next((x for x in self.s.get("plugins") or [] if x["id"] == pid), None)
+        if p is None:
+            raise ValueError("No plugin called %s" % pid)
+        self.plugin.start(p)
+        end = time.monotonic() + 12
+        while self.plugin.state == "loading" and time.monotonic() < end:
+            time.sleep(0.1)
+        self.plugin.open_editor()
+
+    def _plugin_tick(self):
+        v = self.s["voice"]
+        want = v["plugin"] if v["on"] and self.s["enabled"] and not self.s["bypass"] else ""
+        cur = self.plugin.spec
+        if want and not (cur and cur["id"] == want):  # one that failed stays off until its voice is picked again
+            p = next((x for x in self.s.get("plugins") or [] if x["id"] == want), None)
+            if p is not None:
+                self.plugin.start(p)
+        self.plugin.tick(bool(want))
 
     def save_voice(self, name, emoji="", settings=None, select=True):
         """Save the current voice settings (or the ones given) as your own preset; the same name overwrites it."""
@@ -1874,6 +1942,14 @@ class MicEngine:
     def delete_voice(self, vid):
         with self.lock:
             lst = self.s.get("customVoices") or []
+            if any(p["id"] == vid for p in self.s.get("plugins") or []):  # a plugin (its files stay on the PC)
+                self.s["plugins"] = [p for p in self.s["plugins"] if p["id"] != vid]
+                if self.s["voice"]["plugin"] == vid:
+                    self.s["voice"].update({"on": False, "plugin": ""})
+                if self.plugin.spec and self.plugin.spec["id"] == vid:
+                    self.plugin.stop()
+                self._save()
+                return
             if not any(c["id"] == vid for c in lst):
                 raise ValueError("No preset called %s" % vid)
             self.s["customVoices"] = [c for c in lst if c["id"] != vid]
@@ -1899,4 +1975,4 @@ class MicEngine:
         v = self.s["voice"]
         return {"on": self.in_stream is not None, "enabled": bool(self.s["enabled"]), "fx": not self.s["bypass"],
                 "voice": v["preset"] if v["on"] else "", "micPreset": self.s.get("micPreset") or "",
-                "playing": self.playing(), "error": self.err}
+                "playing": self.playing(), "error": self.err or (self.plugin.err if HAVE and v["on"] and v["plugin"] else "")}

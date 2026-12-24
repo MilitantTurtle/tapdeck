@@ -132,7 +132,10 @@ driver create one, and TapDeck doesn't install drivers.
    names it, e.g. "CABLE Output" or "TapDeck Mic").
 
 **Voice changer:** the *Natural* voices move the pitch and the size of the voice separately, so they don't sound like a
-chipmunk or a slowed-down tape (30 ms of extra delay).
+chipmunk or a slowed-down tape (30 ms of extra delay). TapDeck can also run **VST3 voice plugins** as voices: install
+one on the PC, then **Look for plugins on this PC** in the mixer. It looks in the usual VST3 folders and in
+`data/plugins`. Each plugin runs in its own process with its own licence, and TapDeck comes with none. While one is
+loading, or if it stops, your mic is silent rather than sending your real voice. Needs `pedalboard` (in `requirements.txt`).
 
 ![Mixer: levels, mic presets, clean-up and soundboard](docs/mixer.png)
 
@@ -250,7 +253,7 @@ keep `allow` narrow.
 
 ## Files
 `tray.py` (tray icon; runs the server), `server.py` (HTTP server and API), `winactions.py` (audio, keys, windows, app list),
-`micfx.py` (TapDeck Mic: mic effects, voice changer, soundboard mixing), `voiceshift.py` (natural voices), `dictate.py` + `dictate_worker.py` (voice typing), `stream.py` (camera keys), `discordcache.py` (sounds from Discord's cache), `vbcable.py` (VB-CABLE installer), `paths.py` (where files live, source or exe), `netinfo.py`, `startup.py`,
+`micfx.py` (TapDeck Mic: mic effects, voice changer, soundboard mixing), `voiceshift.py` (natural voices), `plugins.py` + `pluginhost.py` (VST3 voice plugins), `dictate.py` + `dictate_worker.py` (voice typing), `stream.py` (camera keys), `discordcache.py` (sounds from Discord's cache), `vbcable.py` (VB-CABLE installer), `paths.py` (where files live, source or exe), `netinfo.py`, `startup.py`,
 `web/setup.html` + `web/setup.js` (setup wizard), `build.ps1` + `packaging/` (exe and installer), `web/mixer.html` + `web/mixer.js` (the mixer),
 `stats.py` (AIDA64 shared memory/registry, fallback psutil + NVML), `appicons.py` (shell icons to
 PNG), `defaults.py` (first-run pages and settings), `web/index.html` + `web/shell.js` (the shell),

@@ -3,7 +3,7 @@
 import os
 
 import imageio_ffmpeg
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, copy_metadata
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -19,8 +19,9 @@ a = Analysis(
     [os.path.join(ROOT, "tray.py")],
     pathex=[ROOT],
     binaries=wv_bins,
-    datas=[(os.path.join(ROOT, "web"), "web"), (FFMPEG, "bin")] + wv_datas,
-    hiddenimports=["server", "layoutmerge", "stream", "micfx", "voiceshift", "soundpack", "discordcache", "vbcable", "updater", "nettls", "truststore", "netinfo", "startup", "appicons", "stats",
+    datas=[(os.path.join(ROOT, "web"), "web"), (FFMPEG, "bin")] + wv_datas +
+    copy_metadata("pedalboard"),  # with its licence (GPL-3.0, like TapDeck)
+    hiddenimports=["server", "layoutmerge", "stream", "micfx", "voiceshift", "plugins", "pluginhost", "pedalboard", "pedalboard_native", "soundpack", "discordcache", "vbcable", "updater", "nettls", "truststore", "netinfo", "startup", "appicons", "stats",
                    "winactions", "defaults", "paths", "version", "launcher", "dictate", "dictate_worker", "qrcode.image.svg", "scipy.signal",
                    "pycaw.pycaw", "comtypes.stream", "yt_dlp", "yt_dlp.extractor.youtube",
                    "yt_dlp.downloader.http", "yt_dlp.downloader.fragment", "yt_dlp.downloader.hls",

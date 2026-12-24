@@ -420,6 +420,10 @@ def main():
         import dictate_worker
         dictate_worker.main()
         return
+    if "--plugin-host" in sys.argv:  # a voice plugin's own process (from source it's pluginhost.py)
+        import pluginhost
+        pluginhost.main(sys.argv[sys.argv.index("--plugin-host") + 1:])
+        return
     # Lightweight WebView2 launcher window subprocess (shares TapDeck.exe in frozen builds)
     if "--launcher" in sys.argv:
         import launcher

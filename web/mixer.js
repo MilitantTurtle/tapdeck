@@ -41,12 +41,13 @@
     });
   }
   var toastT;
-  function toast(msg, bad) {
+  function toast(msg, bad, undo) {
     var t = $('#toast');
     t.textContent = msg;
+    if (undo) add(t, h('button', { class: 'small', style: 'margin:0 0 0 10px;pointer-events:auto', text: 'Undo', onclick: function () { t.className = ''; t.textContent = ''; undo(); } }));
     t.className = 'show' + (bad ? ' bad' : '');
     clearTimeout(toastT);
-    toastT = setTimeout(function () { t.className = ''; }, bad ? 4000 : 2200);
+    toastT = setTimeout(function () { t.className = ''; if (undo) t.textContent = ''; }, undo ? 8000 : bad ? 4000 : 2200);
   }
   var LOCAL = /^(127\.|localhost$|\[::1\]$)/.test(location.hostname);
 
@@ -514,10 +515,11 @@
   }
 
   // ------------------------------------------------------------------ voice changer
-  var voiceKey = '';
+  var voiceKey = '', pluginsLooked = false;
+  function voiceNow() { return JSON.stringify([S.voice, info.plugin]); }
   function drawVoice() {
     var box = $('#voice'), v = S.voice, vs = info.voices || [];
-    voiceKey = JSON.stringify(v);
+    voiceKey = voiceNow();
     box.innerHTML = '';
     var chips = h('div', { class: 'chips' });
     vs.forEach(function (x) {
@@ -525,8 +527,8 @@
       if (x.custom) {
         add(chips, h('span', { class: 'notch', style: 'padding:0;margin:0 6px 6px 0;border-radius:8px' },
           h('button', { translate: 'no', class: 'small vbtn' + (on ? ' on' : ''), style: 'margin:0;border:0', text: x.emoji + ' ' + x.name, onclick: function () { pickVoice(x); } }),
-          h('button', { text: '×', title: 'Delete this preset', onclick: function () {
-            if (!confirm('Delete your preset "' + x.name + '"? (Its deck keys go too.)')) return;
+          h('button', { text: '×', title: x.isPlugin ? 'Remove from the voices' : 'Delete this preset', onclick: function () {
+            if (!confirm(x.isPlugin ? 'Remove "' + x.name + '" from the voices? (Its deck keys go too. The plugin stays on the PC.)' : 'Delete your preset "' + x.name + '"? (Its deck keys go too.)')) return;
             api('POST', 'mic/voicedelete', { id: x.id }).then(function (r) { info = r; S = r.settings; drawVoice(); toast('Deleted'); }, function (e) { toast(e.message, true); });
           } })));
         return;
@@ -562,7 +564,7 @@
       slider('Grit', v.drive, 0, 1, 0.05, p100, vs_('drive')),
       h('div', { class: 'row' }, h('label', { text: 'Radio' }), h('div', { class: 'grow' }, sw(v.radio, vs_('radio'), true))));
     var cur = vs.filter(function (x) { return x.id === v.preset && x.custom; })[0];
-    add(box, [chips, body,
+    add(box, [chips, body, drawPlugins(),
       h('div', { class: 'note', text: 'Pick a voice, then fine-tune it with the sliders, and Save as preset to keep it (saving with the same name updates it). Turn on "Hear myself" with headphones to try them.' }),
       h('div', { class: 'chips' },
         h('button', { class: 'small primary', text: 'Save as preset…', onclick: function () {
@@ -577,6 +579,33 @@
           api('POST', 'mic/voicepage').then(function (r) { toast(r.msg); }, function (e) { toast(e.message, true); });
         } }))]);
     updateCardMeta();
+  }
+
+  // VST3 plugins as extra voices
+  function drawPlugins() {
+    var p = info.plugin;
+    if (!p) return null;
+    var box = h('div', { style: 'margin-top:10px' }, h('b', { text: 'Voice plugins (VST3)' }));
+    if (!p.available) { add(box, h('div', { class: 'note', text: p.why })); return box; }
+    function call(path, id, wait) {
+      return api('POST', path, id ? { id: id } : {}, wait).then(function (r) {
+        info = r; S = r.settings; drawVoice(); if (r.msg) toast(r.msg);
+      }, function (e) { toast(e.message, true); });
+    }
+    p.added.forEach(function (x) {
+      var mine = p.id === x.id, say = !mine ? '' : p.state === 'loading' ? 'loading… (your mic is silent until it\'s ready)' :
+        p.state === 'ready' ? (p.editor ? 'its window is open on the PC' : 'loaded') : p.state === 'error' ? p.error.replace(/\.?$/, '.') + ' Your mic is silent while this voice is on.' : '';
+      add(box, h('div', { class: 'row' }, h('label', { translate: 'no', text: x.name }),
+        h('div', { class: 'grow note', style: 'margin:0' + (mine && p.state === 'error' ? ';color:#fbbf24' : ''), text: say }),
+        h('button', { class: 'small', text: 'Open settings', title: 'Opens the plugin\'s own window on the PC', onclick: function () { call('mic/pluginedit', x.id, 20000); } })));
+    });
+    if (p.found.length) add(box, h('div', { class: 'chips' }, p.found.map(function (x) {
+      return h('button', { translate: 'no', class: 'small', text: '+ ' + x.name, onclick: function () { call('mic/pluginadd', x.id); } });
+    })));
+    else if (pluginsLooked && !p.added.length) add(box, h('div', { class: 'note', text: 'No VST3 plugins found on this PC.' }));
+    add(box, [h('div', { class: 'chips' }, h('button', { class: 'small', text: 'Look for plugins on this PC', onclick: function () { pluginsLooked = true; call('mic/plugins'); } })),
+      h('div', { class: 'note', text: 'Install a VST3 voice plugin on the PC, look for it here, then add it as a voice. If it stays silent, open its settings: AI voices often need a voice model chosen there first. Only use plugins from makers you trust: they are programs that run on your PC.' })]);
+    return box;
   }
 
   // ------------------------------------------------------------------ status, devices, monitor
@@ -852,6 +881,26 @@
     updateSoundsToggle((info && info.sounds ? info.sounds : []).length);
   });
   var openTrimFile = '', trimCleanup = null, trimLive = null;
+  // The trims a sound had before, newest last, as [start, end]: kept on this device so Undo still works after saving
+  function oldTrims(file, set) {
+    var all = {};
+    try { all = JSON.parse(localStorage.getItem('td-old-trims')) || {}; } catch (e) { /* none yet, or private mode */ }
+    if (set) {
+      all[file] = set.slice(-10);
+      try { localStorage.setItem('td-old-trims', JSON.stringify(all)); } catch (e) { /* private mode */ }
+    }
+    return Array.isArray(all[file]) ? all[file] : [];
+  }
+  function sameTrim(a, b) { return Math.abs(a[0] - b[0]) < 0.002 && Math.abs(a[1] - b[1]) < 0.002; }
+  function putTrim(file, t, dur) {
+    var full = t[0] <= 0.01 && t[1] >= dur - 0.01;
+    return api('PUT', 'sounds/meta', full ? { file: file, clearTrim: true } : { file: file, start: +t[0].toFixed(3), end: +t[1].toFixed(3) }).then(function (r) {
+      info.sounds = r.sounds;
+      if (openTrimFile === file) closeTrimmer();
+      if (!openTrimFile) drawSounds(); // else the list is redrawn once that trimmer closes
+      return full;
+    });
+  }
   function closeTrimmer() {
     openTrimFile = '';
     if (trimCleanup) { trimCleanup(); trimCleanup = null; }
@@ -899,7 +948,30 @@
       var zAll = h('button', { class: 'small', text: 'Show all', title: 'Show the whole sound', disabled: true, onclick: function () { setView(0, dur); } });
       var inS = h('input', { type: 'text', title: 'Start time, like 1:05.50 or 65.5 (up and down arrows nudge it)' });
       var inE = h('input', { type: 'text', title: 'End time, like 1:05.50 or 65.5 (up and down arrows nudge it)' });
-      var tinfo = h('span', { class: 'tinfo' });
+      var tinfo = h('span', { class: 'tinfo' }), unsaved = h('span', { class: 'tinfo', style: 'color:#fbbf24;margin:0 10px 0 0', text: 'Not saved yet' });
+      var saved = [tS, tE], undo = oldTrims(s.file).slice(), marked = 0;
+      // Remember the handles before they're moved. soft: held arrow keys count as one move
+      function mark(soft) {
+        var now = Date.now();
+        if (!soft || now - marked > 800) undo.push([tS, tE]);
+        marked = soft ? now : 0;
+      }
+      function canUndo() { return undo.some(function (t) { return !sameTrim(t, [tS, tE]); }); }
+      function moveBoth(t) {
+        tS = Math.max(0, Math.min(dur - 0.05, t[0]));
+        tE = Math.min(dur, Math.max(tS + 0.05, t[1]));
+        if (zoomed() && (tS < v0 || tE > v1)) setView(0, dur);
+        follow('s'); syncText(); drawWave();
+      }
+      var bUndo = h('button', { class: 'small', text: 'Undo', title: 'Go back one step, also to trims you saved before', onclick: function () {
+        marked = 0;
+        while (undo.length) {
+          var t = undo.pop();
+          if (!sameTrim(t, [tS, tE])) { moveBoth(t); return; }
+        }
+      } });
+      var bReset = h('button', { class: 'small', text: 'Back to saved', title: 'Put the handles back to the trim you saved last', onclick: function () { mark(); moveBoth(saved); } });
+      var bFull = h('button', { class: 'small', text: 'Full sound', title: 'Select the whole sound', onclick: function () { mark(); moveBoth([0, dur]); } });
       // 5.20 for short clips, 1:05.20 once the sound is a minute or longer
       function clock(x) {
         var c = Math.round(Math.max(0, x) * 100);
@@ -916,6 +988,11 @@
       function syncText() {
         inS.value = clock(tS);
         inE.value = clock(tE);
+        var at = [tS, tE], changed = !sameTrim(at, saved);
+        unsaved.style.display = changed ? '' : 'none';
+        bReset.disabled = !changed;
+        bFull.disabled = sameTrim(at, [0, dur]);
+        bUndo.disabled = !canUndo();
         tinfo.textContent = 'Kept: ' + fmt(Math.max(0, tE - tS)) + ' of ' + fmt(dur);
       }
       // What's playing now: {key, from, to, at}. The place is worked out from the clock; the levels say when it stopped.
@@ -1015,6 +1092,7 @@
       function startDrag(ev) {
         ev.preventDefault();
         var t = posToTime(ev);
+        mark();
         drag = last = Math.abs(t - tS) <= Math.abs(t - tE) ? 's' : 'e';
         moveDrag(ev);
         clearInterval(edgeT);
@@ -1081,11 +1159,11 @@
       function nudge(set, get) {
         return function (ev) {
           var by = ev.key === 'ArrowUp' ? 0.05 : ev.key === 'ArrowDown' ? -0.05 : 0;
-          if (by) { ev.preventDefault(); set(get() + by); }
+          if (by) { ev.preventDefault(); mark(true); set(get() + by); }
         };
       }
-      inS.addEventListener('change', function () { setS(parseTime(inS.value)); });
-      inE.addEventListener('change', function () { setE(parseTime(inE.value)); });
+      inS.addEventListener('change', function () { mark(); setS(parseTime(inS.value)); });
+      inE.addEventListener('change', function () { mark(); setE(parseTime(inE.value)); });
       inS.addEventListener('keydown', nudge(setS, function () { return tS; }));
       inE.addEventListener('keydown', nudge(setE, function () { return tE; }));
       box.innerHTML = '';
@@ -1094,30 +1172,26 @@
         h('div', { class: 'trim-ctl' },
           h('label', { text: 'Start' }), inS,
           h('label', { text: 'End' }), inE,
-          tinfo, h('span', { style: 'white-space:nowrap' }, zOut, ' ', zIn, ' ', zAll)),
+          tinfo, unsaved, h('span', { style: 'white-space:nowrap' }, zOut, ' ', zIn, ' ', zAll)),
         h('div', { class: 'trim-btns' },
           h('button', { class: 'small', text: '▶ Preview (me only)', title: 'Plays only the selected part on your speakers (not sent to Discord)', onclick: function () { show(tS); preview(tS, tE); } }),
           h('button', { class: 'small', text: '■ Stop', onclick: function () { playSeq++; play = null; clearTimeout(replayT); drawWave(); api('POST', 'sounds/stop'); } }),
           h('button', { class: 'small primary', text: 'Save trim', onclick: function () {
-            var full = tS <= 0.01 && tE >= dur - 0.01;
-            var body = full ? { file: s.file, clearTrim: true } : { file: s.file, start: +tS.toFixed(3), end: +tE.toFixed(3) };
-            api('PUT', 'sounds/meta', body).then(function (r) {
-              info.sounds = r.sounds;
-              closeTrimmer();
-              drawSounds();
-              toast(full ? 'Trim reset to full sound' : 'Saved trim (' + fmt(tS) + ' – ' + fmt(tE) + ')');
+            var now = [tS, tE], before = saved;
+            if (sameTrim(now, before)) { closeTrimmer(); return; }
+            putTrim(s.file, now, dur).then(function (full) {
+              oldTrims(s.file, oldTrims(s.file).concat([before]));
+              toast(full ? 'Saved: the full sound plays' : 'Saved trim (' + fmt(now[0]) + ' – ' + fmt(now[1]) + ')', false, function () {
+                putTrim(s.file, before, dur).then(function () {
+                  oldTrims(s.file, oldTrims(s.file).slice(0, -1).concat([now])); // so this can be undone too
+                  toast('The trim is back to how it was');
+                }, function (e) { toast(e.message, true); });
+              });
             }, function (e) { toast(e.message, true); });
           } }),
-          s.trimmed ? h('button', { class: 'small', text: 'Reset', onclick: function () {
-            api('PUT', 'sounds/meta', { file: s.file, clearTrim: true }).then(function (r) {
-              info.sounds = r.sounds;
-              closeTrimmer();
-              drawSounds();
-              toast('Trim reset to full sound');
-            }, function (e) { toast(e.message, true); });
-          } }) : null,
+          bUndo, bReset, bFull,
           h('button', { class: 'small', text: 'Close', onclick: closeTrimmer })),
-        h('div', { class: 'note', style: 'margin:6px 0 0', text: 'Drag the green (start) and amber (end) handles on the waveform; the white line shows where it\'s playing. Move a handle during a preview and it plays the new part. Ctrl + mouse wheel zooms in and out, Shift + mouse wheel moves along. Trimming is non-destructive — click Reset anytime to restore the full sound.' })
+        h('div', { class: 'note', style: 'margin:6px 0 0', text: 'Drag the green (start) and amber (end) handles on the waveform; the white line shows where it\'s playing. Move a handle during a preview and it plays the new part. Ctrl + mouse wheel zooms in and out, Shift + mouse wheel moves along. Nothing changes until you click Save trim, and the original file always stays whole.' })
       ]);
       syncText();
       setTimeout(drawWave, 0);
@@ -1236,7 +1310,7 @@
           api('POST', 'sounds/stop').then(null, function (e) { toast(e.message, true); });
         } }),
         name, r, v,
-        h('button', { class: 'small trim-btn' + (s.trimmed ? ' on' : ''), text: '✂', title: s.trimmed ? 'Trimmed (click to adjust or reset)' : 'Trim start/end of this sound', onclick: function () {
+        h('button', { class: 'small trim-btn' + (s.trimmed ? ' on' : ''), text: '✂', title: s.trimmed ? 'Trimmed (click to change)' : 'Trim start/end of this sound', onclick: function () {
           openTrimmer(s, rowEl);
         } }),
         h('button', { class: 'small danger', text: '✕', title: 'Delete (moved to sounds\\deleted)', onclick: function () {
@@ -1335,7 +1409,7 @@
       if (!first && !full && seq !== patchSeq) return; // a change was made meanwhile: wait for the next refresh
       info = r; S = r.settings;
       drawStatus();
-      if (!first && !full && JSON.stringify(S.voice) !== voiceKey) drawVoice(); // changed from the deck
+      if (!first && !full && voiceNow() !== voiceKey) drawVoice(); // changed from the deck
       if (!first && !full && JSON.stringify([r.micPresets || [], r.micPreset || '']) !== mpKey) {
         drawMicPresets();
         if (S.gain !== undefined) redrawMic(); // a preset was applied from the deck
@@ -1366,7 +1440,7 @@
     { el: '#card-clean', title: 'Clean-up filters', text: 'These run first and stay on even if Effects are bypassed. Low cut removes desk rumble; Find whine removes steady USB hum after 3 seconds of silence; Noise reduction cuts fan hiss.' },
     { el: '#card-fx', title: 'Effects & quick presets', text: 'Start with Natural, Boosted or Broadcast. Gain boosts quiet mics, Gate silences background noise between sentences, Compressor/Normaliser even out loudness, and Limiter prevents clipping.' },
     { el: '#card-sounds', title: 'Soundboard', text: 'Drop audio files here, import from Discord, or pull clips from YouTube. Pick Alphabetical, Date added, or Custom order (drag ⋮⋮ to reorder), trim clips with ✂, and click Sync Soundboard.' },
-    { el: '#card-voice', title: 'Voice changer', text: 'Try built-in voice presets or tweak Pitch, Voice size, Echo, Grit and Radio. Save your own favourites and click Add a Voice changer page to the deck to switch voices from your tablet.' },
+    { el: '#card-voice', title: 'Voice changer', text: 'Try built-in voice presets or tweak Pitch, Voice size, Echo, Grit and Radio, or add a VST3 voice plugin. Save your own favourites and click Add a Voice changer page to the deck to switch voices from your tablet.' },
     { el: '#card-devs', title: 'Devices', text: 'Pick your microphone and virtual cable here. The note underneath shows the exact Input Device name to choose in Discord > Voice & Video.' }
   ];
   var tourIdx = -1;
