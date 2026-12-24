@@ -237,7 +237,9 @@
   .drag-handle:hover { color: var(--tx); background: rgba(255, 255, 255, .07); }
   .drag-handle:active { cursor: grabbing; }
   .snd .play { width: 36px; height: 34px; margin: 0 8px 0 0; padding: 0; font-size: 14px; flex: none; }
+  .snd .play.stop { margin-left: -4px; color: var(--mut); }
   .snd.playing .play { background: var(--ok); border-color: var(--ok); color: #052e16; }
+  .snd.playing .play.stop { background: var(--card2); border-color: var(--ok); color: var(--tx); }
   .snd input[type=text] { flex: 1; min-width: 60px; font-size: 15px; padding: 5px 8px; margin-right: 8px; }
   .snd input[type=range] { width: 86px; flex: none; margin-right: 6px; }
   .snd .v { width: 40px; flex: none; color: var(--mut); font-size: 12px; text-align: right; margin-right: 6px; font-variant-numeric: tabular-nums; }

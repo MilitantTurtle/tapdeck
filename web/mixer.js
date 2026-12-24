@@ -1231,6 +1231,9 @@
         h('button', { class: 'play', text: '▶', title: 'Play', onclick: function () {
           api('POST', 'sounds/play', { file: s.file }).then(function (x) { if (trimLive && openTrimFile === s.file && x.msg !== 'Stopped') trimLive.played(); }, function (e) { toast(e.message, true); });
         } }),
+        h('button', { class: 'play stop', text: '■', title: 'Stop this sound', onclick: function () {
+          api('POST', 'sounds/stop', { file: s.file }).then(null, function (e) { toast(e.message, true); });
+        } }),
         name, r, v,
         h('button', { class: 'small trim-btn' + (s.trimmed ? ' on' : ''), text: '✂', title: s.trimmed ? 'Trimmed (click to adjust or reset)' : 'Trim start/end of this sound', onclick: function () {
           openTrimmer(s, rowEl);

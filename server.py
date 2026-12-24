@@ -1077,7 +1077,7 @@ def _api_mic(self, method, ep, q=None):
         mic.preview_sound(b.get("file", ""), b.get("start"), b.get("end"))
         return self.send(200, {"ok": True})
     if ep == "sounds/stop" and method == "POST":
-        mic.stop_sounds()
+        mic.stop_sounds(self.body().get("file") or None)  # no file: all of them
         return self.send(200, {"ok": True})
     if ep == "sounds/upload" and method == "POST":
         b = self.body(limit=48 * 1024 * 1024)

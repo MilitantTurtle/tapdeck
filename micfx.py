@@ -1418,10 +1418,11 @@ class MicEngine:
             return "Playing into the mic only: your speakers won't open (%s)" % (self.local_err or "unknown error")
         return None
 
-    def stop_sounds(self):
+    def stop_sounds(self, f=None):
+        """Stop sound f, or everything."""
         if HAVE:
-            self.mix_local.stop()
-            self.mix_cable.stop()
+            self.mix_local.stop(f)
+            self.mix_cable.stop(f)
 
     def playing(self):
         if not HAVE:
