@@ -117,9 +117,13 @@ class Host:
             with open(tmp, "wb") as f:
                 f.write(data)
             os.replace(tmp, self.state)
-            self.send(b"J", {"event": "saved"})
         except Exception as e:
             print("plugin settings not saved: %s" % e, file=sys.stderr)
+            return
+        try:
+            self.send(b"J", {"event": "saved"})
+        except Exception:
+            pass  # TapDeck already closed; the state file is on disk
 
     # ---- the pipe (its own thread: audio goes on while the plugin's window is open)
     def read(self):

@@ -143,15 +143,24 @@ loading, or if it stops, your mic is silent rather than sending your real voice.
 
 <sub>The mixer window (tray > Mic & Soundboard), with demo sounds and devices.</sub>
 
-Your mic first goes through clean-up filters (**noise reduction** for steady hiss and fans, low cut for
-rumble, a **whine filter** and an optional high cut), then gain, noise gate, compressor and normaliser; then sounds are mixed in and a limiter stops
-clipping (about 20 ms of extra delay). For a mic that whines (USB mics often pick up a tone every 1 kHz),
+Your mic first goes through clean-up filters (**AI noise remover** powered by DPDFNet-2 — Apache 2.0, 10 MB one-time download on first enable, with *Keep quiet speech* and *Keep word endings* options — or built-in **noise reduction** with **Find background noise** to learn a steady fan in 5 quiet seconds, low cut for rumble, a **whine filter** and an optional high cut), then gain, noise gate, compressor (with **Reset to default**) and normaliser; then sounds are mixed in and a limiter stops
+clipping (about 20 ms of extra delay; +50 ms with AI noise remover). For a mic that whines (USB mics often pick up a tone every 1 kHz),
 press **Find whine** in the mixer while you're quiet: it listens for 2.5 s and puts narrow notch filters
 on every tone it hears, filling in the rest of a harmonic series. **My mic presets** saves all of that
 (clean-up, boost, gate, compressor, normaliser, limiter) under a name, and a *Mic preset* key switches to it. Your voice only reaches TapDeck Mic while TapDeck is
 running; the *TapDeck Mic* and *Mic effects* keys switch it and the effects on and off. Settings live in
-`data/mic.json`. It needs `numpy`, `sounddevice`, `soundfile` and `scipy` (in `requirements.txt`); without
+`data/mic.json`. It needs `numpy`, `sounddevice`, `soundfile`, `scipy` and (for AI noise removal) `onnxruntime` (in `requirements.txt`); without
 them the rest of TapDeck works as before.
+
+### Mouse & Keyboard page and TaskDeck Manager
+- **Mouse & Keyboard page:** included by default (or add one from Edit > *New page* > *Mouse & Keyboard*). It starts
+  guarded behind an **Enable** button so swiping left still flips back to your other pages; tap **Enable** to use the
+  trackpad (move, tap-click, double-tap-drag, two-finger right-click & scroll, right scroll strip, Left/Mid/Right/Drag-lock,
+  live tablet typing and PC shortcut bar) or toggle to a full 6-row built-in **PC Keyboard** with `Esc` and `F1–F12` along
+  the top. Tap **Lock** (or switch pages via the clickable top dots / header swipe) to re-engage the guard.
+- **TaskDeck Manager:** a built-in *PC action* key (included on the default PC page) that opens a popup listing your
+  visible running windows with search, sort (open order / RAM / name), **Focus**, graceful **Close**, and two-tap
+  confirmed **Kill** (`taskkill /F`). TapDeck itself and Windows system processes are protected.
 
 ### Voice typing (optional)
 A *Voice typing* key records the PC's microphone (the one picked in the mixer, through the same clean-up
@@ -191,7 +200,8 @@ and when the PC doesn't answer it switches by itself to a Home Assistant-only de
 the Home Assistant keys working and the PC keys dimmed), then back again when the PC returns.
 
 1. Build the files, giving the PC's address as the phone/tablet reaches it:
-   `.\make-ha-bundle.ps1 -PcUrl http://<pc-ip>:8686` (writes `ha-bundle\tapdeck`).
+   `.\make-ha-bundle.ps1 -PcUrl http://<pc-ip>:8686` (writes `ha-bundle\tapdeck`). If you also reach Home Assistant and
+   the PC over a VPN such as ZeroTier or Tailscale, pass `-PcByHost @{ '<ha-vpn-ip>' = 'http://<pc-vpn-ip>:8686' }`.
 2. Copy that `tapdeck` folder into Home Assistant's `config/www/` (Home Assistant serves `www` at
    `/local`; if `www` didn't exist before, restart Home Assistant once).
 3. On the phone/tablet open `http://<home-assistant>:8123/local/tapdeck/index.html` and add *that* to the
@@ -253,7 +263,7 @@ keep `allow` narrow.
 
 ## Files
 `tray.py` (tray icon; runs the server), `server.py` (HTTP server and API), `winactions.py` (audio, keys, windows, app list),
-`micfx.py` (TapDeck Mic: mic effects, voice changer, soundboard mixing), `voiceshift.py` (natural voices), `plugins.py` + `pluginhost.py` (VST3 voice plugins), `dictate.py` + `dictate_worker.py` (voice typing), `stream.py` (camera keys), `discordcache.py` (sounds from Discord's cache), `vbcable.py` (VB-CABLE installer), `paths.py` (where files live, source or exe), `netinfo.py`, `startup.py`,
+`micfx.py` (TapDeck Mic: mic effects, voice changer, soundboard mixing), `denoise_ai.py` (optional AI noise remover, DPDFNet-2), `voiceshift.py` (natural voices), `plugins.py` + `pluginhost.py` (VST3 voice plugins), `dictate.py` + `dictate_worker.py` (voice typing), `stream.py` (camera keys), `discordcache.py` (sounds from Discord's cache), `vbcable.py` (VB-CABLE installer), `paths.py` (where files live, source or exe), `netinfo.py`, `startup.py`,
 `web/setup.html` + `web/setup.js` (setup wizard), `build.ps1` + `packaging/` (exe and installer), `web/mixer.html` + `web/mixer.js` (the mixer),
 `stats.py` (AIDA64 shared memory/registry, fallback psutil + NVML), `appicons.py` (shell icons to
 PNG), `defaults.py` (first-run pages and settings), `web/index.html` + `web/shell.js` (the shell),

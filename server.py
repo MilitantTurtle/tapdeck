@@ -252,6 +252,7 @@ BUILTINS = {
     "monitors_off": wa.monitors_off,
     "show_desktop": lambda: (wa.send_combo("win+d"), "Desktop")[1],
     "task_manager": lambda: (wa.send_combo("ctrl+shift+esc"), "Task Manager")[1],
+    "taskdeck_manager": lambda: "TaskDeck Manager opens on the deck",
     "stop_sounds": lambda: (mic.stop_sounds(), "Sounds stopped")[1],
     "mic_on": lambda: mic_toggle("enabled"),
     "mic_fx": lambda: mic_toggle("bypass"),
@@ -958,6 +959,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_mic(method, ep, q)
         if ep == "dictate" or ep.startswith("dictate/"):
             return self.api_dictate(method, ep)
+        if ep.startswith("input/"):
+            return self.api_input(method, ep)
+        if ep == "windows" or ep.startswith("windows/"):
+            return self.api_windows(method, ep)
         if ep == "stream/frame" and method == "GET":
             return self.stream_frame(q)
         if ep == "aida" and method == "GET":
@@ -990,7 +995,7 @@ def mic_info():
     return {"available": micfx.HAVE, "why": micfx.WHY, "settings": mic.settings(), "status": mic.status(),
             "devices": mic.devices(), "sounds": mic.sounds(), "winMic": _win_mic(), "voices": voice_list(),
             "micPresets": mic.mic_presets() if micfx.HAVE else [], "micPreset": mic.s.get("micPreset", ""),
-            "plugin": mic.plugin_info()}
+            "plugin": mic.plugin_info(), "aiNoise": bool(micfx.HAVE and mic.ai and mic.ai.available())}
 
 
 def voice_list():
@@ -1074,6 +1079,10 @@ def _api_mic(self, method, ep, q=None):
         r = mic.find_whine()
         log.info("find whine: base %s, %d notches", r["base"], len(r["notches"]))
         return self.send(200, dict(mic_info(), ok=True, whine=r))
+    if ep == "mic/findnoise" and method == "POST":
+        r = mic.find_noise()
+        log.info("find background noise: %s dB, reduced by %s dB, %d notches", r["level"], r["cut"], r["tones"])
+        return self.send(200, dict(mic_info(), ok=True, noise=r))
     if ep == "mic/rescan" and method == "POST":
         mic.rescan()
         return self.send(200, dict(mic_info(), ok=True))
@@ -1548,6 +1557,62 @@ def _api_dictate(self, method, ep):
 
 
 Handler.api_dictate = _api_dictate
+
+
+def _api_input(self, method, ep):
+    if method != "POST":
+        return self.err(405, "Method not allowed")
+    b = self.body()
+    if not isinstance(b, dict):
+        return self.err(400, "Bad input")
+    try:
+        if ep == "input/mouse":
+            op = b.get("op")
+            if op == "move":
+                wa.mouse_move(float(b.get("dx", 0)), float(b.get("dy", 0)))
+            elif op in ("click", "double", "down", "up"):
+                wa.mouse_button(b.get("button", "left"), op)
+            elif op == "scroll":
+                wa.mouse_scroll(float(b.get("dx", 0)), float(b.get("dy", 0)))
+            else:
+                return self.err(400, "Unknown mouse action")
+            return self.send(200, {"ok": True})
+        if ep == "input/key":
+            wa.send_input_key(text=b.get("text"), key=b.get("key"), mods=b.get("mods"), combo=b.get("combo"))
+            return self.send(200, {"ok": True})
+    except Exception as e:
+        return self.send(200, {"ok": False, "error": str(e)})
+    return self.err(404, "Unknown API")
+
+
+Handler.api_input = _api_input
+
+
+def _api_windows(self, method, ep):
+    try:
+        if ep == "windows" and method == "GET":
+            return self.send(200, {"ok": True, "windows": wa.list_windows()})
+        if ep == "windows/action" and method == "POST":
+            b = self.body()
+            op = (b.get("op") or "").lower()
+            if op == "focus":
+                msg = wa.focus_window(b["hwnd"])
+            elif op == "close":
+                msg = wa.close_window(b["hwnd"])
+                time.sleep(0.18)
+            elif op in ("kill", "killtree"):
+                msg = wa.kill_process(b["pid"], tree=(op == "killtree"))
+                time.sleep(0.18)
+            else:
+                return self.err(400, "Unknown window action")
+            log.info("windows [%s] %s -> %s", self.client_address[0], op, msg)
+            return self.send(200, {"ok": True, "msg": msg, "windows": wa.list_windows()})
+    except Exception as e:
+        return self.send(200, {"ok": False, "error": str(e), "windows": wa.list_windows()})
+    return self.err(404, "Unknown API")
+
+
+Handler.api_windows = _api_windows
 
 
 def save_icon(png):

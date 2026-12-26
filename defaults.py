@@ -56,7 +56,7 @@ DEFAULT_CONFIG = {
             b("b10", "Lock PC", svg("lock"), bi("lock")),
             b("b11", "Show desktop", svg("desktop"), bi("show_desktop")),
             b("b12", "Task Manager", svg("pulse"), bi("task_manager"), live="cpu"),
-            b("b13", "Stop media", svg("stop"), bi("stop_media")),
+            b("b13", "TaskDeck Manager", svg("window"), bi("taskdeck_manager")),
             b("b14", "Snip", svg("crop"), {"type": "hotkey", "keys": "win+shift+s"}),
             b("b15", "Monitors off", svg("moon"), bi("monitors_off")),
         ])},
@@ -69,6 +69,7 @@ DEFAULT_CONFIG = {
             b("snd-fx", "Mic effects", svg("sparkle"), bi("mic_fx")),
             b("snd-stop", "Stop sounds", svg("stop"), bi("stop_sounds")),
         ])},
+        {"id": "pad", "name": "Mouse & Keyboard", "kind": "pad", "buttons": []},
     ],
 }
 

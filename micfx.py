@@ -41,6 +41,10 @@ try:
     HAVE_FILTERS = True
 except Exception:  # pragma: no cover
     HAVE_FILTERS = False
+try:
+    import denoise_ai
+except Exception:  # pragma: no cover - no numpy
+    denoise_ai = None
 
 RATE = 48000
 BLOCK = 480            # 10 ms
@@ -63,7 +67,10 @@ DEFAULTS = {
     "bypass": False,        # effects off (the clean-up filters stay on)
     # clean-up filters, before everything else: low cut (rumble), notches (whine/hum tones), high cut (hiss)
     "clean": {"lowCut": True, "lowCutHz": 80.0, "notch": False, "notches": [], "notchWidth": 40.0,
-              "highCut": False, "highCutHz": 12000.0, "denoise": False, "denoiseDb": 15.0},
+              "highCut": False, "highCutHz": 12000.0, "denoise": False, "denoiseDb": 15.0,
+              "noise": [], "noiseTrip": 6.0,  # the background learned by Find background noise (learn_noise)
+              "ai": False, "aiQuiet": False,  # AI noise removal (denoise_ai.py), instead of "denoise"; for faint voices
+              "aiEnds": False},  # and keep the soft ends of words
     "gain": 6.0,            # dB
     "gate": {"on": True, "threshold": -50.0},
     "comp": {"on": True, "threshold": -24.0, "ratio": 3.0, "attack": 5.0, "release": 150.0, "makeup": 4.0},
@@ -98,6 +105,7 @@ RANGES = {
     ("voice", "echoMs"): (0, 800), ("voice", "echoFb"): (0, 0.9), ("voice", "echoMix"): (0, 1), ("voice", "drive"): (0, 1),
     ("voice", "size"): (-6, 6), ("voice", "flat"): (0, 300),
     ("clean", "notchWidth"): (5, 200), ("clean", "denoiseDb"): (3, 40), ("clean", "notches"): (30, RATE / 2 - 150),
+    ("clean", "noise"): (-200, 80), ("clean", "noiseTrip"): (3, 15),
 }
 
 
@@ -327,8 +335,15 @@ class Denoise:
     level of each band over the last ~1.5 s (so it adapts by itself), and a decision-directed Wiener gain
     (Ephraim-Malah), which keeps the 'musical noise' of plain spectral subtraction down. Adds N samples
     (about 11 ms) of delay.
+
+    With a learned background (learn_noise) it knows the noise from the start, and fades to silence whenever
+    nothing rises above it. The live estimate still counts: a louder fan is followed, and a background that got
+    quieter (other mic, lower input level) can't make it mistake your voice for noise.
     """
     N, HOP = 512, 256
+    BANDS = np.array([2, 5, 8, 12, 17, 24, 34, 48, 68, 96]) if HAVE else None  # band edges, 190 Hz to 9 kHz
+    PAUSE = 0.001                       # -60 dB between words
+    HOLD = 56                           # frames it stays open after the last sound (~0.3 s)
 
     def __init__(self):
         self.win = np.sqrt(np.hanning(self.N + 1)[:-1]).astype(np.float32)  # periodic: sums to 1 at 50% overlap
@@ -346,9 +361,24 @@ class Denoise:
         self.noise = None
         self.g_prev = np.ones(nb)
         self.p_prev = np.zeros(nb)
+        self.learned_db, self.learned = None, None
+        self.above = np.zeros(len(self.BANDS) - 1)
+        self.hold, self.g_pause = self.HOLD, 1.0
 
-    def process(self, x, reduction_db):
+    @classmethod
+    def rise(cls, P, noise, prev):
+        """How far each band is above the noise (power ratio), smoothed over the last few frames."""
+        return 0.5 * prev + 0.5 * np.add.reduceat(P / noise, cls.BANDS)[:-1] / np.diff(cls.BANDS)
+
+    def process(self, x, reduction_db, learned_db=None, trip_db=6.0):
         floor = db2lin(-reduction_db)
+        if learned_db is not self.learned_db:
+            self.learned_db = learned_db
+            ok = learned_db is not None and len(learned_db) == self.N // 2 + 1
+            self.learned = 10.0 ** (np.array(learned_db) / 10.0) if ok else None
+            self.hold, self.g_pause = self.HOLD, 1.0
+        trip = 10.0 ** (trip_db / 10.0)
+        keep = 9 if self.learned is None else 25  # with a learned background there's no hurry: ~4 s
         self.inbuf = np.concatenate((self.inbuf, x))
         out = []
         sec = 30                        # frames per minimum-tracking section (~160 ms); 9 sections ~ 1.5 s
@@ -362,12 +392,14 @@ class Denoise:
             self.frames += 1
             if self.frames % sec == 0:
                 self.mins.append(self.cur_min)
-                self.mins = self.mins[-9:]
+                self.mins = self.mins[-keep:]
                 self.cur_min = self.smooth.copy()
             if self.mins:
                 est = np.minimum(np.min(self.mins, axis=0), self.cur_min) * 2.0  # the minimum sits below the mean
             else:
                 est = self.smooth
+            if self.learned is not None:
+                est = np.clip(self.learned, est, 8.0 * est) if self.mins else self.learned
             self.noise = est if self.noise is None else 0.9 * self.noise + 0.1 * est
             nz = self.noise + 1e-12
             gamma = P / nz
@@ -376,6 +408,11 @@ class Denoise:
             g = np.convolve(g, (0.25, 0.5, 0.25), mode="same")  # a little smoothing across bands
             g = np.maximum(g, floor)
             self.g_prev, self.p_prev = g, P
+            if self.learned is not None:
+                self.above = self.rise(P, nz, self.above)
+                self.hold = self.HOLD if self.above.max() > trip else self.hold - 1
+                self.g_pause = 1.0 if self.hold > 0 else max(self.PAUSE, self.g_pause * 0.85)
+                g = g * self.g_pause
             y = np.fft.irfft(X * g, self.N).astype(np.float32) * self.win
             self.outacc += y
             out.append(self.outacc[:self.HOP].copy())
@@ -384,6 +421,40 @@ class Denoise:
             self.outq = np.concatenate([self.outq] + out)
         y, self.outq = self.outq[:len(x)], self.outq[len(x):]
         return y
+
+
+def learn_noise(x):
+    """The background in a recording of 'silence' (after the clean-up filters), for Denoise.
+
+    Returns (power per band in dB, how many dB a sound must rise above it to count as sound, level in dBFS).
+    Short sounds such as a click or a chair are left out; too many of them (talking) is an error.
+    """
+    N, H = Denoise.N, Denoise.HOP
+    if len(x) < RATE:
+        raise RuntimeError("Not enough audio to learn the background noise")
+    if np.abs(x).max() < 1e-7:
+        raise RuntimeError("The microphone sends no sound at all. Is it muted?")
+    win = np.sqrt(np.hanning(N + 1)[:-1])
+    P = np.abs(np.fft.rfft(np.lib.stride_tricks.sliding_window_view(x, N)[::H] * win, axis=1)) ** 2 + 1e-12
+
+    def rises(noise):
+        prev, out = np.ones(len(Denoise.BANDS) - 1), []
+        for p in P:
+            prev = Denoise.rise(p, noise, prev)
+            out.append(prev.max())
+        return 10 * np.log10(np.array(out))
+    # start from the quietest moments, then take everything that sounds like them
+    level = np.convolve(P[:, Denoise.BANDS[0]:Denoise.BANDS[-1]].mean(axis=1), np.ones(9) / 9, mode="same")
+    level[:4] = level[-4:] = np.inf  # half-filled averages
+    quiet = P[level <= np.quantile(level, 0.3)].mean(axis=0)
+    loud = rises(quiet) > 9.0
+    if loud.mean() > 0.25:
+        raise RuntimeError("Heard more than background noise. Stay quiet and try again")
+    loud = np.convolve(loud, np.ones(9), mode="same") > 0  # and the moments around it
+    noise = P[~loud].mean(axis=0) if (~loud).sum() > 60 else quiet
+    trip = float(np.quantile(rises(noise)[~loud], 0.998)) + 2.0 if (~loud).sum() > 60 else 9.0
+    rms = float(10 * np.log10((noise[0] + 2 * noise[1:-1].sum() + noise[-1]) / (N * (win ** 2).sum())))
+    return [round(float(v), 1) for v in 10 * np.log10(noise)], round(min(12.0, max(4.0, trip)), 1), rms
 
 
 def find_tones(x, sr=RATE):
@@ -449,6 +520,7 @@ class Chain:
         self.filters = Filters()
         self.denoise = Denoise()
         self.dn_on = False
+        self.ai = None  # denoise_ai.AiDenoise (Mic sets it)
         self.voice = VoiceFX()
         self.plugin = None  # runs a block through the voice plugin (Mic sets it)
         self.voice_on = False
@@ -462,15 +534,20 @@ class Chain:
         self.m = {"in": -90.0, "gate": False, "gr": 0.0, "agc": 0.0, "out": -90.0}
         self.filters.key = None
         self.denoise.reset()
+        if self.ai:
+            self.ai.reset()
 
     def process(self, x, s):
         c = s["clean"]
         x = self.filters.process(x, c)
-        if c["denoise"]:
+        ai = self.ai.process(x, c["aiQuiet"], c["aiEnds"]) if self.ai and c["ai"] else None
+        if ai is not None:
+            x, self.dn_on = ai, False
+        elif c["denoise"]:
             if not self.dn_on:
                 self.denoise.reset()
                 self.dn_on = True
-            x = self.denoise.process(x, c["denoiseDb"])
+            x = self.denoise.process(x, c["denoiseDb"], c["noise"], c["noiseTrip"])
         else:
             self.dn_on = False
         if s.get("bypass"):
@@ -635,6 +712,7 @@ class MicEngine:
         self.thread = None
         self.stopping = False
         self.probe = None
+        self.listening = threading.Lock()  # one Find whine / Find background noise at a time
         self.zero_run = 0
         self.ext_streams = set()  # other code's open streams (voice typing): PortAudio mustn't restart under them
         self.found = []  # VST3 plugins on this PC
@@ -645,6 +723,11 @@ class MicEngine:
         self.chain, self.lim = Chain(), Limiter()
         self.plugin = plugins.Plugin(data_dir, Ring)
         self.chain.plugin = self.plugin.process
+        self.data_dir = data_dir
+        self.ai = denoise_ai.AiDenoise(data_dir) if denoise_ai else None
+        if self.ai:
+            self.chain.ai = self.ai
+            self.ai.set(self.s["clean"]["ai"])
         self.ring_cable, self.ring_mon = Ring(), Ring()
         self.mix_cable = Mixer(lambda f: self._vol(f) * self.s["soundsMic"] / 100.0)
         self.mix_local = Mixer(lambda f: self._vol(f) * self.s["soundsLocal"] / 100.0)
@@ -710,6 +793,8 @@ class MicEngine:
                         self.cache_order.clear()
                     self.s[k] = new
             self._save()
+        if "clean" in (patch or {}) and HAVE and self.ai:
+            self.ai.set(self.s["clean"]["ai"])
         if "voice" in (patch or {}):
             if HAVE and (patch["voice"] or {}).get("plugin") and self.plugin.state == "error":
                 self.plugin.stop()  # its voice was picked again: try again
@@ -745,6 +830,9 @@ class MicEngine:
         if isinstance(default, list):
             lo, hi = RANGES.get(key, (-1e9, 1e9))
             vals = [float(i) for i in (v if isinstance(v, list) else [])]
+            if key == ("clean", "noise"):  # one value per band, in order; anything else means none
+                ok = HAVE and len(vals) == Denoise.N // 2 + 1 and all(math.isfinite(i) for i in vals)
+                return [round(max(lo, min(hi, i)), 1) for i in vals] if ok else []
             return sorted(round(max(lo, min(hi, i)), 1) for i in vals if math.isfinite(i))[:48]
         if key == ("retrigger",):
             return v if v in ("restart", "stop", "overlap") else "restart"
@@ -943,10 +1031,16 @@ class MicEngine:
             if HAVE:
                 self.mix_cable.stop()
 
-    def find_whine(self, seconds=2.5):
-        """Record the mic for a moment (the user stays quiet), find steady tones and set notches for them."""
-        if not HAVE_FILTERS:
-            raise RuntimeError("The whine filter needs scipy (pip install scipy)")
+    def _listen(self, seconds):
+        """Record the raw mic for a moment."""
+        if not self.listening.acquire(blocking=False):
+            raise RuntimeError("Already listening to the microphone")
+        try:
+            return self._listen_now(seconds)
+        finally:
+            self.listening.release()
+
+    def _listen_now(self, seconds):
         n = int(seconds * RATE)
         if self.in_stream is not None:  # TapDeck Mic is running: take the raw mic from its callback
             self.probe = []
@@ -965,7 +1059,44 @@ class MicEngine:
                            extra_settings=sd.WasapiSettings(auto_convert=True))
                 return r[:, 0]
             x = self._call(rec, timeout=seconds + 8)
-        x = x[int(0.2 * RATE):]  # skip the start
+        return x
+
+    def find_noise(self, wait=0.5, seconds=4.0):
+        """Learn the background (the user stays quiet) and set up noise reduction to take it out.
+
+        Waits first, so the click on the button isn't in the recording. A thin whine above 1 kHz also gets a
+        notch: that takes it out completely and hardly touches a voice.
+        """
+        if not HAVE_FILTERS:
+            raise RuntimeError("The noise finder needs scipy (pip install scipy)")
+        time.sleep(wait)
+        x = self._listen(seconds + 0.2)[int(0.2 * RATE):].astype(np.float32)  # a fresh recording starts with a gap
+        c = copy.deepcopy(self.s["clean"])
+
+        def cleaned():  # as the noise reduction will hear it, without the filters' own start
+            return Filters().process(np.concatenate((x[:RATE // 2][::-1], x)), c)[RATE // 2:]
+        y = cleaned()
+        learn_noise(y)  # stops here if it wasn't quiet, before anything is changed
+        old = c["notches"] if c["notch"] else []
+        new = [round(float(f), 1) for f, _ in find_tones(y) if f > 1000 and all(abs(f - o) > c["notchWidth"] for o in old)]
+        new = new[:48 - len(old)]
+        if new:
+            c["notch"], c["notches"] = True, sorted(old + new)
+            y = cleaned()
+        noise, trip, level = learn_noise(y)
+        # under your voice only as much as needed (between words it goes silent anyway): more would sound watery
+        cut = float(round(min(18.0, max(10.0, level + self.s["gain"] + 64.0))))
+        patch = {"denoise": True, "denoiseDb": cut, "noise": noise, "noiseTrip": trip}
+        if new:
+            patch.update({"notch": True, "notches": c["notches"]})
+        self.update({"clean": patch})
+        return {"level": round(level, 1), "cut": cut, "tones": len(new)}
+
+    def find_whine(self, seconds=2.5):
+        """Record the mic for a moment (the user stays quiet), find steady tones and set notches for them."""
+        if not HAVE_FILTERS:
+            raise RuntimeError("The whine filter needs scipy (pip install scipy)")
+        x = self._listen(seconds)[int(0.2 * RATE):]  # skip the start
         tones = find_tones(x)
         notches, base = plan_notches(tones)
         if notches:
@@ -1816,7 +1947,11 @@ class MicEngine:
         return {"on": self.in_stream is not None, "in": round(m["in"], 1), "gate": m["gate"], "gr": round(m["gr"], 1),
                 "agc": round(m["agc"], 1), "post": round(m["out"], 1),
                 "out": round(self.out_pk if self.cable is not None else -90, 1),
-                "lim": round(self.lim.gr if self.cable is not None else 0, 1), "playing": self.playing()}
+                "lim": round(self.lim.gr if self.cable is not None else 0, 1), "playing": self.playing(), "ai": self.ai_info()}
+
+    def ai_info(self):
+        a = self.ai if HAVE else None
+        return {"state": a.state, "error": a.err, "msg": a.msg} if a else {"state": "off", "error": "", "msg": ""}
 
     def mic_presets(self):
         return [{"id": p["id"], "name": p["name"], "emoji": p.get("emoji") or ""} for p in self.s.get("micPresets") or []]

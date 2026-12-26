@@ -9,7 +9,9 @@
 */
 (function () {
   var C = window.TD_SHELL || {};
-  var PC = String(C.pc || '').replace(/\/+$/, '');           // '' = this server is the PC
+  var HOST = String(location.hostname || '').toLowerCase();
+  var PC_RAW = (C.pcByHost && C.pcByHost[HOST]) || C.pc || '';
+  var PC = String(PC_RAW).replace(/\/+$/, '');               // '' = this server is the PC
   var SELF = location.protocol + '//' + location.host;
   var PC_ORIGIN = PC ? originOf(PC) : SELF;
   var SA = window.navigator.standalone ? '1' : '0';

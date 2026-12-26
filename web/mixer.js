@@ -291,7 +291,7 @@
     var mpObj = mps.filter(function (p) { return p.id === curMp; })[0];
     setMeta('meta-mpresets', mpObj ? ((mpObj.emoji ? mpObj.emoji + ' ' : '') + mpObj.name) : (mps.length ? mps.length + ' saved' : ''), !!mpObj, !!mpObj);
     setMeta('meta-mon', S.monitor && S.monitor.on ? ('On · ' + Math.round(S.monitor.vol) + '%') : 'Off', !!(S.monitor && S.monitor.on));
-    var c = S.clean || {}, cn = (c.denoise ? 1 : 0) + (c.notch ? 1 : 0) + (c.lowCut ? 1 : 0) + (c.highCut ? 1 : 0);
+    var c = S.clean || {}, cn = (c.denoise || c.ai ? 1 : 0) + (c.notch ? 1 : 0) + (c.lowCut ? 1 : 0) + (c.highCut ? 1 : 0);
     setMeta('meta-clean', cn ? (cn + ' on') : 'Off', cn > 0);
     setMeta('meta-fx', S.bypass ? 'Bypassed' : 'On', !S.bypass);
     var sc = (info.sounds || []).length;
@@ -430,6 +430,8 @@
   // ------------------------------------------------------------------ clean-up filters
   function hz(v) { return v >= 1000 ? (Math.round(v / 10) / 100) + ' kHz' : Math.round(v) + ' Hz'; }
   function setClean(sub) { return set('clean', sub); }
+  var AI_NOTE = 'For fans, keyboards and other noise, but not other people talking. Used instead of Noise reduction below; adds 0.05 seconds of delay.';
+  var aiShown = '';
   function drawClean() {
     var box = $('#clean'), c = S.clean;
     box.innerHTML = '';
@@ -451,6 +453,23 @@
         drawClean();
       }, function (e) { toast(e.message, true); findBtn.disabled = false; findBtn.textContent = 'Find whine'; });
     } });
+    var noiseBtn = h('button', { class: 'small primary', text: 'Find background noise', onclick: function () {
+      noiseBtn.disabled = findBtn.disabled = true;
+      noiseBtn.textContent = 'Get quiet…';
+      var listenT = setTimeout(function () { noiseBtn.textContent = 'Listening… stay quiet'; }, 500); // the PC waits as long
+      api('POST', 'mic/findnoise', null, 25000).then(function (r) {
+        clearTimeout(listenT);
+        info = r; S = r.settings;
+        toast('Background noise found and removed');
+        drawClean();
+      }, function (e) {
+        clearTimeout(listenT);
+        toast(e.message, true);
+        noiseBtn.disabled = findBtn.disabled = false;
+        noiseBtn.textContent = 'Find background noise';
+      });
+    } });
+    var learned = (c.noise || []).length > 0;
     var addIn = h('input', { type: 'text', class: 'hz', placeholder: 'Hz', inputmode: 'decimal' });
     function setNotches(list) {
       S.clean.notches = list.slice().sort(function (a, b) { return a - b; });
@@ -478,10 +497,28 @@
     var lowBody = h('div', { class: 'fx-body' + (c.lowCut ? '' : ' off') }, slider('Below', c.lowCutHz, 20, 300, 5, hz, setClean('lowCutHz')));
     var highBody = h('div', { class: 'fx-body' + (c.highCut ? '' : ' off') }, slider('Above', c.highCutHz, 3000, 20000, 100, hz, setClean('highCutHz')));
     var dnBody = h('div', { class: 'fx-body' + (c.denoise ? '' : ' off') }, slider('Reduce by', c.denoiseDb, 3, 40, 1, function (v) { return Math.round(v) + ' dB'; }, setClean('denoiseDb')),
-      h('div', { class: 'note', text: 'Learns the background by itself in a second or two. Too much makes your voice sound watery: 10-20 dB is usually right.' }));
-    add(box, [
+      h('div', { class: 'note', text: learned ? 'Your background is learned: silent between words, and reduced this much while you talk. Press the button again if your fan or mic changes.'
+        : 'Learns the background by itself in a second or two. Too much makes your voice sound watery: 10-20 dB is usually right.' }));
+    // the AI does the same job better, so the older noise reduction rests while it's on
+    var dnBox = h('div', c.ai ? { style: 'opacity:.45' } : {});
+    if (info.aiNoise || c.ai) add(box, [
+      head('ai', 'AI noise remover', 'keeps your voice and removes the rest, also while you talk', function (v) { dnBox.style.opacity = v ? .45 : 1; aiShown = ''; }),
+      h('div', { class: 'note', id: 'ai-state', text: AI_NOTE }),
+      head('aiQuiet', 'Keep quiet speech', 'stops the AI from cutting off your voice when you talk softly'),
+      head('aiEnds', 'Keep word endings', 'keeps the soft end of a word, like the d in bad; a click right after a word can get through')
+    ]);
+    aiShown = '';
+    add(box, dnBox);
+    add(dnBox, [
       head('denoise', 'Noise reduction', 'removes steady hiss, static and fan noise, even under your voice', function (v) { dnBody.className = 'fx-body' + (v ? '' : ' off'); }),
-      dnBody,
+      h('div', { class: 'chips' }, noiseBtn, learned ? h('button', { class: 'small', text: 'Forget', title: 'Forget the learned background', onclick: function () {
+        S.clean.noise = [];
+        patch({ clean: { noise: [] } });
+        drawClean();
+      } }) : null, h('span', { class: 'note', style: 'margin:0', text: learned ? 'Learned ✓' : 'Stay quiet for 5 seconds and leave the fan on.' })),
+      dnBody
+    ]);
+    add(box, [
       head('notch', 'Whine filter', 'removes steady tones (USB whine, electrical hum)', function (v) { notchBody.className = 'fx-body' + (v ? '' : ' off'); }),
       notchBody,
       head('lowCut', 'Low cut', 'removes rumble, desk knocks and mains hum', function (v) { lowBody.className = 'fx-body' + (v ? '' : ' off'); }),
@@ -491,6 +528,18 @@
       h('div', { class: 'note', text: 'Clean-up comes first and stays on when Effects are off. Use "Hear myself" (with headphones) to check the result.' })
     ]);
     updateCardMeta();
+  }
+  var COMP_DEFAULT = { threshold: -24, ratio: 3, attack: 5, release: 150, makeup: 4 }; // the same as in micfx.py
+  function setComp(o) { // the sliders only: whether the compressor is on stays as it is
+    for (var k in o) S.comp[k] = o[k];
+    patch({ comp: o });
+    drawFx();
+  }
+  function resetComp() {
+    var old = {};
+    for (var k in COMP_DEFAULT) old[k] = S.comp[k];
+    setComp(COMP_DEFAULT);
+    toast('Compressor reset to default', false, function () { setComp(old); });
   }
   function drawFx() {
     var box = $('#fx');
@@ -505,7 +554,8 @@
         slider('Ratio', S.comp.ratio, 1, 20, 0.5, function (v) { return v + ' : 1'; }, set('comp', 'ratio')),
         slider('Attack', S.comp.attack, 0.5, 100, 0.5, ms, set('comp', 'attack')),
         slider('Release', S.comp.release, 10, 1000, 10, ms, set('comp', 'release')),
-        slider('Make-up gain', S.comp.makeup, 0, 24, 0.5, db, set('comp', 'makeup'))]),
+        slider('Make-up gain', S.comp.makeup, 0, 24, 0.5, db, set('comp', 'makeup')),
+        h('button', { class: 'small', text: 'Reset to default', onclick: resetComp })]),
       fxBlock('Normaliser', 'slowly keeps your voice at the same loudness', 'norm', [
         slider('Target', S.norm.target, -40, -6, 1, db, set('norm', 'target')),
         slider('Max boost', S.norm.maxBoost, 0, 24, 1, db, set('norm', 'maxBoost'))]),
@@ -581,7 +631,7 @@
     updateCardMeta();
   }
 
-  // VST3 plugins as extra voices
+  // VST3 plugins (free voice changers such as Beatrice) as extra voices
   function drawPlugins() {
     var p = info.plugin;
     if (!p) return null;
@@ -594,7 +644,7 @@
     }
     p.added.forEach(function (x) {
       var mine = p.id === x.id, say = !mine ? '' : p.state === 'loading' ? 'loading… (your mic is silent until it\'s ready)' :
-        p.state === 'ready' ? (p.editor ? 'its window is open on the PC' : 'loaded') : p.state === 'error' ? p.error.replace(/\.?$/, '.') + ' Your mic is silent while this voice is on.' : '';
+        p.state === 'ready' ? (p.editor ? 'its window is open on the PC' : 'loaded') : p.state === 'error' ? p.error + ' Your mic is silent while this voice is on.' : '';
       add(box, h('div', { class: 'row' }, h('label', { translate: 'no', text: x.name }),
         h('div', { class: 'grow note', style: 'margin:0' + (mine && p.state === 'error' ? ';color:#fbbf24' : ''), text: say }),
         h('button', { class: 'small', text: 'Open settings', title: 'Opens the plugin\'s own window on the PC', onclick: function () { call('mic/pluginedit', x.id, 20000); } })));
@@ -1391,6 +1441,8 @@
       $('#v-agc').textContent = on && S.norm.on && !S.bypass ? db(L.agc) : '';
       bar('m-out', on ? (L.out + 60) / 60 : 0);
       $('#v-out').textContent = on ? Math.round(L.out) + ' dB' + (L.lim > 0.5 ? ' (lim −' + Math.round(L.lim) + ')' : '') : '';
+      var ai = L.ai || {}, aiEl = $('#ai-state'), aiText = !S.clean.ai || ai.state === 'on' ? AI_NOTE : ai.error || ai.msg || 'Loading…';
+      if (aiEl && aiText !== aiShown) { aiShown = aiText; aiEl.textContent = aiText; aiEl.style.color = S.clean.ai && ai.error ? '#fbbf24' : ''; }
       var playing = L.playing || [];
       if (trimLive) trimLive.levels(playing, asked);
       Array.prototype.forEach.call(document.querySelectorAll('.snd'), function (el) {
@@ -1437,7 +1489,7 @@
     { el: '#card-levels', title: 'Levels & main switch', text: 'Use the big switch at top-left to turn TapDeck Mic on or off. Talk normally so the Microphone bar hits yellow; the white line shows where the noise gate opens.' },
     { el: '#card-mpresets', title: 'My mic presets', text: 'Once you like how your mic sounds, save your Clean-up and Effects settings here under a name (e.g. "Desk" or "Headset") — you can even switch presets from a deck key.' },
     { el: '#card-mon', title: 'Hear myself', text: 'Switch this on while wearing headphones right below your presets to hear your processed voice and voice changer live (avoid speakers or it will feed back).' },
-    { el: '#card-clean', title: 'Clean-up filters', text: 'These run first and stay on even if Effects are bypassed. Low cut removes desk rumble; Find whine removes steady USB hum after 3 seconds of silence; Noise reduction cuts fan hiss.' },
+    { el: '#card-clean', title: 'Clean-up filters', text: 'These run first and stay on even if Effects are bypassed. Low cut removes desk rumble; Find whine removes steady USB hum after 3 seconds of silence; Find background noise learns your fan in 5 quiet seconds and silences it.' },
     { el: '#card-fx', title: 'Effects & quick presets', text: 'Start with Natural, Boosted or Broadcast. Gain boosts quiet mics, Gate silences background noise between sentences, Compressor/Normaliser even out loudness, and Limiter prevents clipping.' },
     { el: '#card-sounds', title: 'Soundboard', text: 'Drop audio files here, import from Discord, or pull clips from YouTube. Pick Alphabetical, Date added, or Custom order (drag ⋮⋮ to reorder), trim clips with ✂, and click Sync Soundboard.' },
     { el: '#card-voice', title: 'Voice changer', text: 'Try built-in voice presets or tweak Pitch, Voice size, Echo, Grit and Radio, or add a VST3 voice plugin. Save your own favourites and click Add a Voice changer page to the deck to switch voices from your tablet.' },

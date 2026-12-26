@@ -18,10 +18,23 @@ u32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.
 u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 u32.IsWindow.argtypes = [wintypes.HWND]
+u32.IsWindowVisible.argtypes = [wintypes.HWND]
+u32.IsIconic.argtypes = [wintypes.HWND]
+u32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+u32.SetForegroundWindow.argtypes = [wintypes.HWND]
+u32.BringWindowToTop.argtypes = [wintypes.HWND]
+u32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
 u32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+k32.GetCurrentThreadId.restype = wintypes.DWORD
 k32.OpenProcess.restype = wintypes.HANDLE
 k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+
+try:
+    _dwm = ctypes.WinDLL("dwmapi", use_last_error=True)
+    _dwm.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+except OSError:
+    _dwm = None
 
 CREATE_NO_WINDOW = 0x08000000
 DETACHED_PROCESS = 0x00000008
@@ -217,13 +230,112 @@ def type_text(text):
         time.sleep(0.01)
 
 
+# ---------------------------------------------------------------- mouse
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
+MOUSEEVENTF_MIDDLEDOWN = 0x0020
+MOUSEEVENTF_MIDDLEUP = 0x0040
+MOUSEEVENTF_WHEEL = 0x0800
+MOUSEEVENTF_HWHEEL = 0x1000
+
+_MOUSE_BTNS = {
+    "left": (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+    "right": (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+    "middle": (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+}
+
+
+def _mouse_input(flags, dx=0, dy=0, data=0):
+    i = INPUT(type=0)
+    i.u.mi = MOUSEINPUT(dx=int(dx), dy=int(dy), mouseData=int(data) & 0xFFFFFFFF,
+                        dwFlags=flags, time=0, dwExtraInfo=0)
+    return i
+
+
+def _send_mouse(seq):
+    if not seq:
+        return
+    arr = (INPUT * len(seq))(*seq)
+    if u32.SendInput(len(seq), arr, ctypes.sizeof(INPUT)) != len(seq):
+        raise OSError("Mouse input was blocked (an elevated window may be in front)")
+
+
+def mouse_move(dx, dy):
+    dx = max(-2000, min(2000, int(round(dx))))
+    dy = max(-2000, min(2000, int(round(dy))))
+    if dx == 0 and dy == 0:
+        return
+    _send_mouse([_mouse_input(MOUSEEVENTF_MOVE, dx=dx, dy=dy)])
+
+
+def mouse_button(button="left", action="click"):
+    pair = _MOUSE_BTNS.get(str(button or "left").lower())
+    if not pair:
+        raise ValueError("Unknown mouse button")
+    dn, up = pair
+    if action == "down":
+        _send_mouse([_mouse_input(dn)])
+    elif action == "up":
+        _send_mouse([_mouse_input(up)])
+    elif action == "double":
+        _send_mouse([_mouse_input(dn), _mouse_input(up)])
+        time.sleep(0.03)
+        _send_mouse([_mouse_input(dn), _mouse_input(up)])
+    elif action == "click":
+        _send_mouse([_mouse_input(dn), _mouse_input(up)])
+    else:
+        raise ValueError("Unknown mouse action")
+
+
+def mouse_scroll(dx=0, dy=0):
+    seq = []
+    dy = max(-2400, min(2400, int(round(dy))))
+    dx = max(-2400, min(2400, int(round(dx))))
+    if dy:
+        seq.append(_mouse_input(MOUSEEVENTF_WHEEL, data=dy))
+    if dx:
+        seq.append(_mouse_input(MOUSEEVENTF_HWHEEL, data=dx))
+    _send_mouse(seq)
+
+
+def send_input_key(text=None, key=None, mods=None, combo=None):
+    """Send either a key combo, a single named key with optional sticky modifiers, or Unicode text."""
+    if combo:
+        send_combo(combo)
+        return
+    clean_mods = [str(m).lower() for m in (mods or []) if str(m).lower() in ("ctrl", "shift", "alt", "win")]
+    if key:
+        parts = clean_mods + [str(key).lower()]
+        send_combo("+".join(parts))
+        return
+    if text is not None:
+        s = str(text)
+        if not s:
+            return
+        # If Ctrl/Alt/Win is held with a single keyable character, send as a shortcut (e.g. Ctrl+C)
+        if any(m in ("ctrl", "alt", "win") for m in clean_mods) and len(s) == 1 and s.lower() in VK:
+            send_combo("+".join(clean_mods + [s.lower()]))
+            return
+        type_text(s)
+
+
 # ---------------------------------------------------------------- windows
 HWND_TOPMOST = wintypes.HWND(-1)
 HWND_NOTOPMOST = wintypes.HWND(-2)
 SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x1, 0x2, 0x10
 GWL_EXSTYLE = -20
 WS_EX_TOPMOST = 0x8
+WS_EX_TOOLWINDOW = 0x80
+WS_EX_APPWINDOW = 0x40000
+WM_CLOSE = 0x0010
+SW_RESTORE = 9
+DWMWA_CLOAKED = 14
 _IGNORE_CLASSES = {"Shell_TrayWnd", "Progman", "WorkerW", "Shell_SecondaryTrayWnd"}
+_PROTECTED_EXES = {"csrss.exe", "wininit.exe", "winlogon.exe", "lsass.exe", "services.exe",
+                   "smss.exe", "dwm.exe", "svchost.exe", "system", "registry", "fontdrvhost.exe"}
 _pinned = {}  # hwnd -> title
 _pin_lock = threading.Lock()
 
@@ -308,6 +420,145 @@ def unpin_all():
     with _pin_lock:
         _pinned.clear()
     return "Unpinned %d window%s" % (n, "" if n == 1 else "s")
+
+
+def _self_pids():
+    """TapDeck's own PID (and its Python/TapDeck launcher parent, if any), so TaskDeck never kills itself."""
+    pids = {os.getpid()}
+    try:
+        ppid = os.getppid()
+        pexe, _ = _proc_info(ppid)
+        if pexe and pexe.lower().startswith(("python", "tapdeck")):
+            pids.add(ppid)
+    except OSError:
+        pass
+    return pids
+
+
+def _is_cloaked(hwnd):
+    if not _dwm:
+        return False
+    val = wintypes.DWORD(0)
+    if _dwm.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(val), ctypes.sizeof(val)) == 0:
+        return bool(val.value)
+    return False
+
+
+def _proc_info(pid):
+    """Best-effort (exe_name, rss_mb) for a process id."""
+    try:
+        import psutil
+        p = psutil.Process(pid)
+        return p.name(), round(p.memory_info().rss / (1024 * 1024))
+    except Exception:
+        return "", None
+
+
+def list_windows():
+    """Visible top-level application windows in Z-order (frontmost first)."""
+    fg_hwnd = u32.GetForegroundWindow()
+    own = _self_pids()
+    rows = []
+    proc_cache = {}
+    EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, _lp):
+        if not u32.IsWindowVisible(hwnd):
+            return True
+        if _class(hwnd) in _IGNORE_CLASSES:
+            return True
+        ex = u32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        if (ex & WS_EX_TOOLWINDOW) and not (ex & WS_EX_APPWINDOW):
+            return True
+        title = _title(hwnd).strip()
+        if not title:
+            return True
+        if _is_cloaked(hwnd):
+            return True
+        pid = wintypes.DWORD()
+        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        p = int(pid.value)
+        if p not in proc_cache:
+            proc_cache[p] = _proc_info(p)
+        exe, mem_mb = proc_cache[p]
+        app, _ = _friendly(hwnd)
+        if not exe and app:
+            exe = app + ".exe"
+        low = (exe or "").lower()
+        rows.append({
+            "hwnd": int(hwnd),
+            "pid": p,
+            "app": app or (os.path.splitext(exe)[0] if exe else "Window"),
+            "exe": exe,
+            "title": title[:160],
+            "fg": int(hwnd) == int(fg_hwnd),
+            "minimized": bool(u32.IsIconic(hwnd)),
+            "topmost": bool(ex & WS_EX_TOPMOST),
+            "memMb": mem_mb,
+            "protected": (p in own) or (low in _PROTECTED_EXES),
+            "self": p in own,
+        })
+        return True
+
+    u32.EnumWindows(EnumWindowsProc(cb), 0)
+    return rows
+
+
+def focus_window(hwnd):
+    hwnd = int(hwnd)
+    if not u32.IsWindow(hwnd):
+        raise RuntimeError("That window is no longer open")
+    if u32.IsIconic(hwnd):
+        u32.ShowWindow(hwnd, SW_RESTORE)
+    fg = u32.GetForegroundWindow()
+    fg_tid = u32.GetWindowThreadProcessId(fg, None) if fg else 0
+    cur_tid = k32.GetCurrentThreadId()
+    attached = False
+    if fg_tid and fg_tid != cur_tid:
+        attached = bool(u32.AttachThreadInput(cur_tid, fg_tid, True))
+    try:
+        u32.BringWindowToTop(hwnd)
+        u32.SetForegroundWindow(hwnd)
+    finally:
+        if attached:
+            u32.AttachThreadInput(cur_tid, fg_tid, False)
+    app, _ = _friendly(hwnd)
+    return "Switched to %s" % (app or "window")
+
+
+def close_window(hwnd):
+    hwnd = int(hwnd)
+    if not u32.IsWindow(hwnd):
+        raise RuntimeError("That window is no longer open")
+    pid = wintypes.DWORD()
+    u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if int(pid.value) in _self_pids():
+        raise RuntimeError("TapDeck won't close itself here")
+    app, _ = _friendly(hwnd)
+    if not u32.PostMessageW(hwnd, WM_CLOSE, 0, 0):
+        raise RuntimeError("Windows refused to close that window")
+    return "Sent close to %s" % (app or "window")
+
+
+def kill_process(pid, tree=False):
+    pid = int(pid)
+    if pid <= 4:
+        raise RuntimeError("System process can't be killed")
+    if pid in _self_pids():
+        raise RuntimeError("TapDeck won't kill itself here")
+    exe, _ = _proc_info(pid)
+    if (exe or "").lower() in _PROTECTED_EXES:
+        raise RuntimeError("%s is a Windows system process and won't be killed" % exe)
+    cmd = ["taskkill", "/F"]
+    if tree:
+        cmd.append("/T")
+    cmd += ["/PID", str(pid)]
+    r = subprocess.run(cmd, capture_output=True, creationflags=CREATE_NO_WINDOW, timeout=10, stdin=subprocess.DEVNULL)
+    out = ((r.stdout or b"") + b"\n" + (r.stderr or b"")).decode("utf-8", "replace").strip().splitlines()
+    last = out[-1].strip() if out else ""
+    if r.returncode != 0:
+        raise RuntimeError(last or ("taskkill failed (exit %d)" % r.returncode))
+    return "Ended %s (PID %d)" % (exe or "process", pid)
 
 
 # ---------------------------------------------------------------- system

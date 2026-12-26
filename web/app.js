@@ -11,6 +11,7 @@
     ['vram_auto', 'VRAM Cleaner: free VRAM (auto mode)', 'sparkle'], ['vram_restore', 'VRAM Cleaner: restore apps', 'restore'],
     ['vram_open', 'VRAM Cleaner: open window', 'chip'], ['lock', 'Lock PC', 'lock'], ['monitors_off', 'Monitors off', 'moon'],
     ['show_desktop', 'Show desktop', 'desktop'], ['task_manager', 'Task Manager', 'pulse'],
+    ['taskdeck_manager', 'TaskDeck Manager', 'window'],
     ['stop_sounds', 'Stop all sounds', 'stop'], ['mic_on', 'TapDeck Mic on/off (toggle)', 'wave'],
     ['mic_fx', 'Mic effects on/off (toggle)', 'sparkle']
   ];
@@ -262,8 +263,13 @@
     if (window.innerHeight > window.innerWidth && c > r) { var t = c; c = r; r = t; }
     return { c: c, r: r };
   }
+  function isPadPage(p) { return !!(p && p.kind === 'pad'); }
   function padPages() {
-    cfg.pages.forEach(function (p) { var n = slots(p); while (p.buttons.length < n) p.buttons.push(null); });
+    cfg.pages.forEach(function (p) {
+      if (isPadPage(p)) { if (!Array.isArray(p.buttons)) p.buttons = []; return; }
+      var n = slots(p);
+      while (p.buttons.length < n) p.buttons.push(null);
+    });
   }
   // One save at a time. It also sends the layout this one was changed from (base), so when another device saved
   // meanwhile, the PC adds these changes to that one's instead of replacing them.
@@ -393,6 +399,7 @@
     // Never lay out keys at W=0 while hidden inside an inactive tab/iframe (display: none)
     if (!deck.clientWidth) { pendingRender = true; return; }
     pendingRender = false;
+    padLockers = [];
     track.innerHTML = '';
     renderHeader(); // first, so the edit bar's height is known
     // Everything below is laid out in pixels: iOS 12 WebKit shrinks 1fr grid rows to slivers.
@@ -404,6 +411,12 @@
     track.style.width = (W * cfg.pages.length) + 'px';
     track.style.height = H + 'px';
     cfg.pages.forEach(function (p, pi) {
+      var pg = h('div', { class: 'page', style: 'left:' + (pi * W) + 'px;width:' + W + 'px;height:' + H + 'px' });
+      if (isPadPage(p)) {
+        renderPadPage(pg, p, pi, W, H);
+        track.appendChild(pg);
+        return;
+      }
       var d = dims(p), n = slots(p), PX = 18, GAP = 16, kw, kh;
       function keySize() {
         kw = Math.max(30, Math.floor((W - 2 * PX - GAP * (d.c - 1)) / d.c));
@@ -414,7 +427,6 @@
       // keys go closer together with smaller text. iPad keys are bigger than this.
       var small = Math.min(kw, kh) < (phone ? 100 : 90);
       if (small) { PX = 10; GAP = 8; keySize(); }
-      var pg = h('div', { class: 'page', style: 'left:' + (pi * W) + 'px;width:' + W + 'px;height:' + H + 'px' });
       pg.style.setProperty('--ksz', Math.min(kh, kw * 1.05) + 'px'); // icon size follows the key size
       for (var i = 0; i < n; i++) {
         var k = keyEl(p.buttons[i], pi, i);
@@ -463,12 +475,15 @@
     $('#pagename').textContent = cfg.pages[page] ? cfg.pages[page].name : '';
     var dots = $('#dots');
     dots.innerHTML = '';
-    cfg.pages.forEach(function (p, i) { dots.appendChild(h('i', { class: i === page ? 'on' : '' })); });
+    cfg.pages.forEach(function (p, i) {
+      dots.appendChild(h('i', { class: i === page ? 'on' : '', title: p.name || '', onclick: function () { goPage(i); } }));
+    });
     $('#btn-edit').className = 'hbtn' + (editing ? ' active' : '');
     renderEditBar();
   }
   function goPage(i, anim) {
     if (i < 0 || i >= cfg.pages.length) { setTrack(0, true); return; }
+    if (i !== page) padLockAll();
     var prev = page;
     page = i;
     try { localStorage.setItem('td-page', String(i)); } catch (e) { /* private mode */ }
@@ -625,7 +640,7 @@
   // Only what actually changed is written: any write makes an iPad redraw the whole page of keys.
   function updatePage(pi) {
     var pg = track.children[pi];
-    if (!pg) return;
+    if (!pg || isPadPage(cfg.pages[pi])) return;
     var keys = pg.children;
     cfg.pages[pi].buttons.slice(0, slots(cfg.pages[pi])).forEach(function (b, i) {
       var el = keys[i];
@@ -778,6 +793,11 @@
       return;
     }
     if (a.type === 'screensaver') { openSaver(a.scene || ''); return; }
+    if (a.type === 'builtin' && a.name === 'taskdeck_manager') {
+      if (MODE === 'ha') toast('TaskDeck Manager needs the PC on', true);
+      else openTaskDeck();
+      return;
+    }
     if (a.type === 'stream') {
       if (MODE === 'ha') toast('The camera needs the PC on', true);
       else openCam(b);
@@ -819,8 +839,10 @@
   function pt(e) { var t = e.touches ? (e.touches[0] || e.changedTouches[0]) : e; return { x: t.clientX, y: t.clientY }; }
   function onDown(e) {
     if (e.touches && e.touches.length > 1) return;
+    if (e.target && e.target.closest && e.target.closest('.pad-root.pad-live')) return;
     var p = pt(e), key = e.target.closest ? e.target.closest('.key') : null;
-    tStart = { x: p.x, y: p.y, t: Date.now(), key: key, drag: false, moved: false, long: false };
+    var padEnable = e.target && e.target.closest ? e.target.closest('.pad-guard-btn') : null;
+    tStart = { x: p.x, y: p.y, t: Date.now(), key: key, padEnable: padEnable, drag: false, moved: false, long: false };
     if (key) {
       // The pressed look waits a moment: most swipes start on a key, and shrinking it (then letting
       // it spring back) redraws the whole page on an iPad just as the swipe begins.
@@ -881,7 +903,8 @@
       else setTrack(0, true);
     } else if (!s.moved && !s.long) {
       maybeAutoFs();
-      if (s.key) press(s.key);
+      if (s.padEnable && s.padEnable._padEnable) s.padEnable._padEnable();
+      else if (s.key) press(s.key);
     }
     if (e.cancelable) e.preventDefault();
   }
@@ -897,9 +920,26 @@
   document.addEventListener('keydown', function (e) {
     if ($('#sheet-wrap').className.indexOf('hidden') < 0) { if (e.key === 'Escape') closeSheet(); return; }
     if (!cfg || saverOpen || cam || sleepEl.className !== 'hidden') return; // the deck isn't what's on screen
+    var tag = document.activeElement && document.activeElement.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (e.key === 'ArrowRight') goPage(page + 1);
     if (e.key === 'ArrowLeft') goPage(page - 1);
   });
+  // Swiping horizontally across the header also flips pages (handy for leaving a Mouse & Keyboard page)
+  (function () {
+    var hdr = $('#hdr'), hs = null;
+    if (!hdr) return;
+    hdr.addEventListener('touchstart', function (e) {
+      if (e.touches && e.touches.length === 1) hs = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    }, { passive: true });
+    hdr.addEventListener('touchend', function (e) {
+      if (!hs || !cfg) return;
+      var t = e.changedTouches && e.changedTouches[0];
+      var dx = t ? t.clientX - hs.x : 0, dy = t ? t.clientY - hs.y : 0;
+      hs = null;
+      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) goPage(page + (dx < 0 ? 1 : -1));
+    }, { passive: true });
+  })();
   document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
   window.addEventListener('resize', function () { if (cfg) render(); });
   // iOS reports the old size for a moment after rotating
@@ -922,10 +962,11 @@
         h('button', { class: 'pill', onclick: function () { moving = null; render(); } }, 'Cancel move')]);
       return;
     }
+    var curPad = isPadPage(cfg.pages[page]);
     add(bar, [
-      h('span', { class: 'hint', text: 'Tap a key to edit · swipe for pages' }),
+      h('span', { class: 'hint', text: curPad ? 'Mouse & Keyboard page · tap dots or swipe top bar for pages' : 'Tap a key to edit · swipe for pages' }),
       h('button', { class: 'pill', html: tdSvg('pencil') + 'Rename page', onclick: renamePage }),
-      h('button', { class: 'pill', html: tdSvg('move') + 'Grid', onclick: pageGrid }),
+      curPad ? null : h('button', { class: 'pill', html: tdSvg('move') + 'Grid', onclick: pageGrid }),
       h('button', { class: 'pill', html: tdSvg('plus') + 'New page', onclick: newPage }),
       h('button', { class: 'pill', html: tdSvg('left') + 'Move page', onclick: function () { movePage(-1); } }),
       h('button', { class: 'pill', html: tdSvg('right'), onclick: function () { movePage(1); } }),
@@ -941,6 +982,7 @@
   }
   function pageGrid() {
     var p = cfg.pages[page], t = cfg.theme, box = h('div');
+    if (isPadPage(p)) return;
     function set(c, r) {
       if (c) { p.cols = c; p.rows = r; } else { delete p.cols; delete p.rows; }
       padPages(); save(); render(); draw();
@@ -962,12 +1004,35 @@
   }
   function newPage() {
     if (cfg.pages.length >= 50) { toast('The deck can have 50 pages. Delete one first', true); return; }
-    var n = prompt('Name for the new page', 'Page ' + (cfg.pages.length + 1));
-    if (n === null) return;
-    var arr = [];
-    for (var i = 0; i < slots(); i++) arr.push(null);
-    cfg.pages.splice(page + 1, 0, { id: uid(), name: n.trim() || 'New page', buttons: arr });
-    save(); page = page + 1; render();
+    var kind = 'keys', defKeys = 'Page ' + (cfg.pages.length + 1), defPad = 'Mouse & Keyboard';
+    var nameIn = h('input', { type: 'text', value: defKeys, placeholder: 'Page name', maxlength: 40 });
+    var note = h('div', { class: 'note', text: 'A regular grid of TapDeck keys.' });
+    var kindSeg = seg([['keys', 'Keys grid'], ['pad', 'Mouse & Keyboard']], kind, function (v) {
+      var prevDef = kind === 'pad' ? defPad : defKeys;
+      kind = v;
+      if (!nameIn.value.trim() || nameIn.value.trim() === prevDef) nameIn.value = kind === 'pad' ? defPad : defKeys;
+      note.textContent = kind === 'pad'
+        ? 'A trackpad for moving the PC mouse and scrolling, with live tablet typing and a toggleable built-in PC keyboard.'
+        : 'A regular grid of TapDeck keys.';
+    });
+    var foot = [
+      h('span', { class: 'sp' }),
+      h('button', { class: 'btn', text: 'Cancel', onclick: closeSheet }),
+      h('button', { class: 'btn primary', html: tdSvg('plus') + 'Add page', onclick: function () {
+        var nm = nameIn.value.trim() || (kind === 'pad' ? defPad : 'New page');
+        var pgObj;
+        if (kind === 'pad') {
+          pgObj = { id: uid(), name: nm, kind: 'pad', buttons: [] };
+        } else {
+          var arr = [];
+          for (var i = 0; i < slots(); i++) arr.push(null);
+          pgObj = { id: uid(), name: nm, buttons: arr };
+        }
+        cfg.pages.splice(page + 1, 0, pgObj);
+        save(); page = page + 1; closeSheet(); render();
+      } })
+    ];
+    openSheet('New page', [sec('Page type', kindSeg, note), sec('Name', nameIn)], foot);
   }
   function movePage(d) {
     var j = page + d;
@@ -1447,6 +1512,7 @@
       h('span', { class: 'sp' }),
       h('button', { class: 'btn', text: 'Test', onclick: function () {
         if (b.action.type === 'screensaver') { closeSheet(); openSaver(b.action.scene || ''); return; }
+        if (b.action.type === 'builtin' && b.action.name === 'taskdeck_manager') { closeSheet(); openTaskDeck(); return; }
         if (b.action.type === 'stream') { toast('Save the key, then tap it to see the camera'); return; }
         if (b.action.type === 'page' || b.action.type === 'none') return;
         api('POST', 'run', { action: b.action }, 200000).then(function (r) { toast(r.ok ? (r.msg || 'Done') : r.error, !r.ok); }, function (e) { toast(e.message, true); });
@@ -1674,12 +1740,43 @@
       };
       shellReplies['ha-saved'] = function () { toast('Saved on this tablet'); toShell({ td: 'ha-status' }); };
       toShell({ td: 'ha-status' });
+      var haShellAllowed = function (haUrl) {
+        var o = (/^(https?:\/\/[^\/]+)/i.exec(haUrl || '') || [])[1];
+        if (!o) return false;
+        if (o.toLowerCase() === SHELL_ORIGIN) return true;
+        // Also allow the same Home Assistant reached over a VPN (e.g. ZeroTier/Tailscale):
+        // same scheme and port, PC accessed off HA's LAN subnet, and shell IP on the same private/VPN subnet as the PC.
+        var hm = /^(https?:)\/\/([^:\/]+)(?::(\d+))?/i.exec(o);
+        var sm = /^(https?:)\/\/([^:\/]+)(?::(\d+))?/i.exec(SHELL_ORIGIN);
+        if (!hm || !sm) return false;
+        var hProto = hm[1].toLowerCase(), sProto = sm[1].toLowerCase();
+        var hPort = hm[3] || (hProto === 'https:' ? '443' : '80');
+        var sPort = sm[3] || (sProto === 'https:' ? '443' : '80');
+        if (hProto !== sProto || hPort !== sPort) return false;
+        var v4 = function (ip) {
+          var p = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(ip || '');
+          if (!p) return null;
+          var n = [+p[1], +p[2], +p[3], +p[4]];
+          return n.every(function (x) { return x >= 0 && x <= 255; }) ? n : null;
+        };
+        var isPriv = function (n) {
+          return !!n && (n[0] === 10 || (n[0] === 192 && n[1] === 168) ||
+            (n[0] === 172 && n[1] >= 16 && n[1] <= 31) ||
+            (n[0] === 100 && n[1] >= 64 && n[1] <= 127));
+        };
+        var same24 = function (a, b) { return !!a && !!b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2]; };
+        var hi = v4(hm[2]), si = v4(sm[2]), pi = v4(location.hostname);
+        if (!isPriv(si) || !isPriv(pi)) return false;
+        if (hi && same24(hi, pi)) return false;
+        if (same24(si, pi)) return true;
+        return si[0] === 100 && si[1] >= 64 && si[1] <= 127 && pi[0] === 100 && pi[1] >= 64 && pi[1] <= 127;
+      };
       add(fbButtons, [
         h('button', { class: 'btn primary', style: 'margin-left:0', text: 'Set up on this tablet', onclick: function () {
           api('GET', 'ha/handoff').then(function (r) {
             if (!r.ok) { toast(r.error, true); return; }
             var o = (/^(https?:\/\/[^\/]+)/i.exec(r.url || '') || [])[1];
-            if (!o || o.toLowerCase() !== SHELL_ORIGIN) { toast('Open TapDeck from ' + (o || 'Home Assistant') + '/local/tapdeck/index.html to use this', true); return; }
+            if (!haShellAllowed(r.url)) { toast('Open TapDeck from ' + (o || 'Home Assistant') + '/local/tapdeck/index.html to use this', true); return; }
             toShell({ td: 'ha', token: r.token, blocklist: r.blocklist });
           }, function (e) { toast(e.message, true); });
         } }),
@@ -1828,6 +1925,619 @@
           })()))
     ];
     openSheet('Settings', body, null);
+  }
+
+  // ------------------------------------------------------------------ Mouse & Keyboard page (kind: 'pad')
+  var padDragHeld = false, padMoveQ = { dx: 0, dy: 0 }, padMoveBusy = false, padMoveT = null;
+  var padScrollQ = { dx: 0, dy: 0 }, padScrollBusy = false, padScrollT = null, padErrAt = 0;
+  var padWinDrag = null; // single shared window drag target for desktop trackpad/scroll testing
+  window.addEventListener('mousemove', function (e) { if (padWinDrag && padWinDrag.move) padWinDrag.move(e); });
+  window.addEventListener('mouseup', function (e) { if (padWinDrag) { var d = padWinDrag; padWinDrag = null; if (d.up) d.up(e); } });
+  var PAD_SENS = [1, 1.5, 2, 3];
+  function padModePref() { try { return localStorage.getItem('td-pad-mode') === 'kbd' ? 'kbd' : 'pad'; } catch (e) { return 'pad'; } }
+  function padSensPref() {
+    var v = 1.5;
+    try { v = parseFloat(localStorage.getItem('td-pad-sens') || '1.5'); } catch (e) { v = 1.5; }
+    return PAD_SENS.indexOf(v) >= 0 ? v : 1.5;
+  }
+  function padWarn(msg) {
+    if (!msg) return;
+    var now = Date.now();
+    if (now - padErrAt > 3000) { padErrAt = now; toast(msg, true); }
+  }
+  function padPost(ep, body, done) {
+    if (MODE === 'ha') { if (done) done(); return; }
+    var x = new XMLHttpRequest();
+    x.open('POST', '/api/' + ep);
+    x.timeout = 4000;
+    x.setRequestHeader('Content-Type', 'application/json');
+    x.onload = function () {
+      try { var d = JSON.parse(x.responseText); if (d && d.ok === false && d.error) padWarn(d.error); } catch (e) { /* ignore */ }
+      if (done) done();
+    };
+    x.onerror = x.ontimeout = function () { if (done) done(); };
+    x.send(JSON.stringify(body));
+  }
+  function padFlushMove() {
+    clearTimeout(padMoveT); padMoveT = null;
+    if (padMoveBusy) return;
+    var dx = Math.round(padMoveQ.dx), dy = Math.round(padMoveQ.dy);
+    if (!dx && !dy) return;
+    padMoveQ.dx -= dx; padMoveQ.dy -= dy;
+    padMoveBusy = true;
+    padPost('input/mouse', { op: 'move', dx: dx, dy: dy }, function () {
+      padMoveBusy = false;
+      if (Math.abs(padMoveQ.dx) >= 1 || Math.abs(padMoveQ.dy) >= 1) padFlushMove();
+    });
+  }
+  function padQueueMove(dx, dy) {
+    padMoveQ.dx += dx; padMoveQ.dy += dy;
+    if (!padMoveBusy && !padMoveT) padMoveT = setTimeout(padFlushMove, 22);
+  }
+  function padFlushScroll() {
+    clearTimeout(padScrollT); padScrollT = null;
+    if (padScrollBusy) return;
+    var dx = Math.round(padScrollQ.dx), dy = Math.round(padScrollQ.dy);
+    if (!dx && !dy) return;
+    padScrollQ.dx -= dx; padScrollQ.dy -= dy;
+    padScrollBusy = true;
+    padPost('input/mouse', { op: 'scroll', dx: dx, dy: dy }, function () {
+      padScrollBusy = false;
+      if (Math.abs(padScrollQ.dx) >= 8 || Math.abs(padScrollQ.dy) >= 8) padFlushScroll();
+    });
+  }
+  function padQueueScroll(dx, dy) {
+    padScrollQ.dx += dx; padScrollQ.dy += dy;
+    if (!padScrollBusy && !padScrollT) padScrollT = setTimeout(padFlushScroll, 30);
+  }
+  function padMouseBtn(op, button) {
+    padFlushMove();
+    padPost('input/mouse', { op: op, button: button || 'left' });
+  }
+  function padReleaseDrag() {
+    if (!padDragHeld) return;
+    padDragHeld = false;
+    padMouseBtn('up', 'left');
+    Array.prototype.forEach.call(document.querySelectorAll('.pad-drag.on'), function (el) { el.classList.remove('on'); });
+    Array.prototype.forEach.call(document.querySelectorAll('.pad-area.dragging'), function (el) { el.classList.remove('dragging'); });
+  }
+  var padLockers = [];
+  function padLockAll() {
+    padReleaseDrag();
+    padLockers.forEach(function (fn) { fn(); });
+  }
+  document.addEventListener('visibilitychange', function () { if (document.hidden) padLockAll(); });
+
+  function renderPadPage(pg, p, pi, W, H) {
+    var root = h('div', { class: 'pad-root' });
+    pg.appendChild(root);
+    if (MODE === 'ha') {
+      add(root, h('div', { class: 'pad-off' },
+        h('p', { text: 'Mouse & Keyboard needs the PC on' }),
+        h('div', { class: 'chips', style: 'justify-content:center' },
+          pi > 0 ? h('button', { class: 'btn', style: 'margin-left:0', html: tdSvg('left') + 'Previous page', onclick: function () { goPage(pi - 1); } }) : null,
+          pi < cfg.pages.length - 1 ? h('button', { class: 'btn', html: 'Next page' + tdSvg('right'), onclick: function () { goPage(pi + 1); } }) : null)));
+      return;
+    }
+
+    var mode = padModePref(), sens = padSensPref(), enabled = false;
+    var mods = { ctrl: 0, alt: 0, shift: 0, win: 0 }, caps = false;
+    var modEls = [], charEls = [], dragBtn = null, areaEl = null, echoEl = null, echoT = null, guardEl = null, typeIn = null;
+
+    function setEnabled(v) {
+      v = !!v;
+      if (v === enabled) return;
+      enabled = v;
+      if (!v) {
+        padReleaseDrag();
+        if (typeIn && document.activeElement === typeIn) typeIn.blur();
+      }
+      root.classList.toggle('pad-live', enabled);
+      if (guardEl) guardEl.classList.toggle('hidden', enabled);
+    }
+    padLockers.push(function () { if (document.body.contains(root)) setEnabled(false); });
+
+    function activeMods() {
+      var out = [];
+      ['ctrl', 'alt', 'shift', 'win'].forEach(function (m) { if (mods[m]) out.push(m); });
+      return out;
+    }
+    function syncModUI() {
+      modEls.forEach(function (it) {
+        var st = it.m === 'caps' ? (caps ? 2 : 0) : mods[it.m];
+        it.el.classList.toggle('armed', st === 1);
+        it.el.classList.toggle('locked', st === 2);
+      });
+      var up = !!mods.shift;
+      charEls.forEach(function (it) {
+        if (it.letter) it.el.textContent = (up !== caps) ? it.sh : it.lo;
+        else it.el.textContent = up ? it.sh : it.lo;
+      });
+    }
+    function clearOneShotMods() {
+      var changed = false;
+      ['ctrl', 'alt', 'shift', 'win'].forEach(function (m) { if (mods[m] === 1) { mods[m] = 0; changed = true; } });
+      if (changed) syncModUI();
+    }
+    function toggleMod(m) {
+      if (m === 'caps') { caps = !caps; padPost('input/key', { key: 'capslock' }); syncModUI(); return; }
+      mods[m] = (mods[m] + 1) % 3;
+      syncModUI();
+    }
+    function showEcho(txt) {
+      if (!echoEl) return;
+      echoEl.textContent = txt;
+      clearTimeout(echoT);
+      echoT = setTimeout(function () { if (echoEl) echoEl.textContent = ''; }, 1400);
+    }
+    function sendSpecialKey(key) {
+      padPost('input/key', { key: key, mods: activeMods() });
+      clearOneShotMods();
+    }
+    function sendComboKey(combo) {
+      padPost('input/key', { combo: combo });
+      clearOneShotMods();
+    }
+    function sendCharKey(k) {
+      var m = activeMods(), hasCmd = m.indexOf('ctrl') >= 0 || m.indexOf('alt') >= 0 || m.indexOf('win') >= 0;
+      if (hasCmd) {
+        padPost('input/key', { key: k.vk, mods: m });
+      } else {
+        var ch = k.letter ? ((!!mods.shift !== caps) ? k.sh : k.lo) : (mods.shift ? k.sh : k.lo);
+        padPost('input/key', { text: ch });
+      }
+      clearOneShotMods();
+    }
+    function setDragLock(on) {
+      on = !!on;
+      if (on === padDragHeld) return;
+      padDragHeld = on;
+      padMouseBtn(on ? 'down' : 'up', 'left');
+      if (dragBtn) dragBtn.classList.toggle('on', on);
+      if (areaEl) areaEl.classList.toggle('dragging', on);
+    }
+
+    // Bind crisp tap + optional auto-repeat (touchstart for zero 300ms delay on iPad, mousedown for desktop)
+    function bindKey(el, fn, repeat) {
+      var repT = null, repI = null;
+      function stop() { clearTimeout(repT); clearInterval(repI); repT = repI = null; el.classList.remove('down'); }
+      function start(e) {
+        if (e.cancelable) e.preventDefault();
+        e.stopPropagation();
+        el.classList.add('down');
+        fn();
+        if (repeat) {
+          clearTimeout(repT); clearInterval(repI);
+          repT = setTimeout(function () { repI = setInterval(fn, 75); }, 420);
+        }
+      }
+      el.addEventListener('touchstart', function (e) { lastTouch = Date.now(); start(e); }, { passive: false });
+      el.addEventListener('touchend', stop, { passive: true });
+      el.addEventListener('touchcancel', stop, { passive: true });
+      el.addEventListener('mousedown', function (e) { if (e.button === 0 && Date.now() - lastTouch > 700) start(e); });
+      el.addEventListener('mouseup', stop);
+      el.addEventListener('mouseleave', stop);
+    }
+
+    // Attach trackpad gestures (1-finger move/tap/double-tap-drag, 2-finger tap=right-click, 2-finger scroll)
+    function bindTrackpad(area) {
+      var st = null, lastTap = 0, tapDrag = false;
+      function moveDelta(dx, dy, dt) {
+        var dist = Math.sqrt(dx * dx + dy * dy);
+        var spd = dist / Math.max(8, dt);
+        var mult = sens * (1 + Math.min(1.6, spd * 0.55));
+        padQueueMove(dx * mult, dy * mult);
+      }
+      area.addEventListener('touchstart', function (e) {
+        lastTouch = Date.now();
+        if (e.cancelable) e.preventDefault();
+        maybeAutoFs();
+        var ts = e.touches;
+        if (ts.length === 1) {
+          var t = ts[0], now = Date.now();
+          st = { n: 1, x: t.clientX, y: t.clientY, x0: t.clientX, y0: t.clientY, t0: now, tLast: now, travel: 0, maxN: 1 };
+          tapDrag = (now - lastTap < 280) && !padDragHeld;
+        } else if (ts.length === 2) {
+          if (tapDrag && padDragHeld) setDragLock(false);
+          tapDrag = false;
+          var cx = (ts[0].clientX + ts[1].clientX) / 2, cy = (ts[0].clientY + ts[1].clientY) / 2;
+          st = { n: 2, x: cx, y: cy, x0: cx, y0: cy, t0: Date.now(), tLast: Date.now(), travel: 0, maxN: 2 };
+        }
+      }, { passive: false });
+      area.addEventListener('touchmove', function (e) {
+        if (!st) return;
+        if (e.cancelable) e.preventDefault();
+        var ts = e.touches, now = Date.now(), dt = now - st.tLast;
+        if (ts.length === 1 && st.maxN === 1) {
+          var dx = ts[0].clientX - st.x, dy = ts[0].clientY - st.y;
+          st.x = ts[0].clientX; st.y = ts[0].clientY; st.tLast = now;
+          st.travel += Math.abs(dx) + Math.abs(dy);
+          if (tapDrag && st.travel > 8 && !padDragHeld) { setDragLock(true); }
+          moveDelta(dx, dy, dt);
+        } else if (ts.length >= 2) {
+          var cx = (ts[0].clientX + ts[1].clientX) / 2, cy = (ts[0].clientY + ts[1].clientY) / 2;
+          if (st.n !== 2) { st.n = 2; st.maxN = 2; st.x = cx; st.y = cy; st.tLast = now; return; }
+          var sdx = cx - st.x, sdy = cy - st.y;
+          st.x = cx; st.y = cy; st.tLast = now;
+          st.travel += Math.abs(sdx) + Math.abs(sdy);
+          padQueueScroll(-sdx * 3.5, sdy * 4.5);
+        }
+      }, { passive: false });
+      function onTouchEnd(e) {
+        if (e.cancelable) e.preventDefault();
+        if (!st) return;
+        if (e.touches.length > 0) return;
+        var dt = Date.now() - st.t0, s = st;
+        st = null;
+        if (tapDrag && padDragHeld) { tapDrag = false; setDragLock(false); return; }
+        tapDrag = false;
+        if (s.maxN === 2 && dt < 280 && s.travel < 16) {
+          padMouseBtn('click', 'right');
+        } else if (s.maxN === 1 && dt < 240 && s.travel < 10) {
+          if (padDragHeld) { setDragLock(false); }
+          else {
+            padMouseBtn('click', 'left');
+            lastTap = Date.now();
+          }
+        }
+      }
+      area.addEventListener('touchend', onTouchEnd, { passive: false });
+      area.addEventListener('touchcancel', function () { st = null; if (tapDrag) { tapDrag = false; setDragLock(false); } });
+
+      // Desktop mouse testing on the trackpad
+      area.addEventListener('mousedown', function (e) {
+        if (e.button !== 0 || Date.now() - lastTouch <= 700) return;
+        e.preventDefault();
+        var mPrev = { x: e.clientX, y: e.clientY, t0: Date.now(), tLast: Date.now(), travel: 0 };
+        padWinDrag = {
+          move: function (ev) {
+            var now = Date.now(), dt = now - mPrev.tLast, dx = ev.clientX - mPrev.x, dy = ev.clientY - mPrev.y;
+            mPrev.x = ev.clientX; mPrev.y = ev.clientY; mPrev.tLast = now;
+            mPrev.travel += Math.abs(dx) + Math.abs(dy);
+            moveDelta(dx, dy, dt);
+          },
+          up: function () {
+            var dt = Date.now() - mPrev.t0, tr = mPrev.travel;
+            if (dt < 240 && tr < 6) {
+              if (padDragHeld) setDragLock(false);
+              else padMouseBtn('click', 'left');
+            }
+          }
+        };
+      });
+      area.addEventListener('wheel', function (e) {
+        e.preventDefault();
+        padQueueScroll(e.deltaX ? (e.deltaX > 0 ? 120 : -120) : 0, e.deltaY ? (e.deltaY > 0 ? -120 : 120) : 0);
+      }, { passive: false });
+    }
+
+    function bindScrollStrip(el) {
+      var sy = null;
+      el.addEventListener('touchstart', function (e) {
+        lastTouch = Date.now();
+        if (e.cancelable) e.preventDefault();
+        if (e.touches.length) sy = e.touches[0].clientY;
+      }, { passive: false });
+      el.addEventListener('touchmove', function (e) {
+        if (sy === null || !e.touches.length) return;
+        if (e.cancelable) e.preventDefault();
+        var dy = e.touches[0].clientY - sy;
+        sy = e.touches[0].clientY;
+        padQueueScroll(0, -dy * 6);
+      }, { passive: false });
+      el.addEventListener('touchend', function () { sy = null; }, { passive: true });
+      el.addEventListener('mousedown', function (e) {
+        if (e.button !== 0 || Date.now() - lastTouch <= 700) return;
+        e.preventDefault();
+        var prevY = e.clientY;
+        padWinDrag = {
+          move: function (ev) {
+            var dy = ev.clientY - prevY; prevY = ev.clientY;
+            padQueueScroll(0, -dy * 6);
+          }
+        };
+      });
+    }
+
+    // Built-in 6-row PC keyboard (dedicated Function row on top + full numbers/QWERTY/navigation)
+    var KBD_ROWS = [
+      [{ l: 'Esc', k: 'esc', w: 1.2, fn: 1 },
+        { l: 'F1', k: 'f1', fn: 1 }, { l: 'F2', k: 'f2', fn: 1 }, { l: 'F3', k: 'f3', fn: 1 }, { l: 'F4', k: 'f4', fn: 1 },
+        { l: 'F5', k: 'f5', fn: 1 }, { l: 'F6', k: 'f6', fn: 1 }, { l: 'F7', k: 'f7', fn: 1 }, { l: 'F8', k: 'f8', fn: 1 },
+        { l: 'F9', k: 'f9', fn: 1 }, { l: 'F10', k: 'f10', fn: 1 }, { l: 'F11', k: 'f11', fn: 1 }, { l: 'F12', k: 'f12', fn: 1 },
+        { l: 'PrtSc', k: 'prtsc', w: 1.15, fn: 1 }, { l: 'Ins', k: 'ins', fn: 1 }, { l: 'Del', k: 'del', w: 1.15, fn: 1, rep: 1 }],
+      [{ lo: '`', sh: '~', vk: '`' }, { lo: '1', sh: '!', vk: '1' }, { lo: '2', sh: '@', vk: '2' }, { lo: '3', sh: '#', vk: '3' },
+        { lo: '4', sh: '$', vk: '4' }, { lo: '5', sh: '%', vk: '5' }, { lo: '6', sh: '^', vk: '6' }, { lo: '7', sh: '&', vk: '7' },
+        { lo: '8', sh: '*', vk: '8' }, { lo: '9', sh: '(', vk: '9' }, { lo: '0', sh: ')', vk: '0' },
+        { lo: '-', sh: '_', vk: '-' }, { lo: '=', sh: '+', vk: '=' }, { l: '⌫', k: 'backspace', w: 2.0, fn: 1, rep: 1 }],
+      [{ l: 'Tab', k: 'tab', w: 1.5, fn: 1 },
+        { lo: 'q', sh: 'Q', vk: 'q', letter: 1 }, { lo: 'w', sh: 'W', vk: 'w', letter: 1 }, { lo: 'e', sh: 'E', vk: 'e', letter: 1 },
+        { lo: 'r', sh: 'R', vk: 'r', letter: 1 }, { lo: 't', sh: 'T', vk: 't', letter: 1 }, { lo: 'y', sh: 'Y', vk: 'y', letter: 1 },
+        { lo: 'u', sh: 'U', vk: 'u', letter: 1 }, { lo: 'i', sh: 'I', vk: 'i', letter: 1 }, { lo: 'o', sh: 'O', vk: 'o', letter: 1 },
+        { lo: 'p', sh: 'P', vk: 'p', letter: 1 }, { lo: '[', sh: '{', vk: '[' }, { lo: ']', sh: '}', vk: ']' }, { lo: '\\', sh: '|', vk: '\\', w: 1.5 }],
+      [{ l: 'Caps', mod: 'caps', w: 1.75, fn: 1 },
+        { lo: 'a', sh: 'A', vk: 'a', letter: 1 }, { lo: 's', sh: 'S', vk: 's', letter: 1 }, { lo: 'd', sh: 'D', vk: 'd', letter: 1 },
+        { lo: 'f', sh: 'F', vk: 'f', letter: 1 }, { lo: 'g', sh: 'G', vk: 'g', letter: 1 }, { lo: 'h', sh: 'H', vk: 'h', letter: 1 },
+        { lo: 'j', sh: 'J', vk: 'j', letter: 1 }, { lo: 'k', sh: 'K', vk: 'k', letter: 1 }, { lo: 'l', sh: 'L', vk: 'l', letter: 1 },
+        { lo: ';', sh: ':', vk: ';' }, { lo: "'", sh: '"', vk: "'" }, { l: 'Enter', k: 'enter', w: 2.25, fn: 1 }],
+      [{ l: 'Shift', mod: 'shift', w: 2.2, fn: 1 },
+        { lo: 'z', sh: 'Z', vk: 'z', letter: 1 }, { lo: 'x', sh: 'X', vk: 'x', letter: 1 }, { lo: 'c', sh: 'C', vk: 'c', letter: 1 },
+        { lo: 'v', sh: 'V', vk: 'v', letter: 1 }, { lo: 'b', sh: 'B', vk: 'b', letter: 1 }, { lo: 'n', sh: 'N', vk: 'n', letter: 1 },
+        { lo: 'm', sh: 'M', vk: 'm', letter: 1 }, { lo: ',', sh: '<', vk: ',' }, { lo: '.', sh: '>', vk: '.' },
+        { lo: '/', sh: '?', vk: '/' }, { l: '↑', k: 'up', w: 1.2, fn: 1, rep: 1 }, { l: 'PgUp', k: 'pgup', w: 1.3, fn: 1 }],
+      [{ l: 'Ctrl', mod: 'ctrl', w: 1.3, fn: 1 }, { l: 'Win', mod: 'win', w: 1.15, fn: 1 }, { l: 'Alt', mod: 'alt', w: 1.15, fn: 1 },
+        { l: 'Space', k: 'space', w: 4.4, fn: 1, rep: 1 },
+        { l: 'Home', k: 'home', w: 1.15, fn: 1 }, { l: 'End', k: 'end', w: 1.1, fn: 1 }, { l: 'PgDn', k: 'pgdn', w: 1.15, fn: 1 },
+        { l: '←', k: 'left', w: 1.1, fn: 1, rep: 1 }, { l: '↓', k: 'down', w: 1.1, fn: 1, rep: 1 }, { l: '→', k: 'right', w: 1.1, fn: 1, rep: 1 }]
+    ];
+
+    var body = h('div', { style: 'flex:1 1 auto;min-height:0;display:flex;flex-direction:column' });
+
+    function buildTopBar() {
+      var lockBtn = h('button', { class: 'pad-btn lock', html: tdSvg('lock') + 'Lock', title: 'Lock pad so you can swipe pages' });
+      bindKey(lockBtn, function () { setEnabled(false); }, false);
+      var modeBtn = h('button', { class: 'pad-btn' + (mode === 'kbd' ? ' on' : ''), html: tdSvg(mode === 'kbd' ? 'touchpad' : 'keyboard') + (mode === 'kbd' ? 'Trackpad' : 'PC Keyboard'), onclick: function () {
+        mode = mode === 'kbd' ? 'pad' : 'kbd';
+        try { localStorage.setItem('td-pad-mode', mode); } catch (e) { /* private mode */ }
+        drawBody();
+      } });
+      var sensBtn = h('button', { class: 'pad-btn', text: sens + '×', title: 'Mouse speed', onclick: function () {
+        sens = PAD_SENS[(PAD_SENS.indexOf(sens) + 1) % PAD_SENS.length];
+        try { localStorage.setItem('td-pad-sens', String(sens)); } catch (e) { /* private mode */ }
+        sensBtn.textContent = sens + '×';
+      } });
+
+      // Live tablet typing input (uses a single space sentinel so iOS/Android Backspace always triggers input)
+      var typeWrap = null;
+      typeIn = null;
+      if (mode === 'pad') {
+        var SENT = ' ', composing = false;
+        var inp = typeIn = h('input', { type: 'text', class: 'pad-type', placeholder: 'Tap to type on PC…',
+          autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false' });
+        echoEl = h('span', { class: 'pad-echo', translate: 'no' });
+        function resetSent() {
+          inp.value = SENT;
+          try { inp.setSelectionRange(SENT.length, SENT.length); } catch (e) { /* ignore */ }
+        }
+        inp.addEventListener('focus', function () { resetSent(); });
+        inp.addEventListener('blur', function () { inp.value = ''; });
+        inp.addEventListener('compositionstart', function () { composing = true; });
+        inp.addEventListener('compositionend', function () {
+          composing = false;
+          flushTyped();
+        });
+        function flushTyped() {
+          var v = inp.value;
+          if (v === '') {
+            sendSpecialKey('backspace');
+            showEcho('⌫');
+            resetSent();
+            return;
+          }
+          if (v === SENT) return;
+          var text = v.charAt(0) === SENT ? v.slice(1) : (v.charAt(v.length - 1) === SENT ? v.slice(0, -1) : v);
+          if (text) {
+            padPost('input/key', { text: text, mods: activeMods() });
+            clearOneShotMods();
+            showEcho(text.length > 14 ? text.slice(-14) : text);
+          }
+          resetSent();
+        }
+        inp.addEventListener('input', function () { if (!composing) flushTyped(); });
+        inp.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); sendSpecialKey('enter'); showEcho('↵'); resetSent(); }
+          else if (e.key === 'Tab' || e.keyCode === 9) { e.preventDefault(); sendSpecialKey('tab'); showEcho('Tab'); }
+          else if (e.key === 'Escape' || e.keyCode === 27) { e.preventDefault(); sendSpecialKey('esc'); showEcho('Esc'); }
+          else if (e.key === 'ArrowLeft') { e.preventDefault(); sendSpecialKey('left'); }
+          else if (e.key === 'ArrowRight') { e.preventDefault(); sendSpecialKey('right'); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); sendSpecialKey('up'); }
+          else if (e.key === 'ArrowDown') { e.preventDefault(); sendSpecialKey('down'); }
+        });
+        typeWrap = h('div', { class: 'pad-type-wrap' }, inp, echoEl);
+      } else {
+        echoEl = null;
+        typeWrap = h('div', { style: 'flex:1 1 auto' });
+      }
+      return h('div', { class: 'pad-bar' }, lockBtn, typeWrap, modeBtn, mode === 'pad' ? sensBtn : null);
+    }
+
+    function buildGuard() {
+      var enBtn = h('button', { class: 'pad-guard-btn', html: tdSvg('touchpad') + 'Enable', onclick: function () { setEnabled(true); } });
+      enBtn._padEnable = function () { setEnabled(true); };
+      guardEl = h('div', { class: 'pad-guard' + (enabled ? ' hidden' : '') },
+        h('div', { class: 'pad-guard-ic', html: tdSvg('touchpad') }),
+        enBtn,
+        h('div', { class: 'pad-guard-hint', text: 'Swipe to switch pages · Tap Enable to control the PC (tap Lock when done)' }));
+      return guardEl;
+    }
+
+    function drawBody() {
+      root.innerHTML = '';
+      root.classList.toggle('pad-live', enabled);
+      modEls = []; charEls = []; dragBtn = null; areaEl = null;
+      root.appendChild(buildTopBar());
+      root.appendChild(body);
+      root.appendChild(buildGuard());
+      body.innerHTML = '';
+
+      if (mode === 'pad') {
+        // PC shortcut & sticky modifier strip
+        var strip = h('div', { class: 'pad-keys' });
+        [['Ctrl', 'ctrl'], ['Alt', 'alt'], ['Shift', 'shift'], ['Win', 'win']].forEach(function (m) {
+          var bt = h('button', { class: 'pad-key mod', text: m[0], translate: 'no' });
+          bindKey(bt, function () { toggleMod(m[1]); }, false);
+          modEls.push({ m: m[1], el: bt });
+          strip.appendChild(bt);
+        });
+        [['Esc', 'esc', 0], ['Tab', 'tab', 0], ['←', 'left', 1], ['↑', 'up', 1], ['↓', 'down', 1], ['→', 'right', 1],
+          ['Bksp', 'backspace', 1], ['Del', 'del', 1], ['Enter', 'enter', 0]].forEach(function (k) {
+          var bt = h('button', { class: 'pad-key', text: k[0], translate: 'no' });
+          bindKey(bt, function () { sendSpecialKey(k[1]); }, !!k[2]);
+          strip.appendChild(bt);
+        });
+        [['Copy', 'ctrl+c'], ['Paste', 'ctrl+v'], ['Undo', 'ctrl+z'], ['Alt+Tab', 'alt+tab']].forEach(function (c) {
+          var bt = h('button', { class: 'pad-key', text: c[0] });
+          bindKey(bt, function () { sendComboKey(c[1]); }, false);
+          strip.appendChild(bt);
+        });
+        body.appendChild(strip);
+
+        // Large trackpad + right scroll strip
+        areaEl = h('div', { class: 'pad-area' + (padDragHeld ? ' dragging' : '') },
+          h('div', { class: 'pad-hint', text: 'Slide to move · Tap to click · Two-finger tap to right-click · Two-finger slide to scroll' }));
+        bindTrackpad(areaEl);
+        var scr = h('div', { class: 'pad-scroll', title: 'Scroll' }, h('span', { text: '▲' }), h('span', { text: '↕' }), h('span', { text: '▼' }));
+        bindScrollStrip(scr);
+        body.appendChild(h('div', { class: 'pad-main' }, areaEl, scr));
+
+        // Mouse buttons row
+        var lBtn = h('button', { class: 'pad-mbtn', style: 'flex:3', text: 'Left' });
+        var mBtn = h('button', { class: 'pad-mbtn', style: 'flex:1.2', text: 'Mid' });
+        var rBtn = h('button', { class: 'pad-mbtn', style: 'flex:3', text: 'Right' });
+        dragBtn = h('button', { class: 'pad-mbtn pad-drag' + (padDragHeld ? ' on' : ''), style: 'flex:1.5', text: 'Drag' });
+        bindKey(lBtn, function () { if (padDragHeld) setDragLock(false); else padMouseBtn('click', 'left'); }, false);
+        bindKey(mBtn, function () { padMouseBtn('click', 'middle'); }, false);
+        bindKey(rBtn, function () { padMouseBtn('click', 'right'); }, false);
+        bindKey(dragBtn, function () { setDragLock(!padDragHeld); }, false);
+        body.appendChild(h('div', { class: 'pad-mbtns' }, lBtn, mBtn, rBtn, dragBtn));
+      } else {
+        // Full 6-row built-in PC keyboard (dedicated F1-F12 row on top, no compact trackpad)
+        var kbd = h('div', { class: 'pad-kbd', translate: 'no' });
+        KBD_ROWS.forEach(function (r) {
+          var rowEl = h('div', { class: 'pad-krow' });
+          r.forEach(function (k) {
+            var bt = h('button', { class: 'pk' + (k.fn ? ' fn' : ''), style: k.w ? 'flex:' + k.w + ' 1 0' : '', text: k.l || k.lo });
+            if (k.mod) {
+              modEls.push({ m: k.mod, el: bt });
+              bindKey(bt, function () { toggleMod(k.mod); }, false);
+            } else if (k.k) {
+              bindKey(bt, function () { sendSpecialKey(k.k); }, !!k.rep);
+            } else {
+              charEls.push({ el: bt, lo: k.lo, sh: k.sh, letter: !!k.letter });
+              bindKey(bt, function () { sendCharKey(k); }, false);
+            }
+            rowEl.appendChild(bt);
+          });
+          kbd.appendChild(rowEl);
+        });
+        body.appendChild(kbd);
+      }
+      syncModUI();
+    }
+
+    drawBody();
+  }
+
+  // ------------------------------------------------------------------ TaskDeck Manager popup (running windows + taskkill)
+  function openTaskDeck() {
+    if (MODE === 'ha') { toast('TaskDeck Manager needs the PC on', true); return; }
+    var wins = null, q = '', sort = 'order', confirmPid = null, confirmT = null, busy = false;
+    var searchIn = h('input', { type: 'text', placeholder: 'Filter windows or apps…', autocapitalize: 'off', autocorrect: 'off',
+      oninput: function () { q = searchIn.value.trim().toLowerCase(); draw(); } });
+    var metaEl = h('div', { class: 'tm-meta' });
+    var listEl = h('div', { class: 'list', style: 'max-height:none' });
+
+    function clearConfirm() { clearTimeout(confirmT); confirmT = null; confirmPid = null; }
+    function load() {
+      metaEl.textContent = 'Loading running windows…';
+      api('GET', 'windows', null, 10000).then(function (r) {
+        wins = (r && r.windows) || [];
+        draw();
+      }, function (e) {
+        wins = [];
+        metaEl.textContent = e.message;
+        draw();
+      });
+    }
+    function doAct(payload) {
+      if (busy) return;
+      busy = true;
+      clearConfirm();
+      api('POST', 'windows/action', payload, 12000).then(function (r) {
+        busy = false;
+        if (r && r.windows) wins = r.windows;
+        toast((r && (r.msg || r.error)) || 'Done', !r || !r.ok);
+        draw();
+      }, function (e) {
+        busy = false;
+        toast(e.message, true);
+        draw();
+      });
+    }
+    function draw() {
+      listEl.innerHTML = '';
+      if (!wins) { listEl.appendChild(h('div', { class: 'empty', text: 'Loading…' })); return; }
+      var rows = wins.filter(function (w) {
+        if (!q) return true;
+        return ((w.title || '') + ' ' + (w.app || '') + ' ' + (w.exe || '') + ' ' + w.pid).toLowerCase().indexOf(q) >= 0;
+      });
+      if (sort === 'ram') rows.sort(function (a, b) { return (b.memMb || 0) - (a.memMb || 0); });
+      else if (sort === 'name') rows.sort(function (a, b) { return (a.app || '').localeCompare(b.app || ''); });
+      metaEl.textContent = rows.length + (rows.length === 1 ? ' window' : ' windows') + (q ? ' matching "' + searchIn.value.trim() + '"' : '');
+      if (!rows.length) {
+        listEl.appendChild(h('div', { class: 'empty', text: q ? 'No matching windows' : 'No open windows found' }));
+        return;
+      }
+      rows.forEach(function (w) {
+        var tags = [];
+        if (w.fg) tags.push(h('span', { class: 'tm-tag', text: 'Front' }));
+        if (w.minimized) tags.push(h('span', { class: 'tm-tag min', text: 'Min' }));
+        if (w.topmost) tags.push(h('span', { class: 'tm-tag', text: 'Pinned' }));
+        if (w.self) tags.push(h('span', { class: 'tm-tag self', text: 'TapDeck' }));
+        var subParts = [w.app];
+        if (w.exe && w.exe.toLowerCase() !== (w.app || '').toLowerCase() + '.exe') subParts.push(w.exe);
+        subParts.push('PID ' + w.pid);
+        if (w.memMb !== null && w.memMb !== undefined) subParts.push(w.memMb + ' MB');
+
+        var confirming = confirmPid === w.pid;
+        var killBtn = h('button', {
+          class: 'btn danger' + (confirming ? ' confirm' : ''),
+          text: confirming ? 'Confirm kill' : 'Kill',
+          disabled: !!w.protected,
+          title: w.protected ? 'Protected process' : 'Force end process (taskkill /F)',
+          onclick: function () {
+            if (confirmPid === w.pid) {
+              doAct({ op: 'kill', pid: w.pid });
+            } else {
+              clearConfirm();
+              confirmPid = w.pid;
+              draw();
+              confirmT = setTimeout(function () { confirmPid = null; if (document.body.contains(listEl)) draw(); }, 4000);
+            }
+          }
+        });
+        var acts = h('div', { class: 'tm-acts' },
+          h('button', { class: 'btn', text: 'Focus', onclick: function () { doAct({ op: 'focus', hwnd: w.hwnd }); } }),
+          h('button', { class: 'btn', text: 'Close', disabled: !!w.self, title: 'Ask window to close cleanly', onclick: function () { doAct({ op: 'close', hwnd: w.hwnd }); } }),
+          killBtn);
+
+        listEl.appendChild(h('div', { class: 'tm-row' },
+          h('div', { class: 'tm-info' },
+            h('div', { class: 'tm-title' }, h('span', { translate: 'no', text: w.title }), tags),
+            h('div', { class: 'tm-sub', translate: 'no', text: subParts.join(' · ') })),
+          acts));
+      });
+    }
+
+    var sortSeg = seg([['order', 'Open order'], ['ram', 'Memory'], ['name', 'Name']], sort, function (v) { sort = v; draw(); });
+    var body = [
+      h('div', { class: 'sec' },
+        h('div', { class: 'tm-bar' }, searchIn),
+        row('Sort by', sortSeg),
+        metaEl,
+        listEl,
+        h('div', { class: 'note', text: 'Close asks the window to close cleanly so it can save. Kill runs taskkill /F on its process (tap twice to confirm). TapDeck and Windows system processes are protected.' }))
+    ];
+    var foot = [
+      h('button', { class: 'btn', style: 'margin-left:0', html: tdSvg('restore') + 'Refresh', onclick: load }),
+      h('button', { class: 'btn', text: 'Windows Task Manager', onclick: function () {
+        api('POST', 'run', { action: { type: 'builtin', name: 'task_manager' } }).then(function (r) { toast(r.msg || r.error || 'Opened', !r.ok); }, function (e) { toast(e.message, true); });
+      } }),
+      h('span', { class: 'sp' }),
+      h('button', { class: 'btn primary', text: 'Done', onclick: function () { clearConfirm(); closeSheet(); } })
+    ];
+    openSheet('TaskDeck Manager', body, foot);
+    load();
   }
 
   function openMixer() {
