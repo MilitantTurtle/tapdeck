@@ -1104,6 +1104,28 @@ class Handler(BaseHTTPRequestHandler):
             import appicons
             png = appicons.icon_png(target)
             return self.send(200, {"ok": True, "url": save_icon(png)})
+        if ep == "shortcut/resolve" and method == "POST":
+            b = self.body()
+            raw = b.get("data") or ""
+            if "," in raw:
+                raw = raw.split(",", 1)[1]
+            data_bytes = base64.b64decode(raw) if raw else None
+            try:
+                res = wa.resolve_shortcut(
+                    name=b.get("name", ""),
+                    data_bytes=data_bytes,
+                    full_path=b.get("path", ""),
+                    url=b.get("url", ""),
+                )
+            except Exception as e:
+                return self.send(200, {"ok": False, "error": str(e)})
+            icon = {"type": "svg", "value": res.get("fallbackIcon") or "app"}
+            if res.get("iconPng"):
+                try:
+                    icon = {"type": "img", "value": save_icon(res["iconPng"])}
+                except Exception:
+                    pass
+            return self.send(200, {"ok": True, "label": res["label"], "action": res["action"], "icon": icon})
         if ep == "icon" and method == "POST":
             data = self.body().get("data", "")
             if "," in data:

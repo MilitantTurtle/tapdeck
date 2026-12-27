@@ -3559,5 +3559,186 @@
     ]);
   }
 
+  // ------------------------------------------------------------------ Drag & drop Windows shortcuts (.lnk / .url) or links onto deck
+  (function initShortcutDrop() {
+    var dragDepth = 0, hiKey = null;
+    function clearDropUi() {
+      dragDepth = 0;
+      deck.classList.remove('drop-on');
+      if (hiKey) { hiKey.classList.remove('drop-hi'); hiKey = null; }
+    }
+    function canDropNow() {
+      if (MODE === 'ha' || !cfg || !cfg.pages[page]) return false;
+      if (isPadPage(cfg.pages[page])) return false;
+      var sw = $('#sheet-wrap');
+      if (sw && sw.className.indexOf('hidden') < 0) return false;
+      return true;
+    }
+    function hasPayload(e) {
+      var dt = e.dataTransfer;
+      if (!dt || !dt.types) return false;
+      for (var i = 0; i < dt.types.length; i++) {
+        var t = dt.types[i];
+        if (t === 'Files' || t === 'text/uri-list' || t === 'text/plain') return true;
+      }
+      return false;
+    }
+    function readFileB64(file) {
+      return new Promise(function (resolve, reject) {
+        var fr = new FileReader();
+        fr.onload = function () { resolve(String(fr.result || '')); };
+        fr.onerror = function () { reject(new Error('Could not read ' + file.name)); };
+        fr.readAsDataURL(file);
+      });
+    }
+    function addButtonToPage(spec, preferredSlot) {
+      var p = cfg.pages[page];
+      if (!p || isPadPage(p)) return -1;
+      var n = slots(p);
+      while (p.buttons.length < n) p.buttons.push(null);
+      var idx = -1;
+      if (preferredSlot >= 0 && preferredSlot < n && !p.buttons[preferredSlot]) {
+        idx = preferredSlot;
+      } else {
+        for (var k = 0; k < n; k++) { if (!p.buttons[k]) { idx = k; break; } }
+      }
+      if (idx < 0) return -1;
+      p.buttons[idx] = {
+        id: uid(),
+        label: spec.label || 'App',
+        icon: spec.icon || { type: 'svg', value: 'app' },
+        action: spec.action
+      };
+      return idx;
+    }
+    function getWebView2() {
+      try {
+        if (window.chrome && window.chrome.webview && window.chrome.webview.postMessageWithAdditionalObjects) return window.chrome.webview;
+        if (window.parent && window.parent !== window && window.parent.chrome && window.parent.chrome.webview && window.parent.chrome.webview.postMessageWithAdditionalObjects) {
+          return window.parent.chrome.webview;
+        }
+      } catch (e) { /* cross-origin */ }
+      return null;
+    }
+    function getLauncherApi() {
+      try {
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.take_dropped_paths) return window.pywebview.api;
+        if (window.parent && window.parent !== window && window.parent.pywebview && window.parent.pywebview.api && window.parent.pywebview.api.take_dropped_paths) {
+          return window.parent.pywebview.api;
+        }
+      } catch (e) { /* cross-origin */ }
+      return null;
+    }
+    function takeNativePaths(files) {
+      var wv = getWebView2(), lapi = getLauncherApi();
+      if (!wv || !lapi || !files.length) return Promise.resolve([]);
+      try {
+        wv.postMessageWithAdditionalObjects('FilesDropped', files);
+      } catch (e) {
+        return Promise.resolve([]);
+      }
+      return new Promise(function (resolve) {
+        setTimeout(function () {
+          try {
+            Promise.resolve(lapi.take_dropped_paths()).then(function (list) {
+              resolve(Array.isArray(list) ? list : []);
+            }, function () { resolve([]); });
+          } catch (e) { resolve([]); }
+        }, 40);
+      });
+    }
+    function resolveOneFile(file, nativePath) {
+      if (nativePath) {
+        return api('POST', 'shortcut/resolve', { name: file.name || '', path: nativePath }, 20000);
+      }
+      var ext = (file.name || '').toLowerCase();
+      var wantBytes = /\.(lnk|url)$/.test(ext) && file.size > 0 && file.size <= 512 * 1024;
+      var p = wantBytes ? readFileB64(file) : Promise.resolve('');
+      return p.then(function (data) {
+        var body = { name: file.name || '', data: data };
+        if (file.path) body.path = file.path;
+        return api('POST', 'shortcut/resolve', body, 20000);
+      });
+    }
+
+    // Always block browser/WebView2 default file-open navigation on dragover/drop
+    document.addEventListener('dragover', function (e) { e.preventDefault(); }, true);
+    document.addEventListener('drop', function (e) { e.preventDefault(); }, true);
+
+    window.addEventListener('dragenter', function (e) {
+      if (!canDropNow() || !hasPayload(e)) return;
+      e.preventDefault();
+      dragDepth++;
+      deck.classList.add('drop-on');
+    }, false);
+    window.addEventListener('dragover', function (e) {
+      if (!canDropNow() || !hasPayload(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      deck.classList.add('drop-on');
+      var k = e.target && e.target.closest ? e.target.closest('.key.empty') : null;
+      if (k !== hiKey) {
+        if (hiKey) hiKey.classList.remove('drop-hi');
+        hiKey = k;
+        if (hiKey) hiKey.classList.add('drop-hi');
+      }
+    }, false);
+    window.addEventListener('dragleave', function (e) {
+      if (!dragDepth) return;
+      dragDepth--;
+      if (dragDepth <= 0) clearDropUi();
+    }, false);
+    window.addEventListener('drop', function (e) {
+      if (!canDropNow() || !hasPayload(e)) { clearDropUi(); return; }
+      e.preventDefault();
+      var targetEl = e.target && e.target.closest ? e.target.closest('.key.empty') : null;
+      var preferredSlot = (targetEl && +targetEl.getAttribute('data-p') === page) ? +targetEl.getAttribute('data-i') : -1;
+      clearDropUi();
+
+      var dt = e.dataTransfer;
+      var files = dt && dt.files && dt.files.length ? Array.prototype.slice.call(dt.files) : [];
+      var startJobs;
+      if (files.length) {
+        startJobs = takeNativePaths(files).then(function (npaths) {
+          return files.map(function (f, idx) { return resolveOneFile(f, npaths[idx] || ''); });
+        });
+      } else if (dt) {
+        var uri = (dt.getData('text/uri-list') || dt.getData('text/plain') || '').trim().split(/\r?\n/)[0];
+        if (uri && /^[a-z][a-z0-9+.-]*:\/\//i.test(uri)) {
+          startJobs = Promise.resolve([api('POST', 'shortcut/resolve', { url: uri }, 15000)]);
+        } else {
+          return;
+        }
+      } else {
+        return;
+      }
+
+      startJobs.then(function (jobs) {
+        if (!jobs || !jobs.length) return;
+        var added = [], firstErr = '';
+        var chain = Promise.resolve();
+        jobs.forEach(function (jobP, ji) {
+          chain = chain.then(function () { return jobP; }).then(function (r) {
+            if (!r || !r.ok) { if (!firstErr) firstErr = (r && r.error) || 'Could not add shortcut'; return; }
+            var slot = addButtonToPage(r, ji === 0 ? preferredSlot : -1);
+            if (slot < 0) { if (!firstErr) firstErr = 'No empty slots left on this page'; return; }
+            added.push(r.label);
+          }, function (err) {
+            if (!firstErr) firstErr = err.message || 'Could not add shortcut';
+          });
+        });
+        chain.then(function () {
+          if (added.length) {
+            save();
+            render();
+            toast(added.length === 1 ? ('Added ' + added[0]) : ('Added ' + added.length + ' shortcuts'));
+          } else if (firstErr) {
+            toast(firstErr, true);
+          }
+        });
+      });
+    }, false);
+  })();
+
   boot();
 })();

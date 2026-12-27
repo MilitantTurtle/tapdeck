@@ -1627,7 +1627,9 @@
     'Recognised text': 'Erkannter Text',
     'Macro (multiple actions)': 'Makro (mehrere Aktionen)',
     'Add step': 'Schritt hinzufügen',
-    'Add to macro': 'Zum Makro hinzufügen'
+    'Add to macro': 'Zum Makro hinzufügen',
+    'Drop shortcut to add to this page': 'Verknüpfung hier ablegen zum Hinzufügen',
+    'No empty slots left on this page': 'Keine freien Felder mehr auf dieser Seite'
   });
   watch();
 })();

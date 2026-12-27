@@ -457,3 +457,10 @@ body:not(.dark) .pad-btn.lock { background: rgba(220, 38, 38, .15); border-color
   background: #f4f7fa; border: 1px solid rgba(20,30,45,.08); font-size: 14px; }
 .mac-step .grow { flex: 1 1 auto; min-width: 0; padding-right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mac-step .btn { height: 30px; min-width: 30px; padding: 0 8px; font-size: 13px; margin: 0 0 0 4px; }
+
+/* ---------- Shortcut drag-and-drop onto deck ---------- */
+#deck.drop-on::after { content: "Drop shortcut to add to this page"; position: fixed; left: 50%; bottom: 26px;
+  transform: translateX(-50%); padding: 9px 18px; border-radius: 999px; background: rgba(15,23,42,.92);
+  color: #fff; font-size: 14px; font-weight: 700; letter-spacing: .2px; z-index: 90; pointer-events: none;
+  box-shadow: 0 8px 24px rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.16); }
+.key.drop-hi .face { outline: 2px dashed var(--accent); outline-offset: -3px; background: rgba(14,165,233,.16); }

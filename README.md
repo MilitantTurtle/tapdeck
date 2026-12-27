@@ -16,7 +16,7 @@ phone/tablet. Home Assistant support is there if you want it, and stays out of t
 - **Per-app Volume Mixer**, **Clipboard sharer** (PC ↔ phone/tablet with recent history), and **Screen OCR** (captures the active window or screen with Windows' built-in OCR and copies the text to PC or tablet)
 - **Multi-action Macros** (chain PC actions, hotkeys, apps, URLs, Home Assistant calls, delays, sounds, and page jumps on one key) and **Auto-switch pages** (automatically jump to a deck page when a chosen PC app comes to the front)
 - **Optional Password lock**: protect TapDeck with a password (saved per device in a cookie; this PC on `localhost` never needs it)
-- Open apps (searchable Start-menu list, and the app's own icon is grabbed automatically), files,
+- Open apps (searchable Start-menu list, or **drag & drop Windows `.lnk`/`.url` shortcuts, games, or links** straight onto a page in TapDeck Launcher or a PC browser — the app's own icon is grabbed automatically), files,
   websites (opened on the PC) or run a PowerShell command
 - **Home Assistant** (optional): toggle lights, switches, fans, covers, scenes, scripts, with live on/off state
 - **Info keys** from Home Assistant sensors (optional): bin days (a bin's calendar lights up the day before and on

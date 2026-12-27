@@ -3,6 +3,7 @@ import concurrent.futures
 import ctypes
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -966,3 +967,203 @@ def ocr_screen(mode="window", copy_to_pc=True):
         except Exception:
             pass
     return {"text": text, "mode": mode, "copied": bool(copy_to_pc and text)}
+
+
+# ---------------------------------------------------------------- shortcut drag-and-drop resolver
+_LNK_PS = r"""
+$p = $env:TD_LNK_PATH
+$sh = New-Object -ComObject WScript.Shell
+$sc = $sh.CreateShortcut($p)
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+@{
+    target = [string]$sc.TargetPath
+    args   = [string]$sc.Arguments
+    icon   = [string]$sc.IconLocation
+    desc   = [string]$sc.Description
+} | ConvertTo-Json -Compress
+"""
+
+
+def _read_lnk(path):
+    env = dict(os.environ, TD_LNK_PATH=str(path))
+    r = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", _LNK_PS],
+        capture_output=True, creationflags=CREATE_NO_WINDOW, timeout=10, env=env, stdin=subprocess.DEVNULL
+    )
+    if r.returncode != 0:
+        return {}
+    try:
+        return json.loads((r.stdout or b"{}").decode("utf-8", "replace").strip() or "{}")
+    except Exception:
+        return {}
+
+
+def _clean_shortcut_label(name):
+    s = os.path.splitext(os.path.basename(str(name or "").strip()))[0]
+    s = re.sub(r"\s*-\s*Shortcut$", "", s, flags=re.I).strip()
+    return s[:40] or "App"
+
+
+def resolve_shortcut(name="", data_bytes=None, full_path="", url=""):
+    """Resolve a dropped Windows shortcut (.lnk / .url), file path, or URL into a TapDeck button spec."""
+    import tempfile
+    import urllib.parse
+
+    name = str(name or "").strip()
+    full_path = str(full_path or "").strip()
+    url = str(url or "").strip()
+
+    if full_path and os.path.isfile(full_path) and full_path.lower().endswith((".lnk", ".url")) and not data_bytes:
+        with open(full_path, "rb") as f:
+            data_bytes = f.read(512 * 1024)
+        if not name:
+            name = os.path.basename(full_path)
+
+    ext = os.path.splitext(name or full_path)[1].lower()
+    icon_png_bytes = None
+
+    def try_icon(*candidates):
+        import appicons
+        for c in candidates:
+            c = str(c or "").strip().strip('"')
+            if not c:
+                continue
+            # Strip ",0" icon index suffix if present
+            if "," in c and not os.path.exists(c):
+                c = c.rsplit(",", 1)[0].strip().strip('"')
+            if not c:
+                continue
+            try:
+                png = appicons.icon_png(c)
+                if png:
+                    return png
+            except Exception:
+                continue
+        return None
+
+    # Case 1: .lnk shortcut bytes
+    if ext == ".lnk" and data_bytes:
+        if len(data_bytes) > 512 * 1024:
+            raise ValueError("Shortcut file is too large")
+        fd, tmp = tempfile.mkstemp(suffix=".lnk", prefix="td-drop-")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data_bytes)
+            info = _read_lnk(tmp)
+            target = (info.get("target") or "").strip()
+            args = (info.get("args") or "").strip()
+            icon_loc = (info.get("icon") or "").strip()
+            label = _clean_shortcut_label(name or info.get("desc") or target)
+
+            # Fallback for UWP / Store app shortcuts whose TargetPath is empty
+            if not target:
+                low = label.lower()
+                for ap in start_apps():
+                    if ap["name"].lower() == low:
+                        target = ap["target"]
+                        break
+            if not target:
+                raise RuntimeError("Could not read target from that shortcut (try adding it from the app list)")
+
+            icon_png_bytes = try_icon(tmp, icon_loc, target)
+            action = {"type": "launch", "target": target}
+            if args:
+                action["args"] = args
+            return {"label": label, "action": action, "iconPng": icon_png_bytes, "fallbackIcon": "app"}
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+    # Case 2: .url shortcut bytes (Steam games, Epic games, web shortcuts)
+    if ext == ".url" and data_bytes:
+        if len(data_bytes) > 128 * 1024:
+            raise ValueError("URL shortcut is too large")
+        txt = data_bytes.decode("utf-8", "ignore")
+        u, icon_file = "", ""
+        for line in txt.splitlines():
+            k, sep, v = line.partition("=")
+            if not sep:
+                continue
+            kl = k.strip().lower()
+            if kl == "url" and not u:
+                u = v.strip()
+            elif kl == "iconfile" and not icon_file:
+                icon_file = v.strip()
+        if not u:
+            raise RuntimeError("That .url shortcut has no URL inside")
+        label = _clean_shortcut_label(name or u)
+        is_web = u.lower().startswith(("http://", "https://"))
+        action = {"type": "url", "url": u} if is_web else {"type": "launch", "target": u}
+        icon_png_bytes = try_icon(icon_file)
+        if not icon_png_bytes:
+            fd, tmp = tempfile.mkstemp(suffix=".url", prefix="td-drop-")
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data_bytes)
+                icon_png_bytes = try_icon(tmp)
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+        return {"label": label, "action": action, "iconPng": icon_png_bytes,
+                "fallbackIcon": "globe" if is_web else "game" if u.lower().startswith("steam://") else "app"}
+
+    # Case 3: direct local file/folder path
+    if full_path and os.path.exists(full_path):
+        label = _clean_shortcut_label(name or full_path)
+        low_base = os.path.basename(full_path).lower()
+        for ap in start_apps():
+            if os.path.basename(ap["target"].replace("shell:AppsFolder\\", "")).lower() == low_base:
+                label = ap["name"]
+                break
+        icon_png_bytes = try_icon(full_path)
+        return {"label": label, "action": {"type": "launch", "target": full_path},
+                "iconPng": icon_png_bytes, "fallbackIcon": "folder" if os.path.isdir(full_path) else "app"}
+
+    # Case 4: dragged URL / browser link
+    if url:
+        is_web = url.lower().startswith(("http://", "https://"))
+        if not is_web and not re.match(r"^[a-z][a-z0-9+.-]*://", url, re.I):
+            raise ValueError("Unsupported link")
+        parsed = urllib.parse.urlparse(url)
+        host = (parsed.hostname or "").replace("www.", "")
+        label = _clean_shortcut_label(name) if name else (host or url)[:40]
+        action = {"type": "url", "url": url} if is_web else {"type": "launch", "target": url}
+        return {"label": label, "action": action, "iconPng": None, "fallbackIcon": "globe" if is_web else "app"}
+
+    # Case 5: browser hid full path of a dropped .exe / dereferenced .lnk -> match Start Menu apps by exe or name
+    if name:
+        low_name = os.path.basename(name).lower()
+        stem = _clean_shortcut_label(name).lower()
+        stem_first = re.split(r"[.\s_-]+", stem)[0] if stem else ""
+        apps = start_apps()
+        # 5a. Exact exe filename match in target (e.g. Playnite.DesktopApp.exe -> shell:AppsFolder\...\Playnite.DesktopApp.exe)
+        for ap in apps:
+            tbase = os.path.basename(ap["target"].replace("shell:AppsFolder\\", "")).lower()
+            if tbase and tbase == low_name:
+                icon_png_bytes = try_icon(ap["target"])
+                return {"label": ap["name"], "action": {"type": "launch", "target": ap["target"]},
+                        "iconPng": icon_png_bytes, "fallbackIcon": "app"}
+        # 5b. Exact or partial app name match
+        for ap in apps:
+            an = ap["name"].lower()
+            if an == stem or (stem and (stem in an or an in stem)) or (len(stem_first) >= 4 and an == stem_first):
+                icon_png_bytes = try_icon(ap["target"])
+                return {"label": ap["name"], "action": {"type": "launch", "target": ap["target"]},
+                        "iconPng": icon_png_bytes, "fallbackIcon": "app"}
+        # 5c. Check user/public Desktop for a matching .lnk or .url file
+        for desk in (os.path.join(os.path.expanduser("~"), "Desktop"),
+                     os.path.join(os.environ.get("PUBLIC", ""), "Desktop")):
+            if not desk or not os.path.isdir(desk):
+                continue
+            for fn in os.listdir(desk):
+                if fn.lower().endswith((".lnk", ".url")):
+                    fl = _clean_shortcut_label(fn).lower()
+                    if fl == stem or (len(stem_first) >= 4 and fl == stem_first):
+                        return resolve_shortcut(full_path=os.path.join(desk, fn))
+        raise RuntimeError("Browsers hide the folder of %s — open TapDeck Launcher (tray icon) and drag it onto the Deck tab" % name)
+
+    raise ValueError("Nothing dropped to add")

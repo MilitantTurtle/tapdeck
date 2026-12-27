@@ -101,6 +101,10 @@
     b.addEventListener('click', function () { switchTab(b.getAttribute('data-tab')); });
   });
 
+  // Never let WebView2 navigate to / execute a dropped .lnk or .exe file on the outer Launcher frame
+  document.addEventListener('dragover', function (e) { e.preventDefault(); }, true);
+  document.addEventListener('drop', function (e) { e.preventDefault(); }, true);
+
   // Allow embedded Deck / Setup iframes to jump to a tab inside the Launcher
   window.addEventListener('message', function (e) {
     if (e.origin && e.origin !== location.origin) return;

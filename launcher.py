@@ -129,14 +129,48 @@ def run_launcher(port, tab=""):
     os.makedirs(storage_dir, exist_ok=True)
     icon_path = os.path.join(paths.WEB, "icon.ico")
 
+    class LauncherApi:
+        def take_dropped_paths(self):
+            try:
+                from webview.dom import _dnd_state
+                paths_out = [p for _, p in list(_dnd_state.get("paths") or []) if p]
+                _dnd_state["paths"] = []
+                return paths_out
+            except Exception:
+                return []
+
+    def on_ready(win):
+        # Enable pywebview's CoreWebView2File full-path capture for dropped files
+        try:
+            from webview.dom import _dnd_state
+            _dnd_state["num_listeners"] = max(1, int(_dnd_state.get("num_listeners", 0)))
+        except Exception:
+            pass
+        # Never allow dropping a .lnk/.exe onto the Launcher to navigate to file:// and launch it
+        try:
+            browser = getattr(getattr(win, "native", None), "browser", None)
+            wv = getattr(browser, "webview", None)
+            if wv is not None:
+                def _block_file_nav(sender, args):
+                    try:
+                        uri = str(getattr(args, "Uri", "") or "")
+                        if uri.lower().startswith("file:"):
+                            args.Cancel = True
+                    except Exception:
+                        pass
+                wv.NavigationStarting += _block_file_nav
+        except Exception:
+            pass
+
     try:
-        webview.create_window(
+        win = webview.create_window(
             WINDOW_TITLE,
             url,
             width=1240,
             height=860,
             min_size=(760, 560),
             background_color="#11151a",
+            js_api=LauncherApi(),
         )
         kwargs = {
             "gui": "edgechromium",
@@ -145,7 +179,7 @@ def run_launcher(port, tab=""):
         }
         if os.path.isfile(icon_path):
             kwargs["icon"] = icon_path
-        webview.start(**kwargs)
+        webview.start(on_ready, win, **kwargs)
     except Exception:
         _fallback_open(url)
     finally:
