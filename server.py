@@ -1643,6 +1643,21 @@ def _api_setup(self, method, ep, q):
     if ep == "setup/startup" and method == "POST":
         on = startup.set_on(bool(self.body().get("on")))
         return self.send(200, {"ok": True, "startup": on})
+    if ep == "setup/firewall" and method == "GET":
+        import netinfo
+        fresh = q.get("fresh", [""])[0] == "1"
+        return self.send(200, {"ok": True, "firewall": netinfo.firewall_status(settings["port"], fresh=fresh), "local": self.is_local()})
+    if ep == "setup/firewall" and method == "POST":
+        if not self.is_local():
+            return self.err(403, "Firewall setup can only be run from this PC")
+        import netinfo
+        try:
+            fw = netinfo.allow_firewall(settings["port"])
+            log.info("Windows Firewall rule added for TCP %d", int(settings["port"]))
+            return self.send(200, {"ok": True, "firewall": fw, "msg": "Windows Firewall now allows TapDeck"})
+        except Exception as e:
+            log.warning("Windows Firewall setup failed: %s", e)
+            return self.send(200, {"ok": False, "error": str(e)})
     if ep == "setup/vbcable" and method == "POST":
         if not micfx.HAVE:
             return self.send(200, {"ok": False, "error": micfx.WHY})

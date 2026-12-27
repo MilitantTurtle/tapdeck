@@ -237,7 +237,40 @@
   }
   function tablet(page) {
     var a = info.addresses[0] || { url: 'http://localhost:' + info.port };
-    var st = h('div');
+    var st = h('div'), fwBox = h('div');
+    function drawFirewall(fw, isLocal) {
+      fwBox.innerHTML = '';
+      if (!fw || !fw.checked) return;
+      if (fw.ok) {
+        add(fwBox, status('ok', 'Windows Firewall allows TapDeck on port ' + info.port + '.'));
+        return;
+      }
+      var why = fw.blocked
+        ? 'Windows Firewall has a rule blocking TapDeck on port ' + info.port + '.'
+        : fw.publicNet
+          ? 'This PC\'s network is set to Public, so Windows Firewall will likely block your tablet until TapDeck is allowed.'
+          : 'Windows Firewall may block incoming connections from your tablet on port ' + info.port + '.';
+      var btn = isLocal ? h('button', { class: 'primary', style: 'margin-top:8px', text: 'Allow TapDeck in Windows Firewall', onclick: function () {
+        btn.disabled = true;
+        btn.textContent = 'Waiting for Windows permission…';
+        api('POST', 'setup/firewall', {}, 45000).then(function (r) {
+          drawFirewall(r.firewall, true);
+        }, function (e) {
+          btn.disabled = false;
+          btn.textContent = 'Allow TapDeck in Windows Firewall';
+          add(fwBox, status('bad', e.message));
+        });
+      } }) : null;
+      add(fwBox, [
+        status('warn', why),
+        btn,
+        isLocal ? h('div', { class: 'note', text: 'Asks Windows once for administrator permission. Only allows port ' + info.port + ' from your local Wi-Fi/LAN and private VPNs — never the public internet.' }) : null
+      ]);
+    }
+    api('GET', 'setup/firewall', null, 15000).then(function (r) {
+      if (r && r.firewall) drawFirewall(r.firewall, r.local);
+    }, function () {});
+
     add(page, [
       h('h2', { text: 'Connect your tablet' }),
       h('p', { class: 'lead', text: 'Your tablet needs to be on the same Wi-Fi as this PC, or on the same VPN (such as ZeroTier or Tailscale) using this PC\'s address there.' }),
@@ -251,8 +284,9 @@
             h('li', { html: 'For a full-screen app: <b>Share &gt; Add to Home Screen</b> (Safari) or <b>⋮ &gt; Add to Home screen</b> (Chrome).' }),
             h('li', { html: 'Long-press any key to change it. Swipe for more pages.' })),
           info.addresses.length > 1 ? h('div', { class: 'note', text: 'Other addresses for this PC: ' + info.addresses.slice(1).map(function (x) { return x.url.replace('http://', '') + ' (' + x.name + ')'; }).join(', ') }) : null)),
+      fwBox,
       st,
-      h('div', { class: 'note', html: 'Not loading on the tablet? If Windows asked whether TapDeck may use the network, choose <b>Allow</b> for <b>private networks</b>. Check the tablet isn\'t on a guest network or mobile data.' })
+      h('div', { class: 'note', html: 'Still not loading on the tablet? Check the tablet isn\'t on a guest network or mobile data, and if you use a third-party firewall, allow TCP port <b>' + info.port + '</b>.' })
     ]);
     every(function () {
       refresh().then(function () {

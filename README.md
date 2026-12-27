@@ -73,7 +73,9 @@ phone/tablet. Home Assistant support is there if you want it, and stays out of t
 
    Untick what you don't want to go through on the first page (this only skips the page, it turns nothing off), or press *Skip* on a step. TapDeck remembers what you left out
    and lists it in the Launcher's **Setup** tab for later.
-3. If Windows asks whether TapDeck may use the network, choose **Allow** for **private networks**.
+3. On the **Connect your tablet** step, TapDeck checks Windows Firewall automatically and offers a one-click
+   **Allow TapDeck in Windows Firewall** button if needed (asks Windows once for administrator permission and
+   only allows port `8686` from your local Wi-Fi/LAN and private VPNs — never the public internet).
 
 TapDeck then lives in the notification area (it may be under the ^ arrow). Double-click it for the
 **TapDeck Launcher** (the mixer, tablet address, setup, data folder and log), or right-click it for updates,

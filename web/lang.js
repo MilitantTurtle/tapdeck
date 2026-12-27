@@ -1629,7 +1629,16 @@
     'Add step': 'Schritt hinzufügen',
     'Add to macro': 'Zum Makro hinzufügen',
     'Drop shortcut to add to this page': 'Verknüpfung hier ablegen zum Hinzufügen',
-    'No empty slots left on this page': 'Keine freien Felder mehr auf dieser Seite'
+    'No empty slots left on this page': 'Keine freien Felder mehr auf dieser Seite',
+    'Allow TapDeck in Windows Firewall': 'TapDeck in der Windows-Firewall erlauben',
+    'Waiting for Windows permission…': 'Warte auf Windows-Berechtigung…',
+    'Windows Firewall allows TapDeck on port {n}.': 'Die Windows-Firewall erlaubt TapDeck auf Port {n}.',
+    'Windows Firewall has a rule blocking TapDeck on port {n}.': 'Die Windows-Firewall blockiert TapDeck auf Port {n}.',
+    'This PC\'s network is set to Public, so Windows Firewall will likely block your tablet until TapDeck is allowed.': 'Das Netzwerk dieses PCs steht auf Öffentlich, daher blockiert die Windows-Firewall das Tablet wahrscheinlich, bis TapDeck erlaubt wird.',
+    'Windows Firewall may block incoming connections from your tablet on port {n}.': 'Die Windows-Firewall blockiert möglicherweise eingehende Verbindungen vom Tablet auf Port {n}.',
+    'Asks Windows once for administrator permission. Only allows port {n} from your local Wi-Fi/LAN and private VPNs — never the public internet.': 'Fragt Windows einmal nach Administratorrechten. Erlaubt Port {n} nur aus dem lokalen WLAN/LAN und privaten VPNs – niemals aus dem öffentlichen Internet.',
+    'Windows Firewall now allows TapDeck': 'Die Windows-Firewall erlaubt TapDeck jetzt',
+    'Windows administrator prompt was declined, so no firewall rule was added': 'Die Windows-Administratorabfrage wurde abgelehnt, daher wurde keine Firewall-Regel hinzugefügt'
   });
   watch();
 })();
