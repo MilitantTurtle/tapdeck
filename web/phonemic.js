@@ -56,6 +56,25 @@
     httpsLink.href = 'https://' + location.hostname + ':' + (p + 1) + '/phonemic.html';
     setStatus('warn', 'Switch to HTTPS above to unlock the microphone');
   }
+  // Ask PC for the real httpPort / httpsPort (in case port+1 was busy and TapDeck auto-picked another port)
+  (function syncPorts() {
+    var x = new XMLHttpRequest();
+    x.open('GET', '/api/phonemic/status');
+    x.timeout = 4000;
+    if (window.TD_AUTH && TD_AUTH.token && TD_AUTH.token()) x.setRequestHeader('X-TapDeck-Auth', TD_AUTH.token());
+    x.onload = function () {
+      try {
+        var r = JSON.parse(x.responseText);
+        if (r && r.httpsPort && location.protocol !== 'https:' && !isLocal) {
+          httpsLink.href = 'https://' + location.hostname + ':' + r.httpsPort + '/phonemic.html';
+        }
+        if (r && r.httpPort && location.protocol === 'https:') {
+          $('#back-deck').href = 'http://' + location.hostname + ':' + r.httpPort + '/';
+        }
+      } catch (e) {}
+    };
+    x.send();
+  })();
 
   function requestWake() {
     if (!optWake.checked || !navigator.wakeLock || !navigator.wakeLock.request) return;

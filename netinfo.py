@@ -104,22 +104,28 @@ foreach ($r in $rules) {
 # 2. Check inbound rules matching our executable (e.g. Windows Security Alert app rule, TCP/Any only)
 if ($exe) {
     $tcpIds = @{}
-    foreach ($pf in @(Get-NetFirewallPortFilter | Where-Object { $_.Protocol -in @('TCP','Any') -and ($_.LocalPort -eq 'Any' -or (PortMatches $_.LocalPort $port)) })) {
-        $tcpIds[$pf.InstanceID] = $true
+    $tcp2Ids = @{}
+    foreach ($pf in @(Get-NetFirewallPortFilter | Where-Object { $_.Protocol -in @('TCP','Any') })) {
+        if ($pf.LocalPort -eq 'Any' -or (PortMatches $pf.LocalPort $port)) { $tcpIds[$pf.InstanceID] = $true }
+        if ($port2 -and ($pf.LocalPort -eq 'Any' -or (PortMatches $pf.LocalPort $port2))) { $tcp2Ids[$pf.InstanceID] = $true }
     }
     $af = @(Get-NetFirewallApplicationFilter | Where-Object { $_.Program -and ($_.Program -ieq $exe) })
     $aById = @{}
     foreach ($a in $af) { $aById[$a.InstanceID] = $true }
     foreach ($r in $rules) {
-        if ($aById.ContainsKey($r.InstanceID) -and $tcpIds.ContainsKey($r.InstanceID)) {
+        $e1 = $aById.ContainsKey($r.InstanceID) -and $tcpIds.ContainsKey($r.InstanceID)
+        $e2 = $port2 -and $aById.ContainsKey($r.InstanceID) -and $tcp2Ids.ContainsKey($r.InstanceID)
+        if ($e1 -or $e2) {
             $pr = [string]$r.Profile
             if ($r.Action -eq 'Block') {
                 $blocked = $true
             } elseif ($r.Action -eq 'Allow') {
-                $ok = $true
-                if (-not $ruleName) { $ruleName = $r.DisplayName }
-                if ($pr -match 'Any|Public') { $coversPublic = $true }
-                if ($port2) {
+                if ($e1) {
+                    $ok = $true
+                    if (-not $ruleName) { $ruleName = $r.DisplayName }
+                    if ($pr -match 'Any|Public') { $coversPublic = $true }
+                }
+                if ($e2) {
                     $ok2 = $true
                     if ($pr -match 'Any|Public') { $coversPublic2 = $true }
                 }
@@ -208,6 +214,7 @@ def allow_firewall(port=8686, extra_port=0):
     ps = (
         "$ErrorActionPreference = 'Stop'; "
         "Get-NetFirewallRule -DisplayName 'TapDeck' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; "
+        "Get-NetFirewallRule -DisplayName 'TapDeck (TCP *)' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; "
         "Get-NetFirewallRule -DisplayName '%s' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; "
         "%s"
         "New-NetFirewallRule -DisplayName '%s' -Direction Inbound -Action Allow -Protocol TCP -LocalPort %s "

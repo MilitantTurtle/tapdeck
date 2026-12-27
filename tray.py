@@ -362,6 +362,13 @@ class Tray:
                 dictation.shutdown()
             if mic is not None:
                 mic.shutdown()
+            hsrv = getattr(server, "_https_srv", None) if server else None
+            if hsrv is not None:
+                try:
+                    hsrv.shutdown()
+                    hsrv.server_close()
+                except Exception:
+                    pass
         except Exception:
             pass
         if getattr(self, "_pwr_notify", None):
@@ -460,9 +467,28 @@ def main():
         import server
         srv = server.make_server()
     except OSError as e:
-        message_box("TapDeck couldn't start its server:\n\n%s\n\nIs another copy of TapDeck (or another program) "
-                    "using the port? You can change the port in data\\settings.json." % e, flags=MB_ICONERROR)
-        return
+        import server
+        cur_p = int(server.settings.get("port") or 8686)
+        alt_p = server.find_free_port(server.settings.get("bind", "0.0.0.0"), cur_p + 1, skip=(cur_p,))
+        if alt_p:
+            ans = message_box(
+                "Port %d is already in use by another program (or reserved by Windows).\n\n"
+                "Switch TapDeck to free port %d automatically?\n"
+                "(You'll just need to open the new address on your phone or tablet.)" % (cur_p, alt_p),
+                flags=0x04 | 0x30  # MB_YESNO | MB_ICONWARNING
+            )
+            if ans == 6:  # IDYES
+                try:
+                    srv = server.make_server(auto_port=True)
+                except Exception as e2:
+                    message_box("TapDeck still couldn't start:\n\n%s" % e2, flags=MB_ICONERROR)
+                    return
+            else:
+                return
+        else:
+            message_box("TapDeck couldn't start its server:\n\n%s\n\nIs another copy of TapDeck (or another program) "
+                        "using the port? You can change the port in data\\settings.json." % e, flags=MB_ICONERROR)
+            return
     except Exception as e:  # bad settings file and the like
         message_box("TapDeck couldn't start:\n\n%s" % e, flags=MB_ICONERROR)
         return
@@ -476,6 +502,33 @@ def main():
     server._updater().start_background(on_available=_on_update)
     if not server.settings.get("setupDone") or server.settings.get("setupResume"):  # first run or resuming after restart
         tray.open_launcher("setup")
+    elif server.PORT_SWITCHED or server.HTTPS_PORT_SWITCHED:
+        def _check_switched_fw():
+            try:
+                import netinfo
+                p = int(server.settings["port"])
+                hp = server.resolve_https_port()
+                need_hp = bool(server._https_srv is not None or server.settings.get("phoneMicHttps") or server.HTTPS_PORT_SWITCHED)
+                fw = netinfo.firewall_status(p, fresh=True, extra_port=hp if need_hp else 0)
+                if not fw.get("checked") or fw.get("ok"):
+                    return
+                if server.PORT_SWITCHED:
+                    msg = (
+                        "TapDeck switched to port %d, which isn't allowed in Windows Firewall yet.\n\n"
+                        "Update Windows Firewall now so your phone or tablet can connect?"
+                    ) % p
+                else:
+                    msg = (
+                        "Phone Mic switched to secure port %d because the previous port was busy, "
+                        "and Windows Firewall doesn't allow it yet.\n\n"
+                        "Update Windows Firewall now so your phone or tablet can connect?"
+                    ) % hp
+                if message_box(msg, flags=MB_YESNO | 0x30) == IDYES:
+                    netinfo.allow_firewall(p, extra_port=hp)
+                    tray.notify("TapDeck", "Windows Firewall updated for ports %d & %d." % (p, hp))
+            except Exception as e:
+                tray.notify("TapDeck", "Windows Firewall wasn't updated: %s" % e)
+        threading.Thread(target=_check_switched_fw, name="fw-check", daemon=True).start()
     tray.run()
     import logging
     logging.shutdown()

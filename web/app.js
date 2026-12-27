@@ -841,8 +841,13 @@
     }
     if (a.type === 'builtin' && a.name === 'phone_mic') {
       if (MODE === 'ha') { toast('Phone Mic needs the PC on', true); return; }
-      var hp = (location.protocol === 'https:') ? (location.port || '8687') : String((+(location.port || 8686)) + 1);
-      window.open('https://' + location.hostname + ':' + hp + '/phonemic.html', '_blank');
+      api('GET', 'phonemic/status', null, 5000).then(function (r) {
+        var hp = (r && r.httpsPort) ? r.httpsPort : ((+(location.port || 8686)) + 1);
+        window.open('https://' + location.hostname + ':' + hp + '/phonemic.html', '_blank');
+      }, function () {
+        var hp = (location.protocol === 'https:') ? (location.port || '8687') : String((+(location.port || 8686)) + 1);
+        window.open('https://' + location.hostname + ':' + hp + '/phonemic.html', '_blank');
+      });
       return;
     }
     if (a.type === 'stream') {

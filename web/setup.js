@@ -248,7 +248,8 @@
       fwBox.innerHTML = '';
       if (!fw || !fw.checked) return;
       if (fw.ok) {
-        add(fwBox, status('ok', 'Windows Firewall allows TapDeck on port ' + info.port + '.'));
+        var portsTxt = fw.extraPort ? (' (ports ' + info.port + ' & ' + fw.extraPort + ')') : (' on port ' + info.port);
+        add(fwBox, status('ok', 'Windows Firewall allows TapDeck' + portsTxt + '.'));
         return;
       }
       var why = fw.blocked
@@ -260,6 +261,12 @@
         btn.disabled = true;
         btn.textContent = 'Waiting for Windows permission…';
         api('POST', 'setup/firewall', {}, 45000).then(function (r) {
+          if (!r || !r.ok) {
+            btn.disabled = false;
+            btn.textContent = 'Allow TapDeck in Windows Firewall';
+            add(fwBox, status('bad', (r && r.error) || 'Could not update Windows Firewall'));
+            return;
+          }
           drawFirewall(r.firewall, true);
         }, function (e) {
           btn.disabled = false;
@@ -552,6 +559,12 @@
           btn.disabled = true;
           btn.textContent = 'Waiting for Windows permission…';
           api('POST', 'setup/firewall', {}, 45000).then(function (r) {
+            if (!r || !r.ok) {
+              btn.disabled = false;
+              btn.textContent = 'Allow TapDeck in Windows Firewall';
+              add(fwBox, status('bad', (r && r.error) || 'Could not update Windows Firewall'));
+              return;
+            }
             drawFw(r.firewall, true);
           }, function (e) {
             btn.disabled = false;

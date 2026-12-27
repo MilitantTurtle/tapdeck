@@ -15,6 +15,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import ssl
 import struct
 import subprocess
@@ -1770,22 +1771,72 @@ def setup_info():
 _https_lock = threading.Lock()
 _https_srv = None
 _https_err = ""
+PORT_SWITCHED = None        # (old_port, new_port) if main HTTP port auto-switched on startup
+HTTPS_PORT_SWITCHED = None  # (old_port, new_port) if HTTPS port auto-switched on startup
+
+
+def find_free_port(bind, start, skip=(), limit=40):
+    """Find the first TCP port >= start that can actually be bound on this PC (skips busy & Hyper-V excluded ports)."""
+    skip_set = {int(x) for x in (skip or ()) if x}
+    p = max(1024, int(start))
+    for cand in range(p, min(65535, p + limit)):
+        if cand in skip_set:
+            continue
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind((bind or "0.0.0.0", cand))
+            return cand
+        except OSError:
+            continue
+        finally:
+            s.close()
+    return None
 
 
 def https_port():
-    return int(settings["port"]) + 1
+    main_p = int(settings["port"])
+    hp = int(settings.get("httpsPort") or 0)
+    if 1024 <= hp <= 65535 and hp != main_p:
+        return hp
+    return main_p + 1
+
+
+def resolve_https_port():
+    """Return the HTTPS port, pre-probing for a free port if not yet running/saved."""
+    if _https_srv is None and not int(settings.get("httpsPort") or 0):
+        main_p = int(settings["port"])
+        free_hp = find_free_port(settings["bind"], main_p + 1, skip=(main_p,))
+        if free_hp and free_hp != main_p + 1:
+            settings["httpsPort"] = free_hp
+            save_json(SETTINGS_PATH, settings, backup=True)
+    return https_port()
 
 
 def ensure_https():
-    """Start the local HTTPS mirror (port + 1) used by Phone/Tablet Mic (browsers require HTTPS for getUserMedia)."""
-    global _https_srv, _https_err
+    """Start the local HTTPS mirror (default port + 1, auto-picking another free port if busy)."""
+    global _https_srv, _https_err, HTTPS_PORT_SWITCHED
     with _https_lock:
         if _https_srv is not None:
             return True
         import netinfo
         try:
             cert, key = netinfo.ensure_tls_cert(DATA)
-            srv = ThreadingHTTPServer((settings["bind"], https_port()), Handler)
+            main_p = int(settings["port"])
+            pref = https_port()
+            cands = [pref] + [p for p in range(main_p + 1, min(65535, main_p + 40)) if p != main_p and p != pref]
+            srv = None
+            chosen = pref
+            last_err = None
+            for cand in cands:
+                try:
+                    srv = ThreadingHTTPServer((settings["bind"], cand), Handler)
+                    chosen = cand
+                    break
+                except OSError as e:
+                    last_err = e
+                    continue
+            if srv is None:
+                raise last_err or OSError("No free HTTPS port found")
             srv.daemon_threads = True
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(cert, key)
@@ -1793,7 +1844,15 @@ def ensure_https():
             threading.Thread(target=srv.serve_forever, name="tapdeck-https", daemon=True).start()
             _https_srv = srv
             _https_err = ""
-            log.info("TapDeck HTTPS (Phone Mic) listening on %s:%d", settings["bind"], https_port())
+            if int(settings.get("httpsPort") or 0) != chosen:
+                settings["httpsPort"] = chosen
+                save_json(SETTINGS_PATH, settings, backup=True)
+            if chosen != pref:
+                HTTPS_PORT_SWITCHED = (pref, chosen)
+                netinfo._fw_cache["t"] = 0.0
+                log.info("Port %d was busy; TapDeck HTTPS (Phone Mic) listening on %s:%d", pref, settings["bind"], chosen)
+            else:
+                log.info("TapDeck HTTPS (Phone Mic) listening on %s:%d", settings["bind"], chosen)
             return True
         except Exception as e:
             _https_err = str(e)
@@ -1808,6 +1867,7 @@ def phonemic_info():
     st = mic.status() if micfx.HAVE else {"on": False, "output": "", "error": ""}
     ps = mic.phone_status() if micfx.HAVE else {"connected": False, "using": False, "ip": "", "ua": "", "muted": False, "pk": -90.0}
     return {
+        "httpPort": int(settings["port"]),
         "httpsPort": hp,
         "httpsOn": _https_srv is not None,
         "httpsError": _https_err,
@@ -1844,8 +1904,10 @@ def _api_setup(self, method, ep, q):
             return self.err(403, "Firewall setup can only be run from this PC")
         import netinfo
         try:
-            fw = netinfo.allow_firewall(settings["port"], extra_port=https_port())
-            log.info("Windows Firewall rule added for TCP %d & %d", int(settings["port"]), https_port())
+            main_p = int(settings["port"])
+            hp = resolve_https_port()
+            fw = netinfo.allow_firewall(main_p, extra_port=hp)
+            log.info("Windows Firewall rule added for TCP %d & %d", main_p, hp)
             return self.send(200, {"ok": True, "firewall": fw, "msg": "Windows Firewall now allows TapDeck"})
         except Exception as e:
             log.warning("Windows Firewall setup failed: %s", e)
@@ -2191,9 +2253,29 @@ def get_state(q):
     return out
 
 
-def make_server():
-    """The HTTP server, bound but not yet serving (tray.py runs it in a thread)."""
-    srv = ThreadingHTTPServer((settings["bind"], int(settings["port"])), Handler)
+def make_server(auto_port=False):
+    """The HTTP server, bound but not yet serving (tray.py runs it in a thread).
+
+    On first-time setup (before setupDone) or when auto_port=True, automatically switches to the next
+    free port if the configured port is already in use or reserved by Windows (Hyper-V/WSL).
+    """
+    global PORT_SWITCHED
+    want = int(settings["port"])
+    try:
+        srv = ThreadingHTTPServer((settings["bind"], want), Handler)
+    except OSError:
+        if not (auto_port or not settings.get("setupDone")):
+            raise
+        alt = find_free_port(settings["bind"], want + 1, skip=(want,))
+        if alt is None:
+            raise
+        srv = ThreadingHTTPServer((settings["bind"], alt), Handler)
+        settings["port"] = alt
+        if int(settings.get("httpsPort") or 0) == alt:
+            settings["httpsPort"] = 0
+        save_json(SETTINGS_PATH, settings, backup=True)
+        PORT_SWITCHED = (want, alt)
+        log.info("Port %d was busy; switched TapDeck to port %d", want, alt)
     srv.daemon_threads = True
     log.info("TapDeck listening on %s:%s", settings["bind"], settings["port"])
     if micfx.HAVE and settings.get("vbPending"):
