@@ -34,7 +34,7 @@ if ($PcByHost -and $PcByHost.Count -gt 0) {
 $web = Join-Path $root 'web'
 New-Item -ItemType Directory -Force $Out | Out-Null
 Get-ChildItem $Out -File | Remove-Item
-foreach ($f in 'index.html', 'shell.js', 'app.js', 'lang.js', 'icons.js', 'style.css', 'christmas.html', 'birthday.html', 'specialdays.js', 'days.html', 'days.js', 'birthday-font.woff2', 'birthday-font-OFL.txt', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest') {
+foreach ($f in 'index.html', 'shell.js', 'app.js', 'lang.js', 'auth.js', 'icons.js', 'style.css', 'christmas.html', 'birthday.html', 'specialdays.js', 'days.html', 'days.js', 'birthday-font.woff2', 'birthday-font-OFL.txt', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest') {
     Copy-Item (Join-Path $web $f) $Out
 }
 $utf8 = New-Object Text.UTF8Encoding $false

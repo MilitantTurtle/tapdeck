@@ -89,4 +89,8 @@ DEFAULT_SETTINGS = {
     "vramCleaner": "",
     # Parts of the setup wizard that were skipped, so Setup can offer them later (ids: SETUP_PARTS in server.py).
     "setupSkipped": [],
+    # Optional password lock (PBKDF2 hash + random HMAC secret; set in Settings > Password).
+    # Empty = no password; localhost (this PC) never needs it.
+    "passwordHash": "",
+    "authSecret": "",
 }

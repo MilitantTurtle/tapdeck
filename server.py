@@ -6,12 +6,14 @@ import base64
 import copy
 import functools
 import hashlib
+import hmac
 import ipaddress
 import json
 import logging
 import logging.handlers
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -132,6 +134,130 @@ HA_BLOCKLIST = {str(e).strip().lower() for e in settings.get("haBlocklist") or [
 def ha_blocked(entity):
     """Whether this names a blocked entity, however it's written (Home Assistant ignores case and takes lists)."""
     return any(e.strip().lower() in HA_BLOCKLIST for e in str(entity or "").split(","))
+
+
+# ---------------------------------------------------------------- optional password auth
+AUTH_COOKIE = "td_auth"
+AUTH_MAX_AGE = 365 * 24 * 3600  # 1 year cookie/token lifetime
+_AUTH_ITERS = 260000
+_auth_lock = threading.Lock()
+_auth_fails = {}  # ip -> [monotonic timestamps]
+
+
+def has_password():
+    return bool(settings.get("passwordHash"))
+
+
+def _hash_password(pw):
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt, _AUTH_ITERS)
+    return "pbkdf2$%d$%s$%s" % (_AUTH_ITERS, salt.hex(), dk.hex())
+
+
+def _verify_password(pw):
+    stored = str(settings.get("passwordHash") or "")
+    parts = stored.split("$")
+    if len(parts) != 4 or parts[0] != "pbkdf2":
+        return False
+    try:
+        iters = int(parts[1])
+        salt = bytes.fromhex(parts[2])
+        want = bytes.fromhex(parts[3])
+    except ValueError:
+        return False
+    got = hashlib.pbkdf2_hmac("sha256", str(pw or "").encode("utf-8"), salt, iters)
+    return hmac.compare_digest(got, want)
+
+
+def _auth_secret():
+    sec = str(settings.get("authSecret") or "")
+    if len(sec) < 32:
+        sec = secrets.token_hex(32)
+        settings["authSecret"] = sec
+        save_json(SETTINGS_PATH, settings, backup=True)
+    return sec
+
+
+def _make_token():
+    ts = str(int(time.time()))
+    sig = hmac.new(bytes.fromhex(_auth_secret()), ("td1:" + ts).encode("ascii"), "sha256").hexdigest()
+    return ts + "." + sig
+
+
+def _verify_token(tok):
+    if not tok or "." not in tok:
+        return False
+    sec = str(settings.get("authSecret") or "")
+    if len(sec) < 32:
+        return False
+    ts_s, sig = tok.split(".", 1)
+    try:
+        ts = int(ts_s)
+    except ValueError:
+        return False
+    age = time.time() - ts
+    if age < -300 or age > AUTH_MAX_AGE:
+        return False
+    try:
+        want = hmac.new(bytes.fromhex(sec), ("td1:" + ts_s).encode("ascii"), "sha256").hexdigest()
+    except ValueError:
+        return False
+    return hmac.compare_digest(sig, want)
+
+
+def _cookie_get(header, name):
+    for part in str(header or "").split(";"):
+        k, sep, v = part.strip().partition("=")
+        if sep and k.strip() == name:
+            return v.strip()
+    return ""
+
+
+def _cookie_header(tok, remember=True):
+    if not tok:
+        return "%s=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" % AUTH_COOKIE
+    base = "%s=%s; Path=/; HttpOnly; SameSite=Lax" % (AUTH_COOKIE, tok)
+    return (base + "; Max-Age=%d" % AUTH_MAX_AGE) if remember else base
+
+
+def is_local_ip(addr):
+    try:
+        ip = ipaddress.ip_address(addr)
+        if ip.version == 6 and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        return ip.is_loopback
+    except ValueError:
+        return False
+
+
+def _auth_wait(ip):
+    """Seconds this IP must wait after too many wrong passwords, or 0."""
+    now = time.monotonic()
+    with _auth_lock:
+        hist = [t for t in _auth_fails.get(ip, []) if now - t < 60]
+        if hist:
+            _auth_fails[ip] = hist
+        else:
+            _auth_fails.pop(ip, None)
+        if len(hist) >= 5:
+            wait = 30 - (now - hist[-1])
+            if wait > 0:
+                return int(wait) + 1
+            _auth_fails.pop(ip, None)
+    return 0
+
+
+def _auth_fail(ip):
+    now = time.monotonic()
+    with _auth_lock:
+        hist = [t for t in _auth_fails.get(ip, []) if now - t < 60]
+        hist.append(now)
+        _auth_fails[ip] = hist[-10:]
+
+
+def _auth_clear_fail(ip):
+    with _auth_lock:
+        _auth_fails.pop(ip, None)
 # TapDeck Mic + soundboard (micfx.py); settings in data/mic.json, sounds in data/sounds
 mic = micfx.MicEngine(DATA)
 mic.default_out = wa.default_output_name  # so the soundboard follows Windows' default speakers
@@ -253,6 +379,9 @@ BUILTINS = {
     "show_desktop": lambda: (wa.send_combo("win+d"), "Desktop")[1],
     "task_manager": lambda: (wa.send_combo("ctrl+shift+esc"), "Task Manager")[1],
     "taskdeck_manager": lambda: "TaskDeck Manager opens on the deck",
+    "app_mixer": lambda: "Volume Mixer opens on the deck",
+    "clipboard_sharer": lambda: "Clipboard opens on the deck",
+    "screen_ocr": lambda: "Screen OCR opens on the deck",
     "stop_sounds": lambda: (mic.stop_sounds(), "Sounds stopped")[1],
     "mic_on": lambda: mic_toggle("enabled"),
     "mic_fx": lambda: mic_toggle("bypass"),
@@ -572,6 +701,27 @@ def run_action(a):
         return mic.set_voice(a.get("preset") or "off")
     if t == "dictate":  # the key's own settings ride along in the action
         return dictation.press(a.get("do"), {k: a[k] for k in dictate.PER_USE if k in a})
+    if t == "macro":
+        steps = a.get("steps") or []
+        if not isinstance(steps, list) or not steps:
+            raise ValueError("Macro has no steps")
+        if len(steps) > 20:
+            raise ValueError("Macro can have at most 20 steps")
+        ran = 0
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            st = step.get("type")
+            if st == "delay":
+                ms = max(0, min(30000, int(step.get("ms") or 0)))
+                if ms:
+                    time.sleep(ms / 1000.0)
+                continue
+            if st in ("macro", "page", "none", "stream", "screensaver", ""):
+                continue
+            run_action(step)
+            ran += 1
+        return "Macro done (%d step%s)" % (ran, "" if ran == 1 else "s")
     if t == "page":
         return None
     raise ValueError("Unknown action type '%s'" % t)
@@ -641,6 +791,18 @@ class Handler(BaseHTTPRequestHandler):
             return any(ip in n for n in ALLOW)
         except ValueError:
             return False
+
+    def is_local(self):
+        return is_local_ip(self.client_address[0])
+
+    def is_authed(self):
+        if not has_password() or self.is_local():
+            return True
+        tok = (self.headers.get("X-TapDeck-Auth") or "").strip()
+        if tok and _verify_token(tok):
+            return True
+        ctok = _cookie_get(self.headers.get("Cookie"), AUTH_COOKIE)
+        return bool(ctok and _verify_token(ctok))
 
     def foreign(self):
         """Why this request looks like it was sent by some other website open in a browser here, or None.
@@ -830,6 +992,68 @@ class Handler(BaseHTTPRequestHandler):
 
     def api(self, method, ep, q):
         global config_rev
+        # Auth status / login / logout are always reachable so the unlock prompt can work
+        if ep == "auth" and method == "GET":
+            return self.send(200, {"ok": True, "enabled": has_password(), "authed": self.is_authed(), "local": self.is_local()})
+        if ep == "auth/login" and method == "POST":
+            ip = self.client_address[0]
+            wait = _auth_wait(ip)
+            if wait:
+                return self.send(429, {"ok": False, "error": "Too many wrong passwords — wait %d s" % wait})
+            b = self.body()
+            pw = str(b.get("password") or "")
+            remember = b.get("remember", True) is not False
+            if not has_password():
+                return self.send(200, {"ok": True, "token": "", "remember": remember})
+            if not _verify_password(pw):
+                _auth_fail(ip)
+                log.warning("wrong password from %s", ip)
+                return self.send(401, {"ok": False, "auth": True, "error": "Wrong password"})
+            _auth_clear_fail(ip)
+            tok = _make_token()
+            log.info("unlocked from %s", ip)
+            return self.send(200, {"ok": True, "token": tok, "remember": remember},
+                             headers={"Set-Cookie": _cookie_header(tok, remember)})
+        if ep == "auth/logout" and method == "POST":
+            return self.send(200, {"ok": True}, headers={"Set-Cookie": _cookie_header("")})
+
+        if not self.is_authed():
+            return self.send(401, {"ok": False, "auth": True, "error": "Password required"})
+
+        if ep == "auth/password" and method == "POST":
+            b = self.body()
+            new_pw = str(b.get("password") or "")
+            cur_pw = str(b.get("current") or "")
+            if has_password() and not self.is_local() and not _verify_password(cur_pw):
+                return self.send(400, {"ok": False, "error": "Current password is wrong"})
+            if new_pw:
+                if len(new_pw) > 200:
+                    return self.send(400, {"ok": False, "error": "Password is too long"})
+                settings["passwordHash"] = _hash_password(new_pw)
+                settings["authSecret"] = secrets.token_hex(32)
+                save_json(SETTINGS_PATH, settings, backup=True)
+                tok = _make_token()
+                log.info("password set/changed from %s", self.client_address[0])
+                return self.send(200, {"ok": True, "hasPassword": True, "token": tok, "msg": "Password saved"},
+                                 headers={"Set-Cookie": _cookie_header(tok, True)})
+            settings["passwordHash"] = ""
+            settings["authSecret"] = ""
+            save_json(SETTINGS_PATH, settings, backup=True)
+            log.info("password removed from %s", self.client_address[0])
+            return self.send(200, {"ok": True, "hasPassword": False, "token": "", "msg": "Password removed"},
+                             headers={"Set-Cookie": _cookie_header("")})
+        if ep == "auth/signout-all" and method == "POST":
+            if not has_password():
+                return self.send(200, {"ok": True, "msg": "No password is set"})
+            settings["authSecret"] = secrets.token_hex(32)
+            save_json(SETTINGS_PATH, settings, backup=True)
+            log.info("signed out all devices from %s", self.client_address[0])
+            if self.is_local():
+                return self.send(200, {"ok": True, "msg": "Signed out all remote devices"})
+            tok = _make_token()
+            return self.send(200, {"ok": True, "token": tok, "msg": "Signed out all other devices"},
+                             headers={"Set-Cookie": _cookie_header(tok, True)})
+
         if ep == "config" and method == "GET":
             return self.send(200, {"config": config, "rev": config_rev, "ha": ha.ready(),
                                    "vram": bool(settings.get("vramCleaner")), "haBlocklist": sorted(HA_BLOCKLIST)})
@@ -925,7 +1149,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"haUrl": settings.get("haUrl", ""), "haToken": bool(settings.get("haToken")),
                                    "statsSource": settings.get("statsSource", "auto"),
                                    "aida": {"source": aida["source"], "items": len(aida["items"])},
-                                   "port": settings["port"], "allow": settings["allow"]})
+                                   "port": settings["port"], "allow": settings["allow"],
+                                   "hasPassword": has_password(), "isLocal": self.is_local()})
         if ep == "settings" and method == "PUT":
             b = self.body()
             if "haUrl" in b:
@@ -963,6 +1188,34 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_input(method, ep)
         if ep == "windows" or ep.startswith("windows/"):
             return self.api_windows(method, ep)
+        if ep == "audio/sessions" and method == "GET":
+            return self.send(200, dict(wa.audio_sessions(), ok=True))
+        if ep == "audio/session" and method == "POST":
+            b = self.body()
+            try:
+                res = wa.set_app_audio(b.get("key"), vol=b.get("vol"), mute=b.get("mute"))
+                return self.send(200, dict(res, ok=True))
+            except Exception as e:
+                return self.send(200, {"ok": False, "error": str(e)})
+        if ep == "clipboard" and method == "GET":
+            return self.send(200, dict(wa.get_clipboard(), ok=True))
+        if ep == "clipboard" and method == "POST":
+            b = self.body()
+            try:
+                res = wa.set_clipboard(b.get("text", ""), paste=bool(b.get("paste")))
+                msg = "Pasted on PC" if b.get("paste") else "Copied to PC clipboard"
+                return self.send(200, dict(res, ok=True, msg=msg))
+            except Exception as e:
+                return self.send(200, {"ok": False, "error": str(e)})
+        if ep == "ocr" and method == "POST":
+            b = self.body()
+            try:
+                res = wa.ocr_screen(mode=b.get("mode", "window"), copy_to_pc=b.get("copy", True))
+                log.info("ocr [%s] mode=%s len=%d", self.client_address[0], res["mode"], len(res["text"]))
+                return self.send(200, dict(res, ok=True))
+            except Exception as e:
+                log.warning("ocr [%s] failed: %s", self.client_address[0], e)
+                return self.send(200, {"ok": False, "error": str(e)})
         if ep == "stream/frame" and method == "GET":
             return self.stream_frame(q)
         if ep == "aida" and method == "GET":
@@ -995,7 +1248,8 @@ def mic_info():
     return {"available": micfx.HAVE, "why": micfx.WHY, "settings": mic.settings(), "status": mic.status(),
             "devices": mic.devices(), "sounds": mic.sounds(), "winMic": _win_mic(), "voices": voice_list(),
             "micPresets": mic.mic_presets() if micfx.HAVE else [], "micPreset": mic.s.get("micPreset", ""),
-            "plugin": mic.plugin_info(), "aiNoise": bool(micfx.HAVE and mic.ai and mic.ai.available())}
+            "plugin": mic.plugin_info(),
+            "aiNoise": bool(micfx.HAVE and mic.ai and mic.ai.available())}
 
 
 def voice_list():
@@ -1668,6 +1922,7 @@ def get_state(q):
         out["fg"] = wa.foreground()
     except Exception as e:
         out["fg"] = {"error": str(e)}
+    wa.poll_clipboard_change()
     out["mic"] = mic.brief()
     out["dictate"] = dictation.brief()
     out["monitorsOn"] = bool(MONITOR_ON)

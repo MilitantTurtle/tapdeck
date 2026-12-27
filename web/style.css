@@ -418,3 +418,42 @@ body:not(.dark) .pad-btn.lock { background: rgba(220, 38, 38, .15); border-color
   .tm-info { padding-right: 0; margin-bottom: 8px; }
   .tm-acts { justify-content: flex-end; }
 }
+
+/* ---------- Collapsible Settings sections ---------- */
+.sec.fold { padding: 0; overflow: hidden; }
+.sec.fold > .fold-hd { display: flex; align-items: center; padding: 13px 16px; margin: 0; cursor: pointer;
+  border-bottom: 1px solid rgba(20,30,45,.07); -webkit-user-select: none; user-select: none; }
+.sec.fold.closed > .fold-hd { border-bottom: 0; }
+.sec.fold > .fold-hd b { flex: 1; font-size: 13.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .7px; color: rgba(30,45,60,.78); }
+.sec.fold > .fold-hd .fold-sub { font-size: 12.5px; color: rgba(30,45,60,.52); margin-right: 10px; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sec.fold > .fold-hd .fold-ch { font-size: 13px; color: rgba(30,45,60,.5); width: 16px; text-align: center; }
+.sec.fold > .fold-bd { padding: 14px 16px 14px; }
+.sec.fold.closed > .fold-bd { display: none; }
+.set-top { display: flex; align-items: center; justify-content: flex-end; margin-bottom: 10px; }
+.set-top .btn { margin: 0 0 0 6px; }
+
+/* ---------- Per-App Volume Mixer popup ---------- */
+.am-row { display: flex; align-items: center; padding: 10px 4px; border-bottom: 1px solid var(--pline); }
+.am-row:last-child { border-bottom: 0; }
+.am-name { width: 136px; flex: 0 0 auto; padding-right: 10px; font-size: 14.5px; font-weight: 600; color: var(--pt);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.am-name small { display: block; font-size: 11px; font-weight: 500; color: rgba(30,45,60,.5); }
+.am-row input[type=range] { flex: 1 1 auto; min-width: 80px; margin: 0 10px 0 0; }
+.am-pct { width: 42px; flex: 0 0 auto; text-align: right; font-size: 13.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+  color: rgba(30,45,60,.75); margin-right: 8px; }
+.am-row .btn { height: 34px; padding: 0 10px; font-size: 13px; margin: 0; flex: 0 0 auto; }
+.am-row .btn.muted { background: #d92d35; color: #fff; border-color: transparent; }
+
+/* ---------- Clipboard Sharer & OCR popups ---------- */
+.clip-box { width: 100%; min-height: 92px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(20,30,45,.15);
+  background: #f8fafc; color: var(--pt); font-size: 16px; font-family: inherit; line-height: 1.4; resize: vertical; }
+.clip-item { display: flex; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--pline); }
+.clip-item:last-child { border-bottom: 0; }
+.clip-txt { flex: 1 1 auto; min-width: 0; font-size: 14px; color: var(--pt); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 8px; }
+.clip-item .btn { height: 32px; padding: 0 10px; font-size: 12.5px; margin: 0 0 0 5px; flex: 0 0 auto; }
+
+/* ---------- Macro step builder ---------- */
+.mac-step { display: flex; align-items: center; padding: 8px 10px; margin-bottom: 6px; border-radius: 10px;
+  background: #f4f7fa; border: 1px solid rgba(20,30,45,.08); font-size: 14px; }
+.mac-step .grow { flex: 1 1 auto; min-width: 0; padding-right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mac-step .btn { height: 30px; min-width: 30px; padding: 0 8px; font-size: 13px; margin: 0 0 0 4px; }

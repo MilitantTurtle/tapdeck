@@ -12,11 +12,14 @@
     ['vram_open', 'VRAM Cleaner: open window', 'chip'], ['lock', 'Lock PC', 'lock'], ['monitors_off', 'Monitors off', 'moon'],
     ['show_desktop', 'Show desktop', 'desktop'], ['task_manager', 'Task Manager', 'pulse'],
     ['taskdeck_manager', 'TaskDeck Manager', 'window'],
+    ['app_mixer', 'Per-app volume mixer', 'sliders'],
+    ['clipboard_sharer', 'Clipboard sharer', 'clipboard'],
+    ['screen_ocr', 'Screen OCR (grab text)', 'ocr'],
     ['stop_sounds', 'Stop all sounds', 'stop'], ['mic_on', 'TapDeck Mic on/off (toggle)', 'wave'],
     ['mic_fx', 'Mic effects on/off (toggle)', 'sparkle']
   ];
   var ACTION_TYPES = [
-    ['builtin', 'PC action'], ['sound', 'Play a sound (soundboard)'], ['voice', 'Voice changer'], ['micpreset', 'Mic preset'], ['dictate', 'Voice typing (dictation)'], ['ha', 'Home Assistant'], ['launch', 'Open an app or file'], ['hotkey', 'Keyboard shortcut'],
+    ['builtin', 'PC action'], ['macro', 'Macro (multiple actions)'], ['sound', 'Play a sound (soundboard)'], ['voice', 'Voice changer'], ['micpreset', 'Mic preset'], ['dictate', 'Voice typing (dictation)'], ['ha', 'Home Assistant'], ['launch', 'Open an app or file'], ['hotkey', 'Keyboard shortcut'],
     ['url', 'Open a website on the PC'], ['command', 'PowerShell command'], ['stream', 'Camera (RTSP stream)'], ['screensaver', 'Christmas screensaver'], ['page', 'Go to a page'], ['none', 'Nothing (label only)']
   ];
   var LIVE = [
@@ -239,6 +242,26 @@
     t.className = 'show' + (bad ? ' bad' : '');
     clearTimeout(toastT);
     toastT = setTimeout(function () { t.className = bad ? 'bad' : ''; }, bad ? 3600 : 2000);
+  }
+  function copyToTablet(text) {
+    text = String(text || '');
+    if (!text) { toast('Nothing to copy', true); return; }
+    function fallback() {
+      var ta = h('textarea', { style: 'position:fixed;left:-9999px;top:0;font-size:16px' });
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.focus(); ta.select();
+      try { ta.setSelectionRange(0, text.length); } catch (e) { /* ignore */ }
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(ta);
+      toast(ok ? 'Copied to this device' : 'Select the text and copy it manually', !ok);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(function () { toast('Copied to this device'); }, fallback);
+    } else {
+      fallback();
+    }
   }
   function lum(hex) {
     var m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
@@ -719,7 +742,7 @@
   var pollFails = 0;
   function poll() {
     pollT = null;
-    if (document.hidden || polling) { pollSoon(2000); return; }
+    if (document.hidden || polling || (window.TD_AUTH && TD_AUTH.isShown())) { pollSoon(2000); return; }
     if (MODE === 'ha') { pollHa(); return; }
     polling = true;
     var ents = haOnPage();
@@ -733,8 +756,10 @@
       if (s.rev && cfgRev && s.rev !== cfgRev && !busyEditing() && !sliding()) return reloadConfig();
       dictateNews(s.dictate);
       syncMonitorSleep(s.monitorsOn);
+      checkAutoSwitch(s.fg);
       showLive();
     }, function () {
+      if (window.TD_AUTH && TD_AUTH.isShown()) return;
       setOnline(false);
       if (++pollFails >= 3) toShell({ td: 'offline' }); // a shell on Home Assistant switches to the HA-only deck
     }).then(null, function () { /* the new layout didn't load: the next round tries again */ }).then(function () {
@@ -798,6 +823,21 @@
       else openTaskDeck();
       return;
     }
+    if (a.type === 'builtin' && a.name === 'app_mixer') {
+      if (MODE === 'ha') toast('Volume Mixer needs the PC on', true);
+      else openAppMixer();
+      return;
+    }
+    if (a.type === 'builtin' && a.name === 'clipboard_sharer') {
+      if (MODE === 'ha') toast('Clipboard sharer needs the PC on', true);
+      else openClipboard();
+      return;
+    }
+    if (a.type === 'builtin' && a.name === 'screen_ocr') {
+      if (MODE === 'ha') toast('Screen OCR needs the PC on', true);
+      else openOcr();
+      return;
+    }
     if (a.type === 'stream') {
       if (MODE === 'ha') toast('The camera needs the PC on', true);
       else openCam(b);
@@ -818,7 +858,18 @@
       el.classList.remove('busy');
       flash(el, r.ok);
       if (!r.ok) { toast(r.error || 'Failed', true); updateLive(); }
-      else if (r.msg) toast(r.msg);
+      else {
+        if (r.msg) toast(r.msg);
+        if (a.type === 'macro' && Array.isArray(a.steps)) {
+          var jump = null;
+          a.steps.forEach(function (st) { if (st && st.type === 'page' && st.page) jump = st.page; });
+          if (jump) {
+            var jIdx = -1;
+            cfg.pages.forEach(function (p, k) { if (p.id === jump) jIdx = k; });
+            if (jIdx >= 0) goPage(jIdx);
+          }
+        }
+      }
       pollSoon(250);
       if (a.type === 'ha') setTimeout(function () { pollSoon(10); }, 1500);
     }, function (e) {
@@ -1127,6 +1178,11 @@
       var typeSel = select(ACTION_TYPES, a.type || 'none', function (v) {
         b.action = { type: v };
         if (v === 'builtin') b.action.name = 'play_pause';
+        if (v === 'macro') {
+          b.action.steps = [];
+          if (!b.icon || b.icon.type === 'svg') b.icon = { type: 'svg', value: 'bolt' };
+          if (!labelIn.value || isNew) { labelIn.value = 'Macro'; b.label = 'Macro'; }
+        }
         if (v === 'ha') b.action.service = 'toggle';
         if (v === 'page') b.action.page = cfg.pages[0].id;
         if (v === 'voice') { b.action.preset = 'deep'; }
@@ -1158,6 +1214,8 @@
           if (def && (!labelIn.value || isNew)) { labelIn.value = def[1].replace(/ \(toggle\)|VRAM Cleaner: /g, ''); b.label = labelIn.value; }
           refreshPreview(); buildIcon();
         })));
+      } else if (a.type === 'macro') {
+        buildMacro(a);
       } else if (a.type === 'sound') {
         buildSound(a);
       } else if (a.type === 'voice') {
@@ -1379,6 +1437,152 @@
       api('POST', 'appicon', { target: target }, 20000).then(function (r) { setIcon({ type: 'img', value: r.url }); },
         function () { toast('No icon found for that', true); });
     }
+    function buildMacro(a) {
+      if (!Array.isArray(a.steps)) a.steps = [];
+      var listEl = h('div'), addBox = h('div');
+      var STEP_TYPES = [
+        ['builtin', 'PC action'], ['hotkey', 'Keyboard shortcut'], ['delay', 'Wait (delay)'],
+        ['launch', 'Open app / file'], ['url', 'Open website'], ['ha', 'Home Assistant'],
+        ['command', 'PowerShell'], ['sound', 'Play sound'], ['voice', 'Voice preset'],
+        ['micpreset', 'Mic preset'], ['page', 'Go to page']
+      ];
+      function stepLabel(st) {
+        if (!st) return '';
+        if (st.type === 'delay') return 'Wait ' + (st.ms || 0) + ' ms';
+        if (st.type === 'builtin') {
+          var d = BUILTINS.filter(function (x) { return x[0] === st.name; })[0];
+          return 'PC: ' + (d ? d[1] : st.name);
+        }
+        if (st.type === 'hotkey') return 'Hotkey: ' + (st.keys || '');
+        if (st.type === 'launch') return 'Open: ' + (st.target || '');
+        if (st.type === 'url') return 'URL: ' + (st.url || '');
+        if (st.type === 'ha') return 'HA: ' + (st.entity || '') + ' (' + (st.service || 'toggle') + ')';
+        if (st.type === 'command') return 'PS: ' + String(st.cmd || '').slice(0, 42);
+        if (st.type === 'sound') return 'Sound: ' + (st.file || '');
+        if (st.type === 'voice') return 'Voice: ' + (st.preset || 'off');
+        if (st.type === 'micpreset') return 'Mic preset: ' + (st.preset || '');
+        if (st.type === 'page') {
+          var pg = cfg.pages.filter(function (p) { return p.id === st.page; })[0];
+          return 'Go to page: ' + (pg ? pg.name : st.page);
+        }
+        return st.type;
+      }
+      function drawSteps() {
+        listEl.innerHTML = '';
+        if (!a.steps.length) {
+          listEl.appendChild(h('div', { class: 'note', text: 'No steps yet. Add actions below — they run in order on one tap.' }));
+          return;
+        }
+        a.steps.forEach(function (st, idx) {
+          function mv(d) {
+            var j = idx + d;
+            if (j < 0 || j >= a.steps.length) return;
+            var tmp = a.steps[idx]; a.steps[idx] = a.steps[j]; a.steps[j] = tmp;
+            drawSteps();
+          }
+          add(listEl, h('div', { class: 'mac-step' },
+            h('span', { class: 'grow', translate: 'no', text: (idx + 1) + '. ' + stepLabel(st) }),
+            h('button', { class: 'btn', text: '↑', disabled: idx === 0, onclick: function () { mv(-1); } }),
+            h('button', { class: 'btn', text: '↓', disabled: idx === a.steps.length - 1, onclick: function () { mv(1); } }),
+            h('button', { class: 'btn danger', text: '×', onclick: function () { a.steps.splice(idx, 1); drawSteps(); } })));
+        });
+      }
+      var curType = 'builtin', curStep = { type: 'builtin', name: 'play_pause' };
+      function drawAdder() {
+        addBox.innerHTML = '';
+        var fields = h('div', { style: 'margin-top:8px' });
+        var sel = select(STEP_TYPES, curType, function (v) {
+          curType = v;
+          if (v === 'builtin') curStep = { type: 'builtin', name: 'play_pause' };
+          else if (v === 'delay') curStep = { type: 'delay', ms: 500 };
+          else if (v === 'hotkey') curStep = { type: 'hotkey', keys: '' };
+          else if (v === 'launch') curStep = { type: 'launch', target: '' };
+          else if (v === 'url') curStep = { type: 'url', url: '' };
+          else if (v === 'ha') curStep = { type: 'ha', entity: '', service: 'toggle' };
+          else if (v === 'command') curStep = { type: 'command', cmd: '' };
+          else if (v === 'sound') curStep = { type: 'sound', file: '' };
+          else if (v === 'voice') curStep = { type: 'voice', preset: 'off' };
+          else if (v === 'micpreset') curStep = { type: 'micpreset', preset: '' };
+          else if (v === 'page') curStep = { type: 'page', page: cfg.pages[0].id };
+          drawAdder();
+        });
+        if (curType === 'builtin') {
+          var bl = BUILTINS.filter(function (x) {
+            return (vramReady || x[0].indexOf('vram_') !== 0) &&
+              ['taskdeck_manager', 'app_mixer', 'clipboard_sharer', 'screen_ocr'].indexOf(x[0]) < 0;
+          });
+          add(fields, select(bl.map(function (x) { return [x[0], x[1]]; }), curStep.name, function (v) { curStep.name = v; }));
+        } else if (curType === 'delay') {
+          add(fields, select([['200', '0.2 seconds'], ['500', '0.5 seconds'], ['1000', '1 second'], ['2000', '2 seconds'], ['3000', '3 seconds'], ['5000', '5 seconds']],
+            String(curStep.ms || 500), function (v) { curStep.ms = +v; }));
+        } else if (curType === 'hotkey') {
+          var ki = h('input', { type: 'text', placeholder: 'e.g. ctrl+shift+m', autocapitalize: 'off', oninput: function () { curStep.keys = ki.value.trim(); } });
+          add(fields, ki);
+        } else if (curType === 'launch') {
+          var li = h('input', { type: 'text', placeholder: 'App path or shell:AppsFolder\\…', oninput: function () { curStep.target = li.value.trim(); } });
+          add(fields, li);
+        } else if (curType === 'url') {
+          var ui = h('input', { type: 'url', placeholder: 'https://…', autocapitalize: 'off', oninput: function () { curStep.url = ui.value.trim(); } });
+          add(fields, ui);
+        } else if (curType === 'ha') {
+          var ei = h('input', { type: 'text', placeholder: 'Entity ID (e.g. light.desk_lamp)', autocapitalize: 'off', oninput: function () { curStep.entity = ei.value.trim(); } });
+          var si = select([['toggle', 'Toggle'], ['turn_on', 'Turn on'], ['turn_off', 'Turn off'], ['press', 'Press']], curStep.service, function (v) { curStep.service = v; });
+          add(fields, [ei, h('div', { style: 'height:6px' }), si]);
+        } else if (curType === 'command') {
+          var ci = h('input', { type: 'text', placeholder: 'PowerShell command', oninput: function () { curStep.cmd = ci.value; } });
+          add(fields, ci);
+        } else if (curType === 'sound') {
+          var sBox = h('div', { class: 'note', text: 'Loading sounds…' });
+          add(fields, sBox);
+          api('GET', 'mic').then(function (r) {
+            sBox.innerHTML = '';
+            var list = (r && r.sounds) || [];
+            if (!list.length) { sBox.textContent = 'No sounds in mixer yet'; return; }
+            if (!curStep.file) curStep.file = list[0].file;
+            add(sBox, select(list.map(function (s) { return [s.file, s.name]; }), curStep.file, function (v) { curStep.file = v; }));
+          }, function () { sBox.textContent = 'Could not load sounds'; });
+        } else if (curType === 'voice') {
+          var vBox = h('div', { class: 'note', text: 'Loading voices…' });
+          add(fields, vBox);
+          api('GET', 'mic').then(function (r) {
+            vBox.innerHTML = '';
+            var opts = [['off', 'Normal voice']].concat(((r && r.voices) || []).map(function (v) { return [v.id, v.name]; }));
+            add(vBox, select(opts, curStep.preset || 'off', function (v) { curStep.preset = v; }));
+          }, function () { vBox.textContent = 'Could not load voices'; });
+        } else if (curType === 'micpreset') {
+          var mBox = h('div', { class: 'note', text: 'Loading mic presets…' });
+          add(fields, mBox);
+          api('GET', 'mic').then(function (r) {
+            mBox.innerHTML = '';
+            var list = (r && r.micPresets) || [];
+            if (!list.length) { mBox.textContent = 'No mic presets saved yet'; return; }
+            if (!curStep.preset) curStep.preset = list[0].id;
+            add(mBox, select(list.map(function (x) { return [x.id, x.name]; }), curStep.preset, function (v) { curStep.preset = v; }));
+          }, function () { mBox.textContent = 'Could not load presets'; });
+        } else if (curType === 'page') {
+          add(fields, select(cfg.pages.map(function (p) { return [p.id, p.name]; }), curStep.page, function (v) { curStep.page = v; }));
+        }
+        add(addBox, [
+          row('Add step', sel),
+          fields,
+          h('div', { style: 'margin-top:8px' }, h('button', { class: 'btn small primary', style: 'margin-left:0', html: tdSvg('plus') + 'Add to macro', onclick: function () {
+            if (a.steps.length >= 20) { toast('Macros can have at most 20 steps', true); return; }
+            if (curStep.type === 'hotkey' && !curStep.keys) { toast('Enter hotkey first', true); return; }
+            if (curStep.type === 'launch' && !curStep.target) { toast('Enter app or path first', true); return; }
+            if (curStep.type === 'url' && !curStep.url) { toast('Enter address first', true); return; }
+            if (curStep.type === 'ha' && !curStep.entity) { toast('Enter entity ID first', true); return; }
+            if (curStep.type === 'command' && !curStep.cmd) { toast('Enter command first', true); return; }
+            if (curStep.type === 'sound' && !curStep.file) { toast('Pick a sound first', true); return; }
+            if (curStep.type === 'micpreset' && !curStep.preset) { toast('Pick a mic preset first', true); return; }
+            a.steps.push(clone(curStep));
+            drawSteps();
+          } }))
+        ]);
+      }
+      drawSteps(); drawAdder();
+      add(actionBox, [listEl, h('div', { style: 'height:10px;border-top:1px solid rgba(20,30,45,.08);margin-top:8px' }), addBox]);
+    }
+
     function buildHa(a) {
       var svcSel = select([['toggle', 'Toggle'], ['turn_on', 'Turn on'], ['turn_off', 'Turn off'], ['press', 'Press (buttons)'],
         ['open_cover', 'Open (covers)'], ['close_cover', 'Close (covers)'], ['info', 'Show info (sensors, bins, energy…)']], a.service || 'toggle', function (v) { a.service = v; refreshPreview(); });
@@ -1513,6 +1717,9 @@
       h('button', { class: 'btn', text: 'Test', onclick: function () {
         if (b.action.type === 'screensaver') { closeSheet(); openSaver(b.action.scene || ''); return; }
         if (b.action.type === 'builtin' && b.action.name === 'taskdeck_manager') { closeSheet(); openTaskDeck(); return; }
+        if (b.action.type === 'builtin' && b.action.name === 'app_mixer') { closeSheet(); openAppMixer(); return; }
+        if (b.action.type === 'builtin' && b.action.name === 'clipboard_sharer') { closeSheet(); openClipboard(); return; }
+        if (b.action.type === 'builtin' && b.action.name === 'screen_ocr') { closeSheet(); openOcr(); return; }
         if (b.action.type === 'stream') { toast('Save the key, then tap it to see the camera'); return; }
         if (b.action.type === 'page' || b.action.type === 'none') return;
         api('POST', 'run', { action: b.action }, 200000).then(function (r) { toast(r.ok ? (r.msg || 'Done') : r.error, !r.ok); }, function (e) { toast(e.message, true); });
@@ -1522,6 +1729,7 @@
         if (b.action.type === 'launch' && !b.action.target) { toast('Pick an app or enter a path', true); return; }
         if (b.action.type === 'stream' && !/^rtsps?:\/\/[^\s\/]+/i.test(b.action.url || '')) { toast('Enter an address that starts with rtsp://', true); return; }
         if (b.action.type === 'stream' && !b.id) b.id = uid();
+        if (b.action.type === 'macro' && (!Array.isArray(b.action.steps) || !b.action.steps.length)) { toast('Add at least one step to the macro', true); return; }
         cfg.pages[pi].buttons[i] = b; save(); closeSheet(); render();
       } })
     ];
@@ -1614,6 +1822,67 @@
     var statsSel = h('div');
     var aidaNote = h('div', { class: 'note' });
     var srvInfo = h('div', { class: 'kv' });
+    var pwBox = h('div');
+    var pwState = { on: false, local: false };
+    function drawPwBox() {
+      pwBox.innerHTML = '';
+      if (MODE === 'ha') {
+        add(pwBox, h('div', { class: 'note', text: 'Password settings need the PC on.' }));
+        return;
+      }
+      var curIn = h('input', { type: 'password', placeholder: 'Current password', autocomplete: 'current-password' });
+      var newIn = h('input', { type: 'password', placeholder: 'New password', autocomplete: 'new-password' });
+      var repIn = h('input', { type: 'password', placeholder: 'Confirm new password', autocomplete: 'new-password' });
+      function savePw() {
+        var pw = newIn.value;
+        if (!pw) { toast('Enter a password', true); newIn.focus(); return; }
+        if (pw !== repIn.value) { toast('Passwords don\'t match', true); repIn.focus(); return; }
+        api('POST', 'auth/password', { password: pw, current: curIn.value }).then(function (r) {
+          if (!r.ok) { toast(r.error || 'Failed', true); return; }
+          if (window.TD_AUTH && r.token) TD_AUTH.save(r.token, true);
+          pwState.on = !!r.hasPassword;
+          toast(r.msg || 'Password saved');
+          drawPwBox();
+        }, function (e) { toast(e.message, true); });
+      }
+      function removePw() {
+        if (!confirm('Remove the TapDeck password? Any device on your allowed networks will be able to connect without one.')) return;
+        api('POST', 'auth/password', { password: '', current: curIn.value }).then(function (r) {
+          if (!r.ok) { toast(r.error || 'Failed', true); return; }
+          if (window.TD_AUTH) TD_AUTH.clear();
+          pwState.on = false;
+          toast(r.msg || 'Password removed');
+          drawPwBox();
+        }, function (e) { toast(e.message, true); });
+      }
+      add(pwBox, [
+        h('div', { class: 'note', style: 'margin-top:0', text: pwState.on
+          ? 'Password lock is on. Devices remember it in a cookie once unlocked; this PC (localhost) never needs it.'
+          : 'No password set. Add one so other devices on your network need a password to open TapDeck.' }),
+        (pwState.on && !pwState.local) ? row('Current', curIn) : null,
+        row(pwState.on ? 'New password' : 'Password', newIn),
+        row('Confirm', repIn),
+        h('div', { class: 'chips', style: 'margin-top:8px' },
+          h('button', { class: 'btn primary', style: 'margin-left:0', text: pwState.on ? 'Change password' : 'Set password', onclick: savePw }),
+          pwState.on ? h('button', { class: 'btn danger', text: 'Remove password', onclick: removePw }) : null,
+          pwState.on ? h('button', { class: 'btn', text: 'Sign out all devices', onclick: function () {
+            api('POST', 'auth/signout-all').then(function (r) {
+              if (window.TD_AUTH && r.token) TD_AUTH.save(r.token, true);
+              toast(r.msg || 'Signed out all devices', !r.ok);
+            }, function (e) { toast(e.message, true); });
+          } }) : null,
+          (pwState.on && !pwState.local) ? h('button', { class: 'btn', text: 'Lock this device', onclick: function () {
+            api('POST', 'auth/logout').then(function () {
+              if (window.TD_AUTH) TD_AUTH.clear();
+              location.reload();
+            }, function () {
+              if (window.TD_AUTH) TD_AUTH.clear();
+              location.reload();
+            });
+          } }) : null)
+      ]);
+    }
+    drawPwBox();
     api('GET', 'settings').then(function (s) {
       haUrl.value = s.haUrl || '';
       haNote.textContent = s.haToken ? 'A token is saved on the PC. Paste a new one only to replace it.' : 'No token yet. In Home Assistant: your profile > Security > Long-lived access tokens > Create token.';
@@ -1623,6 +1892,8 @@
       aidaNote.textContent = s.aida.source ? 'AIDA64 is sharing ' + s.aida.items + ' sensor values (' + s.aida.source + ').' :
         'AIDA64 isn\'t sharing values yet, so the deck reads the PC directly (only while it\'s open). To use AIDA: Preferences > Hardware Monitoring > External Applications > Enable shared memory, and tick the CPU, memory and GPU utilisation items.';
       srvInfo.innerHTML = 'Address: <b>' + location.host + '</b> · Port ' + s.port + '<br>Allowed networks: ' + s.allow.join(', ');
+      pwState = { on: !!s.hasPassword, local: !!s.isLocal };
+      drawPwBox();
     }, function (e) { haNote.textContent = e.message; });
     function saveHa() {
       var body = { haUrl: haUrl.value.trim() };
@@ -1784,19 +2055,119 @@
       ]);
     }
 
+    // Auto-switch pages by active app (cfg.autoSwitch = { on, rules: [{ app, page }] })
+    var asBox = h('div');
+    function asPrefs() {
+      if (!cfg.autoSwitch || typeof cfg.autoSwitch !== 'object') cfg.autoSwitch = { on: false, rules: [] };
+      if (!Array.isArray(cfg.autoSwitch.rules)) cfg.autoSwitch.rules = [];
+      return cfg.autoSwitch;
+    }
+    var asLiveApps = [];
+    function drawAsBox() {
+      asBox.innerHTML = '';
+      var as = asPrefs();
+      var onRow = row('Auto-switch', seg([['0', 'Off'], ['1', 'On']], as.on ? '1' : '0', function (v) {
+        as.on = v === '1'; save();
+        toast(as.on ? 'Auto-switch pages on' : 'Auto-switch pages off');
+      }));
+      var rulesEl = h('div', { style: 'margin-top:8px' });
+      if (!as.rules.length) {
+        rulesEl.appendChild(h('div', { class: 'note', text: 'No rules yet. Pick an app below to jump to a page automatically when it comes to the front.' }));
+      } else {
+        as.rules.forEach(function (r, idx) {
+          var pgOpts = cfg.pages.map(function (p) { return [p.id, p.name]; });
+          var appIn = h('input', { type: 'text', value: r.app || '', placeholder: 'App name (e.g. Discord)', onchange: function () {
+            r.app = appIn.value.trim(); save();
+          } });
+          add(rulesEl, h('div', { class: 'pagerow' },
+            appIn,
+            h('div', { style: 'width:150px' }, select(pgOpts, r.page || cfg.pages[0].id, function (v) { r.page = v; save(); })),
+            h('button', { class: 'btn icon', html: tdSvg('trash'), 'aria-label': 'Remove rule', onclick: function () {
+              as.rules.splice(idx, 1); save(); drawAsBox();
+            } })));
+        });
+      }
+      var newApp = h('input', { type: 'text', placeholder: 'App name (e.g. Discord, Firefox, VS Code)' });
+      var newPgId = cfg.pages[0].id;
+      var newPgSel = select(cfg.pages.map(function (p) { return [p.id, p.name]; }), newPgId, function (v) { newPgId = v; });
+      var quickChips = h('div', { class: 'chips', style: 'margin-top:6px' });
+      asLiveApps.forEach(function (name) {
+        quickChips.appendChild(h('button', { class: 'btn small', translate: 'no', text: '+ ' + name, onclick: function () { newApp.value = name; } }));
+      });
+      add(asBox, [
+        onRow,
+        rulesEl,
+        h('div', { class: 'pagerow', style: 'margin-top:10px' },
+          newApp,
+          h('div', { style: 'width:150px' }, newPgSel),
+          h('button', { class: 'btn primary', text: 'Add', onclick: function () {
+            var a = newApp.value.trim();
+            if (!a) { toast('Enter an app name first', true); return; }
+            as.rules.push({ app: a, page: newPgId });
+            as.on = true;
+            save(); drawAsBox();
+          } })),
+        asLiveApps.length ? quickChips : null,
+        h('div', { class: 'note', text: 'Only flips when the active PC app changes, so you can still swipe to other pages manually without it fighting you.' })
+      ]);
+    }
+    drawAsBox();
+    if (MODE !== 'ha') {
+      api('GET', 'windows', null, 6000).then(function (r) {
+        var seen = {}, list = [];
+        ((r && r.windows) || []).forEach(function (w) {
+          if (w.app && !seen[w.app.toLowerCase()]) { seen[w.app.toLowerCase()] = 1; list.push(w.app); }
+        });
+        asLiveApps = list.slice(0, 10);
+        drawAsBox();
+      }, function () {});
+    }
+
+    // Collapsible section helper (remembers open sections in localStorage; compact by default on tablets)
+    var openMap = {};
+    try { openMap = JSON.parse(localStorage.getItem('td-set-open') || '{}') || {}; } catch (e) { openMap = {}; }
+    var foldEls = [];
+    function saveOpenMap() { try { localStorage.setItem('td-set-open', JSON.stringify(openMap)); } catch (e) { /* private mode */ } }
+    function csec(id, title, sub) {
+      var isOpen = !!openMap[id];
+      var ch = h('span', { class: 'fold-ch', text: isOpen ? '▾' : '▸' });
+      var bd = h('div', { class: 'fold-bd' });
+      for (var i = 3; i < arguments.length; i++) add(bd, arguments[i]);
+      var wrap = h('div', { class: 'sec fold' + (isOpen ? '' : ' closed') },
+        h('div', { class: 'fold-hd', onclick: function () {
+          var closed = wrap.classList.toggle('closed');
+          ch.textContent = closed ? '▸' : '▾';
+          openMap[id] = !closed;
+          saveOpenMap();
+        } }, h('b', { text: title }), sub ? h('span', { class: 'fold-sub', text: sub }) : null, ch),
+        bd);
+      foldEls.push({ id: id, wrap: wrap, ch: ch });
+      return wrap;
+    }
+    var topFoldBar = h('div', { class: 'set-top' },
+      h('button', { class: 'btn small', text: 'Expand all', onclick: function () {
+        foldEls.forEach(function (f) { f.wrap.classList.remove('closed'); f.ch.textContent = '▾'; openMap[f.id] = true; });
+        saveOpenMap();
+      } }),
+      h('button', { class: 'btn small', text: 'Collapse all', onclick: function () {
+        foldEls.forEach(function (f) { f.wrap.classList.add('closed'); f.ch.textContent = '▸'; openMap[f.id] = false; });
+        saveOpenMap();
+      } }));
+
     var body = [
-      window.TD_LANG ? sec('Language', TD_LANG.switcher(), h('div', { class: 'note', text: 'TapDeck\'s language, on every device that uses it. Names you chose yourself stay as they are.' })) : null,
-      sec('Background', themes, customBox),
-      sec('Accent colour', accents),
-      sec('Key style', seg([['metal', 'Metal'], ['glass', 'Glass'], ['solid', 'Solid']], t.buttonStyle || 'metal', function (v) { t.buttonStyle = v; changed(); })),
-      sec('Lighter look',
+      topFoldBar,
+      window.TD_LANG ? csec('lang', 'Language', '', TD_LANG.switcher(), h('div', { class: 'note', text: 'TapDeck\'s language, on every device that uses it. Names you chose yourself stay as they are.' })) : null,
+      csec('bg', 'Background', (PRESETS[t.preset] && PRESETS[t.preset].name) || 'Custom', themes, customBox),
+      csec('accent', 'Accent colour', '', accents),
+      csec('style', 'Key style', (t.buttonStyle || 'metal'), seg([['metal', 'Metal'], ['glass', 'Glass'], ['solid', 'Solid']], t.buttonStyle || 'metal', function (v) { t.buttonStyle = v; changed(); })),
+      csec('lite', 'Lighter look', litePref(),
         seg([['auto', 'Auto'], ['on', 'On'], ['off', 'Off']], litePref(), function (v) {
           try { localStorage.setItem('td-lite', v); } catch (e) { /* private mode */ }
           applyTheme();
         }),
         h('div', { class: 'note', text: 'Plainer shadows and no soft glows, so swiping and pressing keys are smoother on older tablets. ' +
           'Saved on this device only. Auto turns it on for iPads on iOS 12 or older' + (OLD_IOS ? ' (like this one).' : '.') })),
-      canFullscreen() ? sec('Full screen (Android / browser)',
+      canFullscreen() ? csec('fs', 'Full screen (Android / browser)', autoFsPref(),
         row('On first tap', seg([['auto', 'Auto (Android)'], ['on', 'On'], ['off', 'Off']], autoFsPref(), function (v) {
           try { localStorage.setItem('td-autofs', v); } catch (e) { /* private mode */ }
           fsDismissed = false;
@@ -1807,7 +2178,7 @@
             if (isFullscreen()) exitFullscreen(); else enterFullscreen();
           } })),
         h('div', { class: 'note', text: 'Hides the browser tabs, address bar and Android bars on tap (saved on this device only). You can also toggle it anytime with the full-screen icon in the top-right bar.' })) : null,
-      sec('Black screen (idle sleep)',
+      csec('sleep', 'Black screen (idle sleep)', sleepSec() ? (sleepSec() + 's') : 'Off',
         row('Go black after', select(SLEEP_OPTS, String(sleepSec()), function (v) {
           setSleepSec(v);
           toast(v === '0' ? 'Black screen off' : 'Screen will go black after ' + SLEEP_OPTS.filter(function (o) { return o[0] === v; })[0][1]);
@@ -1819,15 +2190,16 @@
         h('div', { class: 'chips' },
           h('button', { class: 'btn small', text: 'Test black screen now', onclick: function () { closeSheet(); enterSleep(); } })),
         h('div', { class: 'note', text: 'Turns the deck pure black when idle or when your PC monitors sleep (and wakes with them). Tap the tablet anytime to wake TapDeck without waking the monitors.' })),
-      sec('Special days',
+      csec('autoswitch', 'Auto-switch pages', (cfg.autoSwitch && cfg.autoSwitch.on) ? ((cfg.autoSwitch.rules || []).length + ' rules') : 'Off', asBox),
+      csec('days', 'Special days', '',
         h('div', { class: 'note', style: 'margin:0 0 8px', text: 'The days that are on open by themselves on each tablet, once, and leave a button in the top bar until the day is over. Show opens one now.' }), dayBox,
         h('h3', { text: 'Birthdays', style: 'font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:rgba(30,40,50,.55);margin:18px 0 8px' }), bdayShow, bdayBox,
         h('div', { class: 'note', text: 'Birthdays open by themselves in the same way.' })),
-      sec('Layout', row('Columns', num([3, 4, 5, 6, 7, 8], 'cols')), row('Rows', num([2, 3, 4, 5], 'rows')),
+      csec('layout', 'Layout', t.cols + '×' + t.rows, row('Columns', num([3, 4, 5, 6, 7, 8], 'cols')), row('Rows', num([2, 3, 4, 5], 'rows')),
         row('Stats bar', seg([['1', 'Show'], ['0', 'Hide']], t.showStats === false ? '0' : '1', function (v) { t.showStats = v === '1'; changed(); renderStats(); })),
         row('Labels', seg([['1', 'Show'], ['0', 'Icons only']], t.showLabels === false ? '0' : '1', function (v) { t.showLabels = v === '1'; changed(); })),
         h('div', { class: 'note', text: 'This grid is used by every page without its own (pencil > Grid). In portrait the grid turns on its side. Making the grid smaller hides keys past the end; they come back if you make it bigger again.' })),
-      sec('Mic & soundboard',
+      csec('mic', 'Mic & soundboard', '',
         h('div', { class: 'note', text: 'TapDeck Mic sends your microphone (with boost, noise gate and compressor) plus soundboard sounds to Discord. Pick "TapDeck Mic" as the input device there.' }),
         h('div', { class: 'chips' },
           h('button', { class: 'btn primary', style: 'margin-left:0', html: tdSvg('sliders') + 'Open the mixer', onclick: openMixer }),
@@ -1838,14 +2210,15 @@
               reloadConfig();
             }, function (e) { toast(e.message, true); });
           } }))),
-      sec('Home Assistant', row('Address', haUrl), row('Token', haTok), haNote,
+      csec('ha', 'Home Assistant', haReady ? 'Connected' : 'Not set up', row('Address', haUrl), row('Token', haTok), haNote,
         h('button', { class: 'btn primary', style: 'margin-left:0', text: 'Save & test', onclick: saveHa })),
-      sec('Home Assistant when the PC is off', fbNote, fbButtons),
-      sec('Stats bar', row('Position', seg([['left', 'Left'], ['center', 'Centre'], ['right', 'Right']], t.statsAlign || 'center',
+      csec('pcoff', 'Home Assistant when the PC is off', '', fbNote, fbButtons),
+      csec('stats', 'Stats bar', '', row('Position', seg([['left', 'Left'], ['center', 'Centre'], ['right', 'Right']], t.statsAlign || 'center',
         function (v) { t.statsAlign = v; changed(); })), statsBox,
         h('div', { class: 'note', text: 'Use the arrows to change the order. Turn the whole bar off under Layout.' })),
-      sec('PC stats', statsSel, aidaNote),
-      sec('This deck', srvInfo, h('div', { class: 'note', text: 'Add to the iPad home screen from Safari\'s share button for a full-screen app. Long-press any key to edit it; tap the pencil to edit pages.' }),
+      csec('pcstats', 'PC stats', '', statsSel, aidaNote),
+      csec('pw', 'Password', '', pwBox),
+      csec('deck', 'This deck', '', srvInfo, h('div', { class: 'note', text: 'Add to the iPad home screen from Safari\'s share button for a full-screen app. Long-press any key to edit it; tap the pencil to edit pages.' }),
         h('div', { class: 'chips' },
           h('button', { class: 'btn', style: 'margin-left:0', text: 'Reload', onclick: function () { location.reload(); } }),
           h('button', { class: 'btn', text: 'Quick guide', onclick: function () { closeSheet(); startTour(0); } }),
@@ -2540,6 +2913,189 @@
     load();
   }
 
+  // ------------------------------------------------------------------ Auto-switch page by active PC app
+  var lastFgApp = '';
+  function checkAutoSwitch(fg) {
+    var app = fg && fg.app ? String(fg.app).trim() : '';
+    if (!app || app === lastFgApp) return;
+    lastFgApp = app;
+    if (!cfg || !cfg.autoSwitch || !cfg.autoSwitch.on || !Array.isArray(cfg.autoSwitch.rules)) return;
+    if (busyEditing() || sliding() || saverOpen || cam || asleep) return;
+    if (document.querySelector('.pad-root.pad-live')) return; // never yank away while using trackpad/keyboard
+    var low = app.toLowerCase();
+    for (var i = 0; i < cfg.autoSwitch.rules.length; i++) {
+      var r = cfg.autoSwitch.rules[i];
+      if (!r || !r.app || !r.page) continue;
+      if (low === String(r.app).trim().toLowerCase()) {
+        for (var k = 0; k < cfg.pages.length; k++) {
+          if (cfg.pages[k].id === r.page) {
+            if (k !== page) goPage(k);
+            return;
+          }
+        }
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ Per-App Volume Mixer popup
+  function openAppMixer() {
+    if (MODE === 'ha') { toast('Volume Mixer needs the PC on', true); return; }
+    var box = h('div'), timers = {};
+    function sendVol(key, vol, mute) {
+      var body = { key: key };
+      if (vol !== undefined && vol !== null) body.vol = vol;
+      if (mute !== undefined && mute !== null) body.mute = mute;
+      api('POST', 'audio/session', body, 8000).then(function (r) {
+        if (r && r.ok) renderList(r);
+        else if (r && r.error) toast(r.error, true);
+      }, function (e) { toast(e.message, true); });
+    }
+    function makeRow(key, name, sub, vol, muted) {
+      var pct = h('span', { class: 'am-pct', text: (vol || 0) + '%' });
+      var rng = h('input', { type: 'range', min: '0', max: '100', value: String(vol || 0), oninput: function () {
+        pct.textContent = rng.value + '%';
+        clearTimeout(timers[key]);
+        timers[key] = setTimeout(function () { sendVol(key, +rng.value, null); }, 80);
+      } });
+      var mBtn = h('button', { class: 'btn' + (muted ? ' muted' : ''), text: muted ? 'Muted' : 'Mute', onclick: function () {
+        sendVol(key, null, !muted);
+      } });
+      return h('div', { class: 'am-row' },
+        h('div', { class: 'am-name', translate: 'no' }, name, sub ? h('small', { text: sub }) : null),
+        rng, pct, mBtn);
+    }
+    function renderList(data) {
+      box.innerHTML = '';
+      var masterSec = h('div', { class: 'sec' }, h('h3', { text: 'Master' }));
+      var m = (data && data.master) || {};
+      if (m.spk && !m.spk.error) masterSec.appendChild(makeRow('__spk__', 'Speakers', 'Default output', m.spk.vol, m.spk.muted));
+      if (m.mic && !m.mic.error) masterSec.appendChild(makeRow('__mic__', 'Microphone', 'Default input', m.mic.vol, m.mic.muted));
+      var appsSec = h('div', { class: 'sec' }, h('h3', { text: 'Apps' }));
+      var apps = (data && data.apps) || [];
+      if (!apps.length) {
+        appsSec.appendChild(h('div', { class: 'note', text: 'No apps are using Windows audio right now.' }));
+      } else {
+        apps.forEach(function (a) {
+          appsSec.appendChild(makeRow(a.key, a.name, a.active ? 'Playing' : 'Idle', a.vol, a.muted));
+        });
+      }
+      add(box, [masterSec, appsSec]);
+    }
+    function load() {
+      box.innerHTML = '';
+      box.appendChild(h('div', { class: 'sec' }, h('div', { class: 'note', text: 'Loading audio apps…' })));
+      api('GET', 'audio/sessions', null, 8000).then(renderList, function (e) {
+        box.innerHTML = '';
+        box.appendChild(h('div', { class: 'sec' }, h('div', { class: 'note', text: e.message })));
+      });
+    }
+    openSheet('Volume Mixer', [box], [
+      h('button', { class: 'btn', style: 'margin-left:0', html: tdSvg('restore') + 'Refresh', onclick: load }),
+      h('span', { class: 'sp' }),
+      h('button', { class: 'btn primary', text: 'Done', onclick: closeSheet })
+    ]);
+    load();
+  }
+
+  // ------------------------------------------------------------------ Clipboard Sharer popup (PC <-> Tablet)
+  function openClipboard() {
+    if (MODE === 'ha') { toast('Clipboard sharer needs the PC on', true); return; }
+    var pcBox = h('textarea', { class: 'clip-box', readonly: true, placeholder: '(PC clipboard is empty or not text)' });
+    var sendBox = h('textarea', { class: 'clip-box', placeholder: 'Paste or type text here to send to the PC…' });
+    var histEl = h('div', { class: 'list' });
+
+    function drawData(r) {
+      pcBox.value = (r && r.text) || '';
+      histEl.innerHTML = '';
+      var hist = (r && r.history) || [];
+      if (!hist.length) {
+        histEl.appendChild(h('div', { class: 'empty', text: 'No recent text copied on the PC yet' }));
+        return;
+      }
+      hist.forEach(function (it) {
+        var preview = String(it.text || '').replace(/\s+/g, ' ').trim();
+        histEl.appendChild(h('div', { class: 'clip-item' },
+          h('div', { class: 'clip-txt', translate: 'no', text: preview }),
+          h('button', { class: 'btn', text: 'To tablet', onclick: function () { copyToTablet(it.text); } }),
+          h('button', { class: 'btn', text: 'To PC', onclick: function () { sendToPc(it.text, false); } }),
+          h('button', { class: 'btn primary', text: 'Paste PC', onclick: function () { sendToPc(it.text, true); } })));
+      });
+    }
+    function load() {
+      api('GET', 'clipboard', null, 8000).then(drawData, function (e) { toast(e.message, true); });
+    }
+    function sendToPc(text, paste) {
+      if (!text) { toast('Enter or paste text first', true); return; }
+      api('POST', 'clipboard', { text: text, paste: !!paste }, 8000).then(function (r) {
+        if (!r.ok) { toast(r.error || 'Failed', true); return; }
+        drawData(r);
+        toast(r.msg || 'Done');
+      }, function (e) { toast(e.message, true); });
+    }
+
+    var body = [
+      sec('PC clipboard', pcBox,
+        h('div', { class: 'chips', style: 'margin-top:8px' },
+          h('button', { class: 'btn primary', style: 'margin-left:0', text: 'Copy to this device', onclick: function () { copyToTablet(pcBox.value); } }),
+          h('button', { class: 'btn', html: tdSvg('restore') + 'Refresh', onclick: load }))),
+      sec('Send to PC', sendBox,
+        h('div', { class: 'chips', style: 'margin-top:8px' },
+          h('button', { class: 'btn primary', style: 'margin-left:0', text: 'Copy to PC clipboard', onclick: function () { sendToPc(sendBox.value, false); } }),
+          h('button', { class: 'btn', text: 'Paste into active window', onclick: function () { sendToPc(sendBox.value, true); } }),
+          h('button', { class: 'btn', text: 'Clear', onclick: function () { sendBox.value = ''; } }))),
+      sec('Recent PC clipboard history', histEl)
+    ];
+    openSheet('Clipboard sharer', body, [
+      h('span', { class: 'sp' }),
+      h('button', { class: 'btn primary', text: 'Done', onclick: closeSheet })
+    ]);
+    load();
+  }
+
+  // ------------------------------------------------------------------ Screen OCR popup (Windows built-in OCR)
+  function openOcr() {
+    if (MODE === 'ha') { toast('Screen OCR needs the PC on', true); return; }
+    var mode = 'window';
+    var statusEl = h('div', { class: 'note', style: 'margin-top:0', text: 'Scanning active window…' });
+    var outBox = h('textarea', { class: 'clip-box', style: 'min-height:190px', placeholder: 'Recognised text appears here…' });
+    var scanBtn = h('button', { class: 'btn primary', style: 'margin-left:0', html: tdSvg('ocr') + 'Scan again', onclick: function () { runScan(); } });
+
+    function runScan() {
+      scanBtn.disabled = true;
+      statusEl.textContent = mode === 'screen' ? 'Scanning full screen…' : 'Scanning active window…';
+      api('POST', 'ocr', { mode: mode, copy: true }, 25000).then(function (r) {
+        scanBtn.disabled = false;
+        if (!r.ok) { statusEl.textContent = r.error || 'OCR failed'; toast(r.error || 'OCR failed', true); return; }
+        outBox.value = r.text || '';
+        statusEl.textContent = r.text
+          ? ('Found ' + r.text.length + ' characters' + (r.copied ? ' · copied to PC clipboard' : ''))
+          : 'No readable text found on screen.';
+      }, function (e) {
+        scanBtn.disabled = false;
+        statusEl.textContent = e.message;
+        toast(e.message, true);
+      });
+    }
+
+    var body = [
+      sec('Capture',
+        row('Area', seg([['window', 'Active window'], ['screen', 'Full screen']], mode, function (v) { mode = v; runScan(); })),
+        h('div', { class: 'chips', style: 'margin-top:8px' }, scanBtn)),
+      sec('Recognised text', statusEl, outBox,
+        h('div', { class: 'chips', style: 'margin-top:8px' },
+          h('button', { class: 'btn primary', style: 'margin-left:0', text: 'Copy to this device', onclick: function () { copyToTablet(outBox.value); } }),
+          h('button', { class: 'btn', text: 'Copy to PC clipboard', onclick: function () {
+            if (!outBox.value) { toast('Nothing to copy', true); return; }
+            api('POST', 'clipboard', { text: outBox.value, paste: false }).then(function (r) { toast(r.msg || 'Copied to PC', !r.ok); }, function (e) { toast(e.message, true); });
+          } })))
+    ];
+    openSheet('Screen OCR', body, [
+      h('span', { class: 'sp' }),
+      h('button', { class: 'btn primary', text: 'Done', onclick: closeSheet })
+    ]);
+    runScan();
+  }
+
   function openMixer() {
     if (IN_LAUNCHER) { // it has a tab for it; the page around the deck on a tablet doesn't
       try { window.parent.postMessage(JSON.stringify({ td: 'open-mixer' }), location.origin); return; } catch (e) { /* fallback */ }
@@ -2961,6 +3517,7 @@
       if (/[?&]tour=1\b/.test(location.search)) startTour(0);
       syncDays();
     }, function (e) {
+      if (window.TD_AUTH && TD_AUTH.isShown()) return;
       setOnline(false);
       $('#pagename').textContent = 'Waiting for the PC…';
       toast(e.message, true);

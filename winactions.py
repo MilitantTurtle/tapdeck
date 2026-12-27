@@ -26,9 +26,28 @@ u32.BringWindowToTop.argtypes = [wintypes.HWND]
 u32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
 u32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+u32.OpenClipboard.argtypes = [wintypes.HWND]
+u32.OpenClipboard.restype = wintypes.BOOL
+u32.CloseClipboard.restype = wintypes.BOOL
+u32.EmptyClipboard.restype = wintypes.BOOL
+u32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
+u32.IsClipboardFormatAvailable.restype = wintypes.BOOL
+u32.GetClipboardData.argtypes = [wintypes.UINT]
+u32.GetClipboardData.restype = wintypes.HANDLE
+u32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+u32.SetClipboardData.restype = wintypes.HANDLE
+u32.GetClipboardSequenceNumber.restype = wintypes.DWORD
 k32.GetCurrentThreadId.restype = wintypes.DWORD
 k32.OpenProcess.restype = wintypes.HANDLE
 k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+k32.GlobalAlloc.restype = wintypes.HGLOBAL
+k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+k32.GlobalLock.restype = ctypes.c_void_p
+k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+k32.GlobalUnlock.restype = wintypes.BOOL
+k32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+k32.GlobalFree.restype = wintypes.HGLOBAL
 
 try:
     _dwm = ctypes.WinDLL("dwmapi", use_last_error=True)
@@ -115,6 +134,92 @@ def default_output_name():
 
 def audio(what, mic=False, step=None, value=None):
     return _com.submit(_audio_do, what, mic, step, value).result(5)
+
+
+def _friendly_exe(exe):
+    base = os.path.splitext(os.path.basename(str(exe or "")))[0]
+    nice = {"firefox": "Firefox", "chrome": "Chrome", "msedge": "Edge", "explorer": "Explorer",
+            "Code": "VS Code", "Discord": "Discord", "Telegram": "Telegram", "Plex": "Plex",
+            "Spotify": "Spotify", "vlc": "VLC", "steam": "Steam", "claude": "Claude"}
+    return nice.get(base, base or "App")
+
+
+def _audio_sessions():
+    """List master speakers/mic + every per-app Windows audio session (grouped by app name)."""
+    from pycaw.pycaw import AudioUtilities, ISimpleAudioVolume
+    master = _audio_state()
+    grouped = {}
+    for s in AudioUtilities.GetAllSessions():
+        try:
+            vol_ctl = s._ctl.QueryInterface(ISimpleAudioVolume)
+            vol = round(vol_ctl.GetMasterVolume() * 100)
+            muted = bool(vol_ctl.GetMute())
+            if s.Process:
+                pid = int(s.Process.pid)
+                exe = s.Process.name()
+                key = exe.lower()
+                name = _friendly_exe(exe)
+            else:
+                pid = 0
+                exe = "System"
+                key = "__system__"
+                name = "System Sounds"
+            state = getattr(s, "State", 0)  # 1 = active, 0 = inactive
+            cur = grouped.get(key)
+            if cur is None:
+                grouped[key] = {"key": key, "name": name, "exe": exe, "pids": [pid],
+                                "vol": vol, "muted": muted, "active": state == 1}
+            else:
+                if pid not in cur["pids"]:
+                    cur["pids"].append(pid)
+                if state == 1:
+                    cur["active"] = True
+                    cur["vol"] = vol
+                    cur["muted"] = muted
+        except Exception:
+            continue
+    apps = sorted(grouped.values(), key=lambda x: (not x["active"], x["key"] == "__system__", x["name"].lower()))
+    return {"master": master, "apps": apps}
+
+
+def _set_app_audio(key, vol=None, mute=None):
+    from pycaw.pycaw import AudioUtilities, ISimpleAudioVolume
+    key = str(key or "").lower()
+    if key in ("__spk__", "__mic__"):
+        mic = (key == "__mic__")
+        if vol is not None:
+            _audio_do("set", mic=mic, value=max(0, min(100, float(vol))))
+        if mute is not None:
+            _audio_do("mute" if mute else "unmute", mic=mic)
+        return _audio_sessions()
+    found = 0
+    for s in AudioUtilities.GetAllSessions():
+        try:
+            skey = s.Process.name().lower() if s.Process else "__system__"
+            if skey != key:
+                continue
+            vol_ctl = s._ctl.QueryInterface(ISimpleAudioVolume)
+            if vol is not None:
+                v = max(0.0, min(1.0, float(vol) / 100.0))
+                vol_ctl.SetMasterVolume(v, None)
+                if v > 0 and vol_ctl.GetMute():
+                    vol_ctl.SetMute(0, None)
+            if mute is not None:
+                vol_ctl.SetMute(1 if mute else 0, None)
+            found += 1
+        except Exception:
+            continue
+    if not found:
+        raise RuntimeError("That app isn't playing audio right now")
+    return _audio_sessions()
+
+
+def audio_sessions():
+    return _com.submit(_audio_sessions).result(5)
+
+
+def set_app_audio(key, vol=None, mute=None):
+    return _com.submit(_set_app_audio, key, vol, mute).result(5)
 
 
 # ---------------------------------------------------------------- keyboard
@@ -672,3 +777,192 @@ def start_apps():
     apps.sort(key=lambda a: a["name"].lower())
     _apps_cache.update(t=time.time(), apps=apps)
     return apps
+
+
+# ---------------------------------------------------------------- clipboard sharer + history
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 0x0002
+_clip_lock = threading.Lock()
+_clip_hist = []  # newest first, list of {"text": str, "t": unix_ts}
+_clip_seq = 0
+
+
+def poll_clipboard_change():
+    """Lock-free check: only reads the clipboard when Windows reports it actually changed."""
+    global _clip_seq
+    seq = int(u32.GetClipboardSequenceNumber())
+    if seq and seq != _clip_seq:
+        _clip_seq = seq
+        try:
+            get_clipboard()
+        except Exception:
+            pass
+
+
+def _record_clip(text):
+    text = str(text or "")
+    if not text.strip():
+        return
+    if len(text) > 100000:
+        text = text[:100000]
+    with _clip_lock:
+        if _clip_hist and _clip_hist[0]["text"] == text:
+            return
+        _clip_hist[:] = [{"text": text, "t": int(time.time())}] + [x for x in _clip_hist if x["text"] != text][:14]
+
+
+def get_clipboard():
+    """Read plain text from the Windows clipboard (returns '' if non-text or empty)."""
+    text = ""
+    for _ in range(5):
+        if u32.OpenClipboard(None):
+            try:
+                if u32.IsClipboardFormatAvailable(CF_UNICODETEXT):
+                    h = u32.GetClipboardData(CF_UNICODETEXT)
+                    if h:
+                        ptr = k32.GlobalLock(h)
+                        if ptr:
+                            try:
+                                text = ctypes.wstring_at(ptr)
+                            finally:
+                                k32.GlobalUnlock(h)
+            finally:
+                u32.CloseClipboard()
+            break
+        time.sleep(0.02)
+    _record_clip(text)
+    with _clip_lock:
+        hist = list(_clip_hist)
+    return {"text": text, "history": hist}
+
+
+def set_clipboard(text, paste=False):
+    """Write plain text to the Windows clipboard, and optionally send Ctrl+V into the focused window."""
+    text = str(text or "")
+    raw = (text + "\x00").encode("utf-16-le")
+    ok = False
+    for _ in range(5):
+        if u32.OpenClipboard(None):
+            try:
+                u32.EmptyClipboard()
+                h = k32.GlobalAlloc(GMEM_MOVEABLE, len(raw))
+                if not h:
+                    raise OSError("GlobalAlloc failed")
+                ptr = k32.GlobalLock(h)
+                if not ptr:
+                    k32.GlobalFree(h)
+                    raise OSError("GlobalLock failed")
+                ctypes.memmove(ptr, raw, len(raw))
+                k32.GlobalUnlock(h)
+                if not u32.SetClipboardData(CF_UNICODETEXT, h):
+                    k32.GlobalFree(h)
+                    raise OSError("SetClipboardData failed")
+                ok = True
+            finally:
+                u32.CloseClipboard()
+            break
+        time.sleep(0.02)
+    if not ok:
+        raise RuntimeError("Windows clipboard is busy; try again")
+    _record_clip(text)
+    if paste:
+        time.sleep(0.04)
+        send_combo("ctrl+v")
+    with _clip_lock:
+        hist = list(_clip_hist)
+    return {"text": text, "history": hist}
+
+
+# ---------------------------------------------------------------- screen OCR (Windows built-in WinRT OCR)
+_OCR_PS = r"""
+$Mode = '__MODE__'
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class TdCap {
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int sz);
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+}
+"@
+[void][TdCap]::SetProcessDPIAware()
+$bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$x = $bounds.X; $y = $bounds.Y; $w = $bounds.Width; $h = $bounds.Height
+if ($Mode -eq 'window') {
+    $hwnd = [TdCap]::GetForegroundWindow()
+    if ($hwnd -ne [IntPtr]::Zero) {
+        $rect = New-Object TdCap+RECT
+        $ok = ([TdCap]::DwmGetWindowAttribute($hwnd, 9, [ref]$rect, 16) -eq 0)
+        if (-not $ok) { $ok = [TdCap]::GetWindowRect($hwnd, [ref]$rect) }
+        if ($ok -and ($rect.R - $rect.L) -gt 40 -and ($rect.B - $rect.T) -gt 40) {
+            $x = $rect.L; $y = $rect.T; $w = $rect.R - $rect.L; $h = $rect.B - $rect.T
+        }
+    }
+}
+$tmp = [IO.Path]::Combine([IO.Path]::GetTempPath(), 'td-ocr-' + [Guid]::NewGuid().ToString('N') + '.png')
+$bmp = New-Object System.Drawing.Bitmap($w, $h)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+try {
+    $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size)
+    $bmp.Save($tmp, [System.Drawing.Imaging.ImageFormat]::Png)
+} finally {
+    $g.Dispose(); $bmp.Dispose()
+}
+try {
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+    })[0]
+    function Await($op, $type) {
+        $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op))
+        $t.Wait() | Out-Null
+        return $t.Result
+    }
+    [void][Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
+    [void][Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
+    [void][Windows.Graphics.Imaging.SoftwareBitmap,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
+    [void][Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
+    $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($tmp)) ([Windows.Storage.StorageFile])
+    $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+    $dec = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $sb = Await ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $eng = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+    if (-not $eng) {
+        $langs = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages
+        if ($langs.Count -eq 0) { throw "No Windows OCR language pack installed" }
+        $eng = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($langs[0])
+    }
+    $res = Await ($eng.RecognizeAsync($sb)) ([Windows.Media.Ocr.OcrResult])
+    $lines = @()
+    foreach ($ln in $res.Lines) { $lines += $ln.Text }
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    Write-Output ($lines -join "`n")
+} finally {
+    if (Test-Path $tmp) { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
+}
+"""
+
+
+def ocr_screen(mode="window", copy_to_pc=True):
+    """Capture the foreground window (or primary screen) and extract text with Windows' built-in OCR."""
+    mode = "screen" if str(mode or "").lower() == "screen" else "window"
+    script = _OCR_PS.replace("__MODE__", mode)
+    r = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+        capture_output=True, creationflags=CREATE_NO_WINDOW, timeout=20, stdin=subprocess.DEVNULL
+    )
+    if r.returncode != 0:
+        err = (r.stderr or r.stdout or b"").decode("utf-8", "replace").strip().splitlines()
+        raise RuntimeError((err[-1] if err else "OCR failed")[:200])
+    text = (r.stdout or b"").decode("utf-8", "replace").strip()
+    if copy_to_pc and text:
+        try:
+            set_clipboard(text, paste=False)
+        except Exception:
+            pass
+    return {"text": text, "mode": mode, "copied": bool(copy_to_pc and text)}
