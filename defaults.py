@@ -93,4 +93,6 @@ DEFAULT_SETTINGS = {
     # Empty = no password; localhost (this PC) never needs it.
     "passwordHash": "",
     "authSecret": "",
+    # Local HTTPS listener (port + 1, default 8687) for Phone/Tablet as Microphone (browsers require HTTPS for mic).
+    "phoneMicHttps": False,
 }

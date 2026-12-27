@@ -50,6 +50,7 @@ RATE = 48000
 BLOCK = 480            # 10 ms
 CHUNK = 48             # detectors run every 1 ms
 DT = CHUNK / RATE
+PHONE_INPUT = "Phone / Tablet Mic (Wi-Fi)"
 SOUND_EXT = (".wav", ".mp3", ".ogg", ".oga", ".opus", ".flac", ".aif", ".aiff", ".m4a", ".aac", ".webm", ".wma")
 WIN_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % i for i in range(1, 10)} | {"LPT%d" % i for i in range(1, 10)}
 MAX_SOUND_S = 600      # longer files are cut (what's played is kept decoded in memory: 23 MB a minute)
@@ -729,6 +730,10 @@ class MicEngine:
             self.chain.ai = self.ai
             self.ai.set(self.s["clean"]["ai"])
         self.ring_cable, self.ring_mon = Ring(), Ring()
+        self.phone_ring = Ring(cap=RATE // 2, target=4 * BLOCK)  # ~40 ms jitter buffer, up to 500 ms cap
+        self.phone_mode = False
+        self.phone_last = 0.0
+        self.phone_meta = {"ip": "", "ua": "", "muted": False, "sr": RATE, "pk": -90.0}
         self.mix_cable = Mixer(lambda f: self._vol(f) * self.s["soundsMic"] / 100.0)
         self.mix_local = Mixer(lambda f: self._vol(f) * self.s["soundsLocal"] / 100.0)
         self.out_pk = -90.0
@@ -806,16 +811,19 @@ class MicEngine:
             self.wake.set()
         return restart
 
+    def _mic_running(self):
+        return self.cable is not None and (self.phone_mode or self.in_stream is not None)
+
     def wait_started(self, timeout=4.0):
         """After switching on: wait for the first start attempt. True if TapDeck Mic is really running."""
         end = time.monotonic() + timeout
         while time.monotonic() < end:
-            if self.in_stream is not None:
+            if self._mic_running():
                 return True
             if self.err:
                 return False
             time.sleep(0.1)
-        return self.in_stream is not None
+        return self._mic_running()
 
     @staticmethod
     def _clean(key, default, v):
@@ -862,6 +870,8 @@ class MicEngine:
                     ins.append(d["name"])
                 if d["max_output_channels"] > 0:
                     outs.append(d["name"])
+            if PHONE_INPUT not in ins:
+                ins.append(PHONE_INPUT)
             dfi, dfo = h["default_input_device"], h["default_output_device"]
             # a cable's recording side has the same "(driver)" suffix as its playback side
             listen = {}
@@ -986,32 +996,46 @@ class MicEngine:
             oi, od = self._find(want, "out")
             if oi is None:
                 raise RuntimeError("Output '%s' isn't connected" % want)
-            ii, idev = self._find(self.s["input"], "in")
-            if ii is None:
-                raise RuntimeError("No microphone found" if not self.s["input"] else
-                                   "Microphone '%s' isn't connected" % self.s["input"])
-            if self._driver(idev["name"]) == self._driver(od["name"]) and "vb-audio" in od["name"].lower():
-                raise RuntimeError("The microphone is the TapDeck cable itself; pick your real mic")
             self.chain.reset()
             self.zero_run = 0
             self.ring_cable.clear()
             self.ring_mon.clear()
-            ich = 1 if idev["max_input_channels"] == 1 else 2
             och = 1 if od["max_output_channels"] < 2 else 2
             want_excl = bool(self.s.get("cableExclusive")) and self.is_cable(od["name"])
-            try:
-                self.cable, self.cable_exclusive = self._open_cable(oi, och, want_excl)
-                self.in_stream = sd.InputStream(device=ii, samplerate=RATE, channels=ich, dtype="float32",
-                                                blocksize=BLOCK, latency="low", extra_settings=ws,
-                                                callback=self._in_cb)
-                self.in_stream.start()
-            except Exception:
-                self.stop_mic()
-                raise
-            self.in_name, self.out_name = idev["name"], od["name"]
-            self.err = ""
-            log.info("TapDeck Mic on: %s -> %s%s", self.in_name, self.out_name,
-                     " (exclusive)" if self.cable_exclusive else "")
+            if self.s["input"] == PHONE_INPUT:
+                self.phone_ring.clear()
+                self.phone_mode = True
+                try:
+                    self.cable, self.cable_exclusive = self._open_cable(oi, och, want_excl)
+                except Exception:
+                    self.stop_mic()
+                    raise
+                self.in_name, self.out_name = PHONE_INPUT, od["name"]
+                self.err = ""
+                log.info("TapDeck Mic on: %s -> %s%s", self.in_name, self.out_name,
+                         " (exclusive)" if self.cable_exclusive else "")
+            else:
+                self.phone_mode = False
+                ii, idev = self._find(self.s["input"], "in")
+                if ii is None:
+                    raise RuntimeError("No microphone found" if not self.s["input"] else
+                                       "Microphone '%s' isn't connected" % self.s["input"])
+                if self._driver(idev["name"]) == self._driver(od["name"]) and "vb-audio" in od["name"].lower():
+                    raise RuntimeError("The microphone is the TapDeck cable itself; pick your real mic")
+                ich = 1 if idev["max_input_channels"] == 1 else 2
+                try:
+                    self.cable, self.cable_exclusive = self._open_cable(oi, och, want_excl)
+                    self.in_stream = sd.InputStream(device=ii, samplerate=RATE, channels=ich, dtype="float32",
+                                                    blocksize=BLOCK, latency="low", extra_settings=ws,
+                                                    callback=self._in_cb)
+                    self.in_stream.start()
+                except Exception:
+                    self.stop_mic()
+                    raise
+                self.in_name, self.out_name = idev["name"], od["name"]
+                self.err = ""
+                log.info("TapDeck Mic on: %s -> %s%s", self.in_name, self.out_name,
+                         " (exclusive)" if self.cable_exclusive else "")
         self._open_local_if_needed()
 
     def stop_mic(self):
@@ -1026,10 +1050,50 @@ class MicEngine:
             if self.in_stream or self.cable:
                 log.info("TapDeck Mic stopped")
             self.in_stream = self.cable = None
+            self.phone_mode = False
             self.cable_exclusive = False
             self.in_name = self.out_name = ""
             if HAVE:
                 self.mix_cable.stop()
+
+    def push_phone_audio(self, pcm_int16, sr=RATE, ip="", ua="", muted=False):
+        """Feed mono int16 PCM audio streamed from a phone/tablet browser over Wi-Fi."""
+        if not HAVE:
+            return -90.0
+        now = time.monotonic()
+        self.phone_last = now
+        sr = int(sr or RATE)
+        if sr < 8000 or sr > 96000:
+            sr = RATE
+        pk = -90.0
+        if muted or not pcm_int16:
+            pk = -90.0
+        else:
+            x = np.frombuffer(pcm_int16, dtype=np.int16).astype(np.float32) / 32768.0
+            if x.size:
+                if sr != RATE:
+                    n_out = max(1, int(round(x.size * float(RATE) / float(sr))))
+                    xp = np.linspace(0.0, 1.0, x.size, dtype=np.float32)
+                    xq = np.linspace(0.0, 1.0, n_out, dtype=np.float32)
+                    x = np.interp(xq, xp, x).astype(np.float32)
+                pk = peak_db(x)
+                self.phone_ring.write(x)
+        self.phone_meta = {"ip": str(ip or ""), "ua": str(ua or ""), "muted": bool(muted), "sr": sr, "pk": pk}
+        return pk
+
+    def phone_status(self):
+        now = time.monotonic()
+        connected = bool(self.phone_last and (now - self.phone_last) < 3.0)
+        m = self.phone_meta
+        return {
+            "connected": connected,
+            "using": self.s["input"] == PHONE_INPUT,
+            "ip": m["ip"] if connected else "",
+            "ua": m["ua"] if connected else "",
+            "muted": bool(m["muted"]) if connected else False,
+            "sr": m["sr"] if connected else 0,
+            "pk": round(float(m["pk"]), 1) if connected else -90.0,
+        }
 
     def _listen(self, seconds):
         """Record the raw mic for a moment."""
@@ -1042,7 +1106,7 @@ class MicEngine:
 
     def _listen_now(self, seconds):
         n = int(seconds * RATE)
-        if self.in_stream is not None:  # TapDeck Mic is running: take the raw mic from its callback
+        if self._mic_running():  # TapDeck Mic is running: take the raw mic from its callback
             self.probe = []
             end = time.monotonic() + seconds + 3
             while sum(len(p) for p in self.probe) < n and time.monotonic() < end:
@@ -1119,7 +1183,16 @@ class MicEngine:
 
     def _cable_cb(self, outdata, frames, t, status):
         try:
-            mic = self.ring_cable.read(frames)
+            if self.phone_mode:
+                x = self.phone_ring.read(frames)
+                self.zero_run = 0  # phone mic silence/mute is normal while waiting for phone
+                if self.probe is not None:
+                    self.probe.append(x.copy())
+                mic = self.chain.process(x, self.s)
+                if self.s["monitor"]["on"]:
+                    self.ring_mon.write(mic)
+            else:
+                mic = self.ring_cable.read(frames)
             y = np.repeat(mic[:, None], 2, axis=1)
             self.mix_cable.mix(y)
             lim = self.s["limiter"]
@@ -1136,7 +1209,7 @@ class MicEngine:
 
     # ---- your speakers (sounds + hear-myself), opened only while needed
     def _need_local(self):
-        return self.mix_local.busy() or (self.s["monitor"]["on"] and self.in_stream is not None)
+        return self.mix_local.busy() or (self.s["monitor"]["on"] and self._mic_running())
 
     def _open_local_if_needed(self, force=False):
         if not HAVE or self.local or self.refreshing or not (force or self._need_local()):
@@ -1170,7 +1243,7 @@ class MicEngine:
         self.next_refresh = now + 10
         self.refreshing = True
         try:
-            was = self.in_stream is not None
+            was = self._mic_running()
             if was:
                 self.stop_mic()
             self._close_local()
@@ -1292,8 +1365,8 @@ class MicEngine:
             try:
                 self._plugin_tick()
                 now = time.monotonic()
-                running = self.in_stream is not None
-                if running and not (self.in_stream.active and self.cable.active):
+                running = self._mic_running()
+                if running and not (self.cable.active and (self.phone_mode or self.in_stream.active)):
                     self.err = "The microphone or cable went away; retrying"
                     log.warning("TapDeck Mic stream stopped; restarting")
                     self.stop_mic()
@@ -1930,7 +2003,7 @@ class MicEngine:
 
     # ---- what the pages show
     def status(self):
-        on = self.in_stream is not None
+        on = self._mic_running()
         silent = ""
         if on and self.zero_run > 8 * RATE:
             silent = ("No sound at all from %s for a while. Bluetooth headsets do this while you're quiet; if it stays "
@@ -1943,8 +2016,8 @@ class MicEngine:
     def levels(self):
         if not HAVE:
             return {"on": False}
-        m = self.chain.m if self.in_stream is not None else {"in": -90, "gate": False, "gr": 0, "agc": 0, "out": -90}
-        return {"on": self.in_stream is not None, "in": round(m["in"], 1), "gate": m["gate"], "gr": round(m["gr"], 1),
+        m = self.chain.m if self._mic_running() else {"in": -90, "gate": False, "gr": 0, "agc": 0, "out": -90}
+        return {"on": self._mic_running(), "in": round(m["in"], 1), "gate": m["gate"], "gr": round(m["gr"], 1),
                 "agc": round(m["agc"], 1), "post": round(m["out"], 1),
                 "out": round(self.out_pk if self.cable is not None else -90, 1),
                 "lim": round(self.lim.gr if self.cable is not None else 0, 1), "playing": self.playing(), "ai": self.ai_info()}
@@ -2108,6 +2181,6 @@ class MicEngine:
 
     def brief(self):
         v = self.s["voice"]
-        return {"on": self.in_stream is not None, "enabled": bool(self.s["enabled"]), "fx": not self.s["bypass"],
+        return {"on": self._mic_running(), "enabled": bool(self.s["enabled"]), "fx": not self.s["bypass"],
                 "voice": v["preset"] if v["on"] else "", "micPreset": self.s.get("micPreset") or "",
                 "playing": self.playing(), "error": self.err or (self.plugin.err if HAVE and v["on"] and v["plugin"] else "")}

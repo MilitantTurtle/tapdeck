@@ -1638,7 +1638,27 @@
     'Windows Firewall may block incoming connections from your tablet on port {n}.': 'Die Windows-Firewall blockiert möglicherweise eingehende Verbindungen vom Tablet auf Port {n}.',
     'Asks Windows once for administrator permission. Only allows port {n} from your local Wi-Fi/LAN and private VPNs — never the public internet.': 'Fragt Windows einmal nach Administratorrechten. Erlaubt Port {n} nur aus dem lokalen WLAN/LAN und privaten VPNs – niemals aus dem öffentlichen Internet.',
     'Windows Firewall now allows TapDeck': 'Die Windows-Firewall erlaubt TapDeck jetzt',
-    'Windows administrator prompt was declined, so no firewall rule was added': 'Die Windows-Administratorabfrage wurde abgelehnt, daher wurde keine Firewall-Regel hinzugefügt'
+    'Windows administrator prompt was declined, so no firewall rule was added': 'Die Windows-Administratorabfrage wurde abgelehnt, daher wurde keine Firewall-Regel hinzugefügt',
+    'Phone or tablet as microphone': 'Handy oder Tablet als Mikrofon',
+    'Use your phone or tablet as a microphone': 'Handy oder Tablet als Mikrofon nutzen',
+    'Use this device as PC mic': 'Dieses Gerät als PC-Mikrofon nutzen',
+    'Use this phone or tablet as your PC\'s microphone over Wi-Fi.': 'Nutze dieses Handy oder Tablet über WLAN als PC-Mikrofon.',
+    'Tap to Start': 'Starten',
+    'Live': 'Aktiv',
+    'Muted': 'Stumm',
+    'Mute': 'Stumm',
+    'Unmute': 'Laut',
+    'Disconnect': 'Trennen',
+    'Ready — tap the button to start': 'Bereit — tippe zum Starten',
+    'Live — sending to PC': 'Aktiv — sendet an den PC',
+    'Live — sending to PC (HTTPS)': 'Aktiv — sendet an den PC (HTTPS)',
+    'Echo cancellation': 'Echounterdrückung',
+    'Browser noise reduction': 'Browser-Rauschunterdrückung',
+    'Keep screen awake': 'Bildschirm wach halten',
+    'Open Secure Mic Page (HTTPS)': 'Sichere Mikrofon-Seite öffnen (HTTPS)',
+    'Yes — set up my phone or tablet as the mic': 'Ja — mein Handy oder Tablet als Mikrofon einrichten',
+    'Switch back to a PC microphone': 'Zurück zu einem PC-Mikrofon wechseln',
+    'Use phone / tablet as mic': 'Handy / Tablet als Mikrofon nutzen'
   });
   watch();
 })();

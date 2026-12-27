@@ -15,6 +15,7 @@
     ['app_mixer', 'Per-app volume mixer', 'sliders'],
     ['clipboard_sharer', 'Clipboard sharer', 'clipboard'],
     ['screen_ocr', 'Screen OCR (grab text)', 'ocr'],
+    ['phone_mic', 'Use this device as PC mic', 'mic'],
     ['stop_sounds', 'Stop all sounds', 'stop'], ['mic_on', 'TapDeck Mic on/off (toggle)', 'wave'],
     ['mic_fx', 'Mic effects on/off (toggle)', 'sparkle']
   ];
@@ -836,6 +837,12 @@
     if (a.type === 'builtin' && a.name === 'screen_ocr') {
       if (MODE === 'ha') toast('Screen OCR needs the PC on', true);
       else openOcr();
+      return;
+    }
+    if (a.type === 'builtin' && a.name === 'phone_mic') {
+      if (MODE === 'ha') { toast('Phone Mic needs the PC on', true); return; }
+      var hp = (location.protocol === 'https:') ? (location.port || '8687') : String((+(location.port || 8686)) + 1);
+      window.open('https://' + location.hostname + ':' + hp + '/phonemic.html', '_blank');
       return;
     }
     if (a.type === 'stream') {

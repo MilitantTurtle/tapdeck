@@ -28,7 +28,7 @@ phone/tablet. Home Assistant support is there if you want it, and stays out of t
   them from the phone/tablet
 - **Soundboard and TapDeck Mic** (optional): sound keys that play on your speakers and, through a virtual
   cable, into Discord or any voice chat, mixed with your own mic after a boost, noise gate, compressor,
-  normaliser and limiter. A mixer window (tray > Mic & Soundboard) has meters, sliders and presets
+  normaliser and limiter. A mixer window (tray > Mic & Soundboard) has meters, sliders and presets. **No PC microphone?** Use your **phone or tablet as your PC's microphone over Wi-Fi** (guided one-click setup in the Setup Wizard)
 - **Voice typing** (optional): click into any text box on the PC, tap a key and talk; Whisper turns it into
   text on the PC itself (offline, on the graphics card if there is one) and types it where the cursor is
 - **Camera keys**: show an RTSP stream (an IP camera) full screen on the phone/tablet; the PC converts it with ffmpeg

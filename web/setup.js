@@ -44,12 +44,13 @@
   function status(kind, text) { return h('div', { class: 'status ' + (kind || '') }, h('span', { class: 'dot' }), h('div', null, text)); }
 
   var info = null, step = 0, timers = [], opened = Date.now() / 1000, resumedSession = false;
-  var STEPS = [welcome, tablet, mic, homeAssistant, birthday, mixerGuide, deckGuide, finish];
-  var STEP_IDS = ['welcome', 'tablet', 'mic', 'ha', 'birthday', 'mixer', 'deck', 'finish'];
+  var STEPS = [welcome, tablet, mic, phonemic, homeAssistant, birthday, mixerGuide, deckGuide, finish];
+  var STEP_IDS = ['welcome', 'tablet', 'mic', 'phonemic', 'ha', 'birthday', 'mixer', 'deck', 'finish'];
   // the steps that can be left out; the PC remembers which (settings.setupSkipped) so Setup can offer them later
   var PARTS = [
     { id: 'tablet', name: 'Connect a phone or tablet', text: 'Shows the address and QR code to open on it. Devices can connect even if you skip this.' },
     { id: 'mic', name: 'Microphone & soundboard', text: 'Installs a virtual audio cable if you need one, and sets up your mic and sounds for Discord or other voice chat.' },
+    { id: 'phonemic', name: 'Phone or tablet as microphone', text: 'Optional. No PC mic? Use your phone or tablet\'s mic over Wi-Fi straight into Discord and TapDeck.' },
     { id: 'ha', name: 'Home Assistant', text: 'Connects TapDeck to your Home Assistant, for lights, plugs, scenes and sensors.' },
     { id: 'birthday', name: 'Special day surprises', text: 'Pick days for TapDeck to do something special on: birthdays, Halloween, New Year\'s Eve and more.' },
     { id: 'mixer', guide: true, name: 'Mixer guide', text: 'Explains what each part of Mic & Soundboard does.' },
@@ -76,7 +77,12 @@
     saving = saving.then(function () { return api('POST', 'setup/skip', { add: add, clear: clear }); }).then(null, function () {});
   }
   function isSetUp(id) {
-    return id === 'tablet' ? !!info.tablet : id === 'mic' ? info.mic.enabled : id === 'ha' ? info.ha : id === 'birthday' ? info.birthdays.length > 0 || (info.days.on || []).length > 0 : false;
+    return id === 'tablet' ? !!info.tablet
+      : id === 'mic' ? info.mic.enabled
+      : id === 'phonemic' ? !!(info.phonemic && info.phonemic.usingPhone && info.phonemic.micOn)
+      : id === 'ha' ? info.ha
+      : id === 'birthday' ? info.birthdays.length > 0 || (info.days.on || []).length > 0
+      : false;
   }
   // Leaving a step forwards. "Next" without having set the thing up counts as leaving it out too. Once setup has been
   // finished, going through it again only ever ticks things off.
@@ -203,7 +209,7 @@
     var rest = PARTS.filter(function (p) { return !isSkipped(p.id); });
     function row(p) {
       var none = p.id === 'mic' && !info.mic.available, on = isSetUp(p.id), skipped = isSkipped(p.id);
-      var optional = p.id === 'mic' || p.id === 'ha' || p.id === 'birthday';
+      var optional = p.id === 'mic' || p.id === 'phonemic' || p.id === 'ha' || p.id === 'birthday';
       var tag = none ? 'Not available' : on ? (p.id === 'tablet' ? 'Connected' : 'Set up') : skipped ? 'Skipped' : optional ? 'Not set up' : '';
       return h('div', { class: 'part' },
         h('div', { class: 'grow' }, h('b', { text: p.name }), h('div', { class: 'note', text: p.text })),
@@ -307,9 +313,17 @@
   ];
   function mic(page) {
     var m = info.mic;
+    var hwInputs = (m.inputs || []).filter(function (x) {
+      return x !== 'Phone / Tablet Mic (Wi-Fi)' && (m.cableInputs || []).indexOf(x) < 0;
+    });
     add(page, [
       h('h2', { text: 'Microphone & soundboard for Discord' }),
-      h('p', { class: 'lead', text: 'Optional. TapDeck can clean up your mic (boost, noise reduction, whine filter) and play soundboard sounds and voice effects into Discord, Teams or any voice chat.' })
+      h('p', { class: 'lead', text: 'Optional. TapDeck can clean up your mic (boost, noise reduction, whine filter) and play soundboard sounds and voice effects into Discord, Teams or any voice chat.' }),
+      !hwInputs.length ? h('div', { class: 'callout' },
+        h('b', { text: 'No PC microphone detected? ' }),
+        'You can use your phone or tablet as your PC\'s microphone over Wi-Fi instead. ',
+        h('button', { class: 'primary', style: 'margin-left:8px', text: 'Use phone / tablet as mic', onclick: function () { openPart('phonemic'); } })
+      ) : null
     ]);
     if (!m.available) {
       add(page, status('bad', 'The mic features aren\'t available on this copy: ' + m.why));
@@ -475,6 +489,140 @@
     var s = (info.vb || {}).state;
     if (['finding', 'downloading', 'verifying', 'installing', 'checking'].indexOf(s) >= 0) poll();
     nav(page, { skip: info.mic.on ? null : 'Skip' });
+  }
+
+  // ------------------------------------------------------------------ 3b. phone or tablet as microphone
+  function phonemic(page) {
+    var body = h('div');
+    var pm = info.phonemic || {};
+    var started = !!(pm.httpsOn && pm.usingPhone);
+
+    add(page, [
+      h('h2', { text: 'Use your phone or tablet as a microphone' }),
+      h('p', { class: 'lead', text: 'No microphone on this PC? Stream your phone or tablet\'s built-in mic over Wi-Fi straight into TapDeck Mic (with noise removal, soundboard, and Discord support).' }),
+      body
+    ]);
+
+    function renderAsk() {
+      body.innerHTML = '';
+      var goBtn = h('button', { class: 'primary', text: 'Yes — set up my phone or tablet as the mic', onclick: function () {
+        goBtn.disabled = true;
+        goBtn.textContent = 'Setting up secure local connection…';
+        api('POST', 'setup/phonemic/enable', { selectInput: true, enableMic: true }, 30000).then(function (r) {
+          if (!r.ok) {
+            goBtn.disabled = false;
+            goBtn.textContent = 'Yes — set up my phone or tablet as the mic';
+            add(body, status('bad', r.error || 'Could not start Phone Mic'));
+            return;
+          }
+          if (r.setup) info = r.setup;
+          pm = r.phonemic || info.phonemic || {};
+          started = true;
+          renderGuide(r.micError || '');
+        }, function (e) {
+          goBtn.disabled = false;
+          goBtn.textContent = 'Yes — set up my phone or tablet as the mic';
+          add(body, status('bad', e.message));
+        });
+      } });
+      add(body, [
+        h('div', { class: 'callout', html: '<b>Do you want to use your phone or tablet as your microphone?</b><br>TapDeck will automatically set up a private HTTPS connection on this PC, switch TapDeck Mic to listen to your phone, and show a QR code to scan. You can switch back or turn this on anytime later in <b>Setup</b>.' }),
+        h('div', { style: 'margin:14px 0 8px' }, goBtn)
+      ]);
+    }
+
+    function renderGuide(micErr) {
+      body.innerHTML = '';
+      var u = (pm.urls && pm.urls[0]) || { url: 'https://localhost:' + (pm.httpsPort || (info.port + 1)) + '/phonemic.html' };
+      var hasCable = !!(info.mic && (info.mic.on || info.mic.freeCable || (info.mic.cables && info.mic.cables.length)));
+      var fwBox = h('div'), liveBox = h('div');
+      var mFill = h('div', { class: 'fill', style: 'width:0%' });
+      var meterRow = h('div', { style: 'margin:10px 0' },
+        h('div', { class: 'note', style: 'margin-bottom:4px', text: 'Live level from your phone / tablet:' }),
+        h('div', { class: 'meter' }, mFill));
+
+      function drawFw(fw, isLocal) {
+        fwBox.innerHTML = '';
+        if (!fw || !fw.checked) return;
+        if (fw.ok) {
+          add(fwBox, status('ok', 'Windows Firewall allows TapDeck (ports ' + info.port + ' & ' + pm.httpsPort + ').'));
+          return;
+        }
+        var btn = isLocal ? h('button', { class: 'primary', style: 'margin-top:8px', text: 'Allow TapDeck in Windows Firewall', onclick: function () {
+          btn.disabled = true;
+          btn.textContent = 'Waiting for Windows permission…';
+          api('POST', 'setup/firewall', {}, 45000).then(function (r) {
+            drawFw(r.firewall, true);
+          }, function (e) {
+            btn.disabled = false;
+            btn.textContent = 'Allow TapDeck in Windows Firewall';
+            add(fwBox, status('bad', e.message));
+          });
+        } }) : null;
+        add(fwBox, [
+          status('warn', 'Windows Firewall may block your phone on secure port ' + pm.httpsPort + '.'),
+          btn
+        ]);
+      }
+      api('GET', 'setup/firewall?https=1', null, 15000).then(function (r) {
+        if (r && r.firewall) drawFw(r.firewall, r.local);
+      }, function () {});
+
+      add(body, [
+        !hasCable ? h('div', { class: 'callout' },
+          h('b', { text: 'One more step for Discord: ' }),
+          'You don\'t have a virtual audio cable (VB-CABLE) installed yet, so Discord can\'t pick TapDeck Mic yet. ',
+          h('button', { class: 'primary', style: 'margin-left:6px', text: 'Install VB-CABLE (free)', onclick: function () { openPart('mic'); } })
+        ) : (micErr ? status('warn', micErr) : status('ok', 'PC ready! TapDeck Mic is listening for your phone or tablet.')),
+        fwBox,
+        h('div', { class: 'tablet', style: 'margin-top:14px' },
+          h('div', { class: 'qr' }, h('img', { alt: 'QR code', src: '/api/qr?text=' + encodeURIComponent(u.url) })),
+          h('div', null,
+            h('div', { class: 'note', text: '1. Scan this QR code on your phone or tablet (or type it in):' }),
+            h('div', { class: 'addr', text: u.url }),
+            h('ol', null,
+              h('li', { html: '<b>Accept the one-time browser security notice:</b> phones require HTTPS for mic access, and TapDeck creates a private certificate right on your PC. Tap <b>Advanced → Proceed</b> (Chrome/Android) or <b>Show Details → Visit this website</b> (iPhone/iPad).' }),
+              h('li', { html: 'Tap the big <b>Tap to Start</b> mic button and choose <b>Allow</b> when asked for microphone access.' }),
+              h('li', { html: 'Talk normally — the green bar below will bounce as soon as this PC hears you!' })),
+            pm.urls && pm.urls.length > 1 ? h('div', { class: 'note', text: 'Other PC addresses: ' + pm.urls.slice(1).map(function (x) { return x.url + ' (' + x.name + ')'; }).join(', ') }) : null)),
+        liveBox,
+        meterRow,
+        h('div', { class: 'note', html: 'In <b>Discord</b> (Settings → Voice &amp; Video → Input Device), pick <b>TapDeck Mic</b> (or your virtual cable). Keep the mic page open on your phone while talking.' }),
+        h('div', { style: 'margin-top:12px' },
+          h('button', { text: 'Switch back to a PC microphone', onclick: function () {
+            api('POST', 'setup/phonemic/disable').then(function (r) {
+              if (r.setup) info = r.setup;
+              pm = r.phonemic || {};
+              started = false;
+              renderAsk();
+            }, function (e) { add(body, status('bad', e.message)); });
+          } }))
+      ]);
+
+      every(function () {
+        api('GET', 'setup/phonemic', null, 5000).then(function (r) {
+          if (!r || !r.ok) return;
+          pm = r;
+          var p = r.phone || {};
+          liveBox.innerHTML = '';
+          if (p.connected) {
+            var lbl = p.muted ? ('Connected (' + device(p.ua) + ' · ' + p.ip + ') — currently muted on the phone.')
+              : ('Live! Receiving microphone audio from ' + device(p.ua) + ' (' + p.ip + ').');
+            add(liveBox, status(p.muted ? 'warn' : 'ok', lbl));
+            var pct = Math.max(0, Math.min(100, Math.round(((p.pk || -90) + 60) * (100 / 55))));
+            mFill.style.width = pct + '%';
+          } else {
+            add(liveBox, status('busy', 'Waiting for your phone or tablet to tap Start on the mic page…'));
+            mFill.style.width = '0%';
+          }
+        }, function () {});
+      }, 1000);
+    }
+
+    if (started) renderGuide('');
+    else renderAsk();
+
+    nav(page, { skip: started ? null : 'Skip for now' });
   }
 
   // ------------------------------------------------------------------ 4. Mixer guide (skippable)

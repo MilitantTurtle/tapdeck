@@ -15,6 +15,8 @@ import os
 import re
 import secrets
 import shutil
+import ssl
+import struct
 import subprocess
 import sys
 import tempfile
@@ -382,6 +384,7 @@ BUILTINS = {
     "app_mixer": lambda: "Volume Mixer opens on the deck",
     "clipboard_sharer": lambda: "Clipboard opens on the deck",
     "screen_ocr": lambda: "Screen OCR opens on the deck",
+    "phone_mic": lambda: "Phone / Tablet Mic opens on the deck",
     "stop_sounds": lambda: (mic.stop_sounds(), "Sounds stopped")[1],
     "mic_on": lambda: mic_toggle("enabled"),
     "mic_fx": lambda: mic_toggle("bypass"),
@@ -932,6 +935,8 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlsplit(self.path)
         path, q = u.path, urllib.parse.parse_qs(u.query)
         try:
+            if path == "/ws/phonemic" and method == "GET":
+                return self.handle_phonemic_ws(q)
             if path.startswith("/api/"):
                 return self.api(method, path[5:], q)
             if method != "GET":
@@ -969,6 +974,123 @@ class Handler(BaseHTTPRequestHandler):
                 return self.err(500, str(e))
             except Exception:
                 pass
+
+    def _ws_read_exact(self, n):
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = self.rfile.read(n - len(buf))
+            if not chunk:
+                return None
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def _ws_send(self, opcode, payload):
+        n = len(payload)
+        head = bytearray([0x80 | (opcode & 0x0F)])
+        if n < 126:
+            head.append(n)
+        elif n < 65536:
+            head.append(126)
+            head.extend(struct.pack("!H", n))
+        else:
+            head.append(127)
+            head.extend(struct.pack("!Q", n))
+        self.wfile.write(bytes(head) + payload)
+        self.wfile.flush()
+
+    def handle_phonemic_ws(self, q):
+        """RFC 6455 binary WebSocket receiving mono int16 PCM from a phone/tablet browser."""
+        if not self.is_authed():
+            qtok = (q.get("token", [""])[0] or "").strip()
+            if not (qtok and _verify_token(qtok)):
+                return self.err(401, "Password required")
+        key = (self.headers.get("Sec-WebSocket-Key") or "").strip()
+        if not key or "websocket" not in (self.headers.get("Upgrade") or "").lower():
+            return self.err(400, "Expected WebSocket upgrade")
+        accept = base64.b64encode(
+            hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
+        ).decode("ascii")
+        resp = (
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            "Sec-WebSocket-Accept: " + accept + "\r\n\r\n"
+        ).encode("ascii")
+        self.wfile.write(resp)
+        self.wfile.flush()
+        self.close_connection = True
+        ip = self.client_address[0]
+        ua = (self.headers.get("User-Agent") or "")[:200]
+        log.info("Phone Mic WebSocket connected from %s", ip)
+        import numpy as np
+        last_reply = 0.0
+        muted = False
+        sr = micfx.RATE
+        try:
+            self.connection.settimeout(15.0)
+            while True:
+                h2 = self._ws_read_exact(2)
+                if not h2:
+                    break
+                op = h2[0] & 0x0F
+                masked = bool(h2[1] & 0x80)
+                plen = h2[1] & 0x7F
+                if plen == 126:
+                    ext = self._ws_read_exact(2)
+                    if not ext:
+                        break
+                    plen = struct.unpack("!H", ext)[0]
+                elif plen == 127:
+                    ext = self._ws_read_exact(8)
+                    if not ext:
+                        break
+                    plen = struct.unpack("!Q", ext)[0]
+                if plen > 262144:
+                    break
+                mask = self._ws_read_exact(4) if masked else None
+                if masked and not mask:
+                    break
+                data = self._ws_read_exact(plen) if plen else b""
+                if plen and data is None:
+                    break
+                if masked and data:
+                    m = np.frombuffer(mask, dtype=np.uint8)
+                    a = np.frombuffer(data, dtype=np.uint8)
+                    data = np.bitwise_xor(a, m[np.arange(len(a)) & 3]).tobytes()
+                if op == 0x8:
+                    break
+                if op == 0x9:
+                    self._ws_send(0xA, data[:125])
+                    continue
+                pk = -90.0
+                if op == 0x1:
+                    try:
+                        msg = json.loads(data.decode("utf-8", "replace"))
+                        if "muted" in msg:
+                            muted = bool(msg["muted"])
+                        if "sr" in msg:
+                            sr = int(msg["sr"] or micfx.RATE)
+                        pk = mic.push_phone_audio(b"", sr=sr, ip=ip, ua=ua, muted=muted)
+                    except Exception:
+                        pass
+                elif op == 0x2 and len(data) >= 4:
+                    sr = struct.unpack_from("<I", data, 0)[0] or micfx.RATE
+                    pcm = data[4:]
+                    pk = mic.push_phone_audio(pcm, sr=sr, ip=ip, ua=ua, muted=muted)
+                now = time.monotonic()
+                if now - last_reply >= 0.2:
+                    last_reply = now
+                    st = mic.status()
+                    reply = json.dumps({
+                        "ok": True, "pk": round(float(pk), 1),
+                        "micOn": bool(st["on"]),
+                        "using": bool(mic.s["input"] == micfx.PHONE_INPUT),
+                    }).encode("utf-8")
+                    self._ws_send(0x1, reply)
+        except Exception:
+            pass
+        finally:
+            log.info("Phone Mic WebSocket closed (%s)", ip)
 
     def stream_frame(self, q):
         """The next picture of a camera key's stream (see stream.py). Asked for by key, so the address stays out of URLs."""
@@ -1238,6 +1360,21 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 log.warning("ocr [%s] failed: %s", self.client_address[0], e)
                 return self.send(200, {"ok": False, "error": str(e)})
+        if ep == "phonemic/push" and method == "POST":
+            n = int(self.headers.get("Content-Length", "0") or "0")
+            if n > 262144:
+                return self.err(413, "Audio chunk too large")
+            raw = self.rfile.read(n) if n > 0 else b""
+            self.got_body = True
+            sr = int(self.headers.get("X-Sample-Rate") or q.get("sr", [str(micfx.RATE)])[0] or micfx.RATE)
+            muted = (self.headers.get("X-Muted") == "1") or (q.get("muted", ["0"])[0] == "1")
+            pk = mic.push_phone_audio(raw, sr=sr, ip=self.client_address[0],
+                                      ua=(self.headers.get("User-Agent") or "")[:200], muted=muted)
+            st = mic.status()
+            return self.send(200, {"ok": True, "pk": round(float(pk), 1), "micOn": bool(st["on"]),
+                                   "using": bool(mic.s["input"] == micfx.PHONE_INPUT)})
+        if ep == "phonemic/status" and method == "GET":
+            return self.send(200, dict(phonemic_info(), ok=True))
         if ep == "stream/frame" and method == "GET":
             return self.stream_frame(q)
         if ep == "aida" and method == "GET":
@@ -1586,7 +1723,7 @@ def _vb():
     return VB
 
 
-SETUP_PARTS = ("tablet", "mic", "mixer", "deck", "ha", "birthday")  # the wizard steps that can be left out (PARTS in setup.js)
+SETUP_PARTS = ("tablet", "mic", "phonemic", "mixer", "deck", "ha", "birthday")  # the wizard steps that can be left out (PARTS in setup.js)
 _skip_lock = threading.Lock()
 
 
@@ -1611,8 +1748,10 @@ def setup_info():
     dev = mic.devices() if micfx.HAVE else {}
     st = mic.status()
     # set up elsewhere since (the mixer, the deck's Settings): no longer left out
-    have = [p for p, on in (("mic", micfx.HAVE and mic.s["enabled"]), ("ha", ha.ready()),
-                              ("birthday", config.get("birthdays") or (config.get("days") or {}).get("on"))) if on]
+    have = [p for p, on in (("mic", micfx.HAVE and mic.s["enabled"]),
+                            ("phonemic", micfx.HAVE and mic.s["input"] == micfx.PHONE_INPUT and mic.s["enabled"]),
+                            ("ha", ha.ready()),
+                            ("birthday", config.get("birthdays") or (config.get("days") or {}).get("on"))) if on]
     return {"setupSkipped": _setup_skipped(clear=have), "setupDone": bool(settings.get("setupDone")), "setupStep": settings.get("setupStep") or "",
             "setupResume": bool(settings.get("setupResume")), "firstRun": FIRST_RUN, "port": port, "addresses": addrs,
             "startup": startup.is_on(), "frozen": paths.FROZEN, "dataDir": DATA,
@@ -1624,7 +1763,59 @@ def setup_info():
                     "enabled": bool(mic.s["enabled"]) if micfx.HAVE else False,
                     "output": mic.s["output"] if micfx.HAVE else "", "input": mic.s["input"] if micfx.HAVE else "",
                     "on": st["on"], "error": st["error"], "using": st["output"]},
-            "vb": _vb().state if micfx.HAVE else {"state": "idle", "msg": ""}}
+            "vb": _vb().state if micfx.HAVE else {"state": "idle", "msg": ""},
+            "phonemic": phonemic_info()}
+
+
+_https_lock = threading.Lock()
+_https_srv = None
+_https_err = ""
+
+
+def https_port():
+    return int(settings["port"]) + 1
+
+
+def ensure_https():
+    """Start the local HTTPS mirror (port + 1) used by Phone/Tablet Mic (browsers require HTTPS for getUserMedia)."""
+    global _https_srv, _https_err
+    with _https_lock:
+        if _https_srv is not None:
+            return True
+        import netinfo
+        try:
+            cert, key = netinfo.ensure_tls_cert(DATA)
+            srv = ThreadingHTTPServer((settings["bind"], https_port()), Handler)
+            srv.daemon_threads = True
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(cert, key)
+            srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+            threading.Thread(target=srv.serve_forever, name="tapdeck-https", daemon=True).start()
+            _https_srv = srv
+            _https_err = ""
+            log.info("TapDeck HTTPS (Phone Mic) listening on %s:%d", settings["bind"], https_port())
+            return True
+        except Exception as e:
+            _https_err = str(e)
+            log.warning("TapDeck HTTPS failed to start: %s", e)
+            return False
+
+
+def phonemic_info():
+    import netinfo
+    hp = https_port()
+    addrs = [{"name": n, "ip": ip, "url": "https://%s:%d/phonemic.html" % (ip, hp)} for n, ip in netinfo.addresses()]
+    st = mic.status() if micfx.HAVE else {"on": False, "output": "", "error": ""}
+    ps = mic.phone_status() if micfx.HAVE else {"connected": False, "using": False, "ip": "", "ua": "", "muted": False, "pk": -90.0}
+    return {
+        "httpsPort": hp,
+        "httpsOn": _https_srv is not None,
+        "httpsError": _https_err,
+        "urls": addrs,
+        "micOn": bool(st["on"]),
+        "usingPhone": bool(micfx.HAVE and mic.s["input"] == micfx.PHONE_INPUT),
+        "phone": ps,
+    }
 
 
 def _api_setup(self, method, ep, q):
@@ -1646,18 +1837,45 @@ def _api_setup(self, method, ep, q):
     if ep == "setup/firewall" and method == "GET":
         import netinfo
         fresh = q.get("fresh", [""])[0] == "1"
-        return self.send(200, {"ok": True, "firewall": netinfo.firewall_status(settings["port"], fresh=fresh), "local": self.is_local()})
+        extra = https_port() if (_https_srv is not None or settings.get("phoneMicHttps") or q.get("https", [""])[0] == "1") else 0
+        return self.send(200, {"ok": True, "firewall": netinfo.firewall_status(settings["port"], fresh=fresh, extra_port=extra), "local": self.is_local()})
     if ep == "setup/firewall" and method == "POST":
         if not self.is_local():
             return self.err(403, "Firewall setup can only be run from this PC")
         import netinfo
         try:
-            fw = netinfo.allow_firewall(settings["port"])
-            log.info("Windows Firewall rule added for TCP %d", int(settings["port"]))
+            fw = netinfo.allow_firewall(settings["port"], extra_port=https_port())
+            log.info("Windows Firewall rule added for TCP %d & %d", int(settings["port"]), https_port())
             return self.send(200, {"ok": True, "firewall": fw, "msg": "Windows Firewall now allows TapDeck"})
         except Exception as e:
             log.warning("Windows Firewall setup failed: %s", e)
             return self.send(200, {"ok": False, "error": str(e)})
+    if ep == "setup/phonemic" and method == "GET":
+        return self.send(200, dict(phonemic_info(), ok=True, setup=setup_info()))
+    if ep == "setup/phonemic/enable" and method == "POST":
+        b = self.body()
+        settings["phoneMicHttps"] = True
+        save_json(SETTINGS_PATH, settings, backup=True)
+        ok_tls = ensure_https()
+        if not ok_tls:
+            return self.send(200, {"ok": False, "error": _https_err or "Could not start local HTTPS server", "phonemic": phonemic_info()})
+        mic_err = ""
+        if micfx.HAVE and b.get("selectInput", True):
+            patch = {"input": micfx.PHONE_INPUT}
+            if b.get("enableMic", True):
+                dev = mic.devices()
+                if mic.s["output"] or mic._auto_out(dev.get("outputs", [])):
+                    patch["enabled"] = True
+            mic.update(patch)
+            if patch.get("enabled"):
+                if not mic.wait_started():
+                    mic_err = mic.err or ""
+        _setup_skipped(clear=["phonemic"])
+        return self.send(200, {"ok": True, "phonemic": phonemic_info(), "setup": setup_info(), "micError": mic_err})
+    if ep == "setup/phonemic/disable" and method == "POST":
+        if micfx.HAVE and mic.s["input"] == micfx.PHONE_INPUT:
+            mic.update({"input": ""})
+        return self.send(200, {"ok": True, "phonemic": phonemic_info(), "setup": setup_info()})
     if ep == "setup/vbcable" and method == "POST":
         if not micfx.HAVE:
             return self.send(200, {"ok": False, "error": micfx.WHY})
@@ -1984,6 +2202,8 @@ def make_server():
         except Exception as e:
             log.warning("Pending VB-CABLE setup failed on startup: %s", e)
     mic.run()
+    if settings.get("phoneMicHttps") or (micfx.HAVE and mic.s.get("input") == micfx.PHONE_INPUT):
+        ensure_https()
     return srv
 
 
