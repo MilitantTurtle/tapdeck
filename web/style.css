@@ -297,9 +297,19 @@ input[type=range] { width: 100%; }
   border: 1px solid rgba(255,255,255,.28); border-radius: 12px; padding: 10px 18px; margin-right: 12px; cursor: pointer; }
 #cam .cbar span { font-size: 16px; font-weight: 600; text-shadow: 0 1px 4px #000; }
 #cam .cbar { right: 14px; }
-#cam .cbar .cname { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cam .cbar .cname { flex: 1 1 0; min-width: 0; margin-right: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #cam .cbar button { flex: none; }
 #cam .cbar .crec { margin-right: 0; display: flex; align-items: center; }
+#cam .cbar .csize { margin-right: 10px; }
+#cam .csizes { position: absolute; right: 14px; top: 70px; width: 230px; padding: 6px; border-radius: 14px; background: rgba(20,26,32,.92);
+  border: 1px solid rgba(255,255,255,.28); }
+.standalone #cam .csizes { top: 84px; }
+#cam .csizes.hidden { display: none; }
+#cam .csizes button { display: block; width: 100%; font: inherit; color: #fff; text-align: left; background: none; border: 0; border-radius: 10px;
+  padding: 10px 12px; cursor: pointer; -webkit-appearance: none; }
+#cam .csizes button.on { background: rgba(255,255,255,.18); }
+#cam .csizes b { display: block; font-size: 16px; font-weight: 600; }
+#cam .csizes span { display: block; font-size: 13px; opacity: .75; }
 #cam .crec i { width: 13px; height: 13px; border-radius: 50%; background: #ff4d4d; margin-right: 9px; }
 #cam .crec.on { background: rgba(176,28,28,.85); }
 #cam .crec.on i { border-radius: 2px; background: #fff; }

@@ -196,6 +196,8 @@ you talk, and never loads the model by itself.
 Long-press a key > *Camera (RTSP stream)* and paste the camera's `rtsp://` address. Tapping the key shows the camera
 full screen on the phone/tablet, without sound; *Back* returns to the deck. Browsers can't play RTSP, so ffmpeg on the PC turns
 it into pictures, once per camera however many devices watch, and stops a few seconds after the last one closes it.
+*Size* sets how big a picture that phone/tablet or PC gets, up to all the camera sends; each one remembers its own. Bigger
+pictures need better Wi-Fi.
 *Record* saves the camera's own picture and sound, not the converted one, to `Videos\TapDeck` on the PC, or the folder you
 set on the key. It starts with the 30 seconds before you tapped it: while someone watches, the PC keeps those in memory
 (never on disk). It uses the connection you're already watching over, and carries on when you close the camera, until you tap *Stop* (or for two hours). If the camera can pan and tilt over ONVIF, using the login in its

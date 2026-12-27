@@ -27,7 +27,7 @@ IDLE_S = 8        # stop converting this long after the last request
 STALL_S = 15      # no picture for this long: the connection is dead (also covers a slow first connect)
 FPS = 15          # at most this many pictures a second
 BUFFER = 9        # pictures held back (0.6 s): Wi-Fi cameras send in bursts, and this evens them out
-SIZES = {"standard": 1280, "small": 854}
+SIZES = {"small": 854, "standard": 1280, "large": 1920, "max": 2560}  # never more than the camera sends
 MAX_BUF = 16 * 1024 * 1024
 PRE_S = 30        # a recording starts this long before Record was pressed
 PRE_MAX = 96 * 1024 * 1024  # but never keep more than this in memory
@@ -133,12 +133,14 @@ class Source:
 
     def _start(self):
         # TCP: pictures over UDP smear when packets get lost on Wi-Fi. Times by the PC's clock: some cameras put
-        # uneven times on evenly sent pictures
+        # uneven times on evenly sent pictures. Leave ffmpeg its normal look at the stream first: with
+        # -analyzeduration 0 it often put the sound hours away from the picture
         self.proc = subprocess.Popen(
             [ffmpeg(), "-hide_banner", "-loglevel", "level+warning", "-nostdin", "-rtsp_transport", "tcp", "-timeout", "10000000",
-             "-analyzeduration", "0", "-probesize", "100000", "-fflags", "nobuffer", "-use_wallclock_as_timestamps", "1", "-i", self.url, "-map", "0:v:0", "-map", "0:a:0?"]
+             "-fflags", "nobuffer", "-use_wallclock_as_timestamps", "1", "-i", self.url, "-map", "0:v:0", "-map", "0:a:0?"]
             + (["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-g", "60", "-fps_mode", "passthrough"] if self.convert else ["-c:v", "copy"])
             + ["-c:a", "aac", "-b:a", "64k", "-af", "aresample=async=1000", "-f", "mpegts", "-muxdelay", "0", "-muxpreload", "0",
+               "-max_interleave_delta", "300000",  # don't hold the picture back for up to 10 s when there's no sound yet
                "-omit_video_pes_length", "0", "-flush_packets", "1", "-"],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=CREATE_NO_WINDOW)
         self.errt = threading.Thread(target=self._errors, args=(self.proc,), daemon=True)
@@ -286,7 +288,7 @@ class Stream:
         # of some cameras' and froze for 0.4 s every second
         self.proc = subprocess.Popen(
             [ffmpeg(), "-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-flags", "low_delay",
-             "-analyzeduration", "500000", "-f", "mpegts", "-i", "pipe:0", "-map", "0:v:0", "-an",
+             "-analyzeduration", "100000", "-f", "mpegts", "-i", "pipe:0", "-map", "0:v:0", "-an",
              "-vf", "scale='min(%d,iw)':-2" % width, "-fps_mode", "passthrough", "-c:v", "mjpeg", "-q:v", "5",
              "-f", "image2pipe", "-flush_packets", "1", "-"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=CREATE_NO_WINDOW)
@@ -524,9 +526,9 @@ def _source(action):
     return s
 
 
-def get(action):
-    """The running Stream for a key's action, started if needed."""
-    width = SIZES.get(action.get("size"), SIZES["standard"])
+def get(action, size=""):
+    """The running Stream for a key's action, started if needed. size: what this device picked, else the key's."""
+    width = SIZES.get(size) or SIZES.get(action.get("size"), SIZES["standard"])
     with _lock:
         src = _source(action)
         s = _streams.get((src.url, width))

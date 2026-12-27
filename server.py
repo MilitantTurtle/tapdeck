@@ -1103,7 +1103,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.err(404, "That camera key isn't on the deck any more")
         a = b["action"]
         try:
-            got = stream.get(a).next(int(q.get("after", ["0"])[0]), 5)
+            got = stream.get(a, q.get("size", [""])[0]).next(int(q.get("after", ["0"])[0]), 5)
         except Exception as e:
             msg = stream.clean(str(e), str(a.get("url") or ""))
             log.warning("stream for key %s: %s", key[:40], msg)

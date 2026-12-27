@@ -1269,10 +1269,10 @@
         var recIn = h('input', { type: 'text', value: a.folder || '', placeholder: 'Videos\\TapDeck, or a folder: D:\\Recordings', autocapitalize: 'off', autocorrect: 'off',
           oninput: function () { a.folder = recIn.value.trim().replace(/^"|"$/g, ''); if (!a.folder) delete a.folder; } });
         add(actionBox, [row('Address', sIn),
-          row('Picture', select([['standard', 'Standard (1280 wide)'], ['small', 'Smaller (smoother on old tablets)']], a.size || 'standard', function (v) { a.size = v; })),
+          row('Picture', select([['small', 'Smaller (smoother on old tablets)'], ['standard', 'Standard (1280 wide)'], ['large', 'Large (1920 wide)'], ['max', 'Largest (all the camera sends)']], a.size || 'standard', function (v) { a.size = v; })),
           row('Save recordings to', recIn),
           row('Left and right arrows', select([['', 'Normal'], ['swap', 'Swapped (if the camera turns the wrong way)']], a.swapX ? 'swap' : '', function (v) { if (v) a.swapX = true; else delete a.swapX; })),
-          h('div', { class: 'note', text: 'Shows the stream full screen on this tablet, without sound. The PC converts it, only while someone is watching, so it needs the PC on. The first time, Windows may ask on the PC to let ffmpeg through the firewall.' })]);
+          h('div', { class: 'note', text: 'Shows the stream full screen on this tablet, without sound. The picture size here is where every device starts; the Size button on the camera screen changes it for just that device. The PC converts it, only while someone is watching, so it needs the PC on. The first time, Windows may ask on the PC to let ffmpeg through the firewall.' })]);
       } else if (a.type === 'screensaver') {
         add(actionBox, [
           row('Starts with', select([
@@ -3255,10 +3255,31 @@
     var recT = h('span', { class: 'crt', translate: 'no' }), recL = h('span', { text: 'Record' }), recBusy = false;
     var recB = h('button', { class: 'crec', onclick: record }, h('i'), recL, recT);
     var pad = h('div', { class: 'cpad hidden' });
+    // each tablet or PC keeps its own picture size, for all cameras; until it picks one, the key's
+    var SIZES = [['small', 'Small', 'for old tablets'], ['standard', 'Normal', '1280 wide'], ['large', 'Large', '1920 wide'], ['max', 'Largest', 'all the camera sends']];
+    var size = '';
+    try { size = localStorage.getItem('td-cam-size') || ''; } catch (e) { /* private mode */ }
+    if (!SIZES.some(function (o) { return o[0] === size; })) size = SIZES.some(function (o) { return o[0] === b.action.size; }) ? b.action.size : 'standard';
+    var sizes = h('div', { class: 'csizes hidden' });
+    var sizeB = h('button', { class: 'csize', text: 'Size', onclick: function () { drawSizes(); sizes.className = 'csizes' + (sizes.className === 'csizes' ? ' hidden' : ''); } });
     [['up', '▲', 'Move the camera up'], ['left', '◀', 'Move the camera left'], ['right', '▶', 'Move the camera right'], ['down', '▼', 'Move the camera down']].forEach(function (w) {
       add(pad, h('button', { class: 'c' + w[0], text: w[1] + '\uFE0E', 'aria-label': w[2], onclick: function () { move(w[0]); } }));
     });
-    add(camEl, [img, msg, h('div', { class: 'cbar' }, h('button', { text: '← Back', onclick: closeCam }), h('span', { class: 'cname', translate: 'no', text: b.label || '' }), recB), pad]);
+    add(camEl, [img, msg, h('div', { class: 'cbar' }, h('button', { text: '← Back', onclick: closeCam }), h('span', { class: 'cname', translate: 'no', text: b.label || '' }), sizeB, recB), pad, sizes]);
+    function drawSizes() {
+      sizes.innerHTML = '';
+      SIZES.forEach(function (o) {
+        add(sizes, h('button', { class: o[0] === size ? 'on' : '', onclick: function () { pick(o[0]); } }, h('b', { text: o[1] }), h('span', { text: o[2] })));
+      });
+    }
+    function pick(s) {
+      sizes.className = 'csizes hidden';
+      if (s === size) return;
+      size = s;
+      try { localStorage.setItem('td-cam-size', s); } catch (e) { /* private mode: until the camera is closed */ }
+      me.seq = 0;
+      if (me.x && me.x.readyState !== 4) { me.x.abort(); later(0); } // else the picture being shown asks for the next one
+    }
     var recAt = 0; // when the recording started by this device's clock, 0 = not recording
     function showRec() {
       var on = !!recAt, s = on ? Math.max(0, Math.floor((Date.now() - recAt) / 1000)) : 0;
@@ -3313,7 +3334,7 @@
       if (cam !== me) return;
       if (document.hidden) { later(500); return; }
       var x = me.x = new XMLHttpRequest();
-      x.open('GET', '/api/stream/frame?key=' + encodeURIComponent(b.id) + '&after=' + me.seq);
+      x.open('GET', '/api/stream/frame?key=' + encodeURIComponent(b.id) + '&after=' + me.seq + '&size=' + size);
       x.responseType = 'blob';
       x.timeout = 12000;
       x.onload = function () {
