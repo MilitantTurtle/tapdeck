@@ -21,7 +21,7 @@ a = Analysis(
     binaries=wv_bins,
     datas=[(os.path.join(ROOT, "web"), "web"), (FFMPEG, "bin")] + wv_datas +
     copy_metadata("pedalboard"),  # with its licence (GPL-3.0, like TapDeck)
-    hiddenimports=["server", "layoutmerge", "stream", "micfx", "denoise_ai", "voiceshift", "soundpack", "plugins", "pluginhost", "pedalboard", "pedalboard_native", "discordcache", "vbcable", "updater", "nettls", "truststore", "netinfo", "startup", "appicons", "stats",
+    hiddenimports=["server", "layoutmerge", "stream", "onvif", "micfx", "denoise_ai", "voiceshift", "soundpack", "plugins", "pluginhost", "pedalboard", "pedalboard_native", "discordcache", "vbcable", "updater", "nettls", "truststore", "netinfo", "startup", "appicons", "stats",
                    "winactions", "defaults", "paths", "version", "launcher", "dictate", "dictate_worker", "qrcode.image.svg", "scipy.signal",
                    "pycaw.pycaw", "comtypes.stream", "yt_dlp", "yt_dlp.extractor.youtube",
                    "yt_dlp.downloader.http", "yt_dlp.downloader.fragment", "yt_dlp.downloader.hls",

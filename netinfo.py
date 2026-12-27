@@ -1,5 +1,6 @@
 """Addresses a tablet can reach this PC on (for the tray menu and the setup wizard), plus Windows Firewall helpers."""
 import ctypes
+import ipaddress
 import json
 import os
 import re
@@ -44,111 +45,95 @@ def addresses():
 
 
 # ---------------------------------------------------------------- Windows Defender Firewall helpers
+# Rules are read through the firewall's COM interface: Get-NetFirewallRule needs administrator rights on some PCs.
+# Store apps' and services' own rules don't apply to TapDeck, so they're left out.
 _FW_CHECK_PS = r"""
-$ErrorActionPreference = 'SilentlyContinue'
-$port  = [string]$env:TD_FW_PORT
-$port2 = [string]$env:TD_FW_PORT2
-$exe   = [string]$env:TD_FW_EXE
-$profs = @(Get-NetConnectionProfile | Select-Object -ExpandProperty NetworkCategory)
-$hasPublic = ($profs -contains 'Public')
-
-$rules = @(Get-NetFirewallRule -Direction Inbound -Enabled True)
-$ok = $false
-$ok2 = (-not $port2)
-$blocked = $false
-$ruleName = ''
-$coversPublic = $false
-$coversPublic2 = (-not $port2)
-
-function PortMatches($lp, $want) {
-    if (-not $want) { return $false }
-    if ($lp -contains $want -or $lp -eq $want) { return $true }
-    foreach ($item in @($lp)) {
-        if ($item -match '^(\d+)-(\d+)$') {
-            $w = [int]$want
-            if ($w -ge [int]$Matches[1] -and $w -le [int]$Matches[2]) { return $true }
-        }
-    }
-    return $false
+$ErrorActionPreference = 'Stop'
+$exe = [string]$env:TD_FW_EXE
+$fw = New-Object -ComObject HNetCfg.FwPolicy2
+$profiles = @{}
+foreach ($p in 1, 2, 4) {
+    $profiles["$p"] = @{ on = [bool]$fw.FirewallEnabled($p); in = [int]$fw.DefaultInboundAction($p); out = [int]$fw.DefaultOutboundAction($p) }
 }
-
-# 1. Check inbound rules by TCP port
-$pfilters = @(Get-NetFirewallPortFilter | Where-Object { $_.Protocol -eq 'TCP' })
-$pById = @{}
-$p2ById = @{}
-foreach ($pf in $pfilters) {
-    if (PortMatches $pf.LocalPort $port)  { $pById[$pf.InstanceID] = $true }
-    if ($port2 -and (PortMatches $pf.LocalPort $port2)) { $p2ById[$pf.InstanceID] = $true }
+$rules = foreach ($r in $fw.Rules) {
+    if (-not $r.Enabled -or ($r.Protocol -ne 6 -and $r.Protocol -ne 256)) { continue }
+    $app = [string]$r.ApplicationName
+    if ($app -and [Environment]::ExpandEnvironmentVariables($app) -ine $exe) { continue }
+    if ($r.serviceName -or $r.LocalAppPackageId) { continue }
+    @{ name = [string]$r.Name; dir = [int]$r.Direction; allow = ($r.Action -eq 1); profiles = [int64]$r.Profiles; app = [bool]$app
+       lports = [string]$r.LocalPorts; rports = [string]$r.RemotePorts; laddr = [string]$r.LocalAddresses; raddr = [string]$r.RemoteAddresses }
 }
-foreach ($r in $rules) {
-    $m1 = $pById.ContainsKey($r.InstanceID)
-    $m2 = $port2 -and $p2ById.ContainsKey($r.InstanceID)
-    if ($m1 -or $m2) {
-        $pr = [string]$r.Profile
-        if ($r.Action -eq 'Block') {
-            $blocked = $true
-        } elseif ($r.Action -eq 'Allow') {
-            if ($m1) {
-                $ok = $true
-                if (-not $ruleName) { $ruleName = $r.DisplayName }
-                if ($pr -match 'Any|Public') { $coversPublic = $true }
-            }
-            if ($m2) {
-                $ok2 = $true
-                if ($pr -match 'Any|Public') { $coversPublic2 = $true }
-            }
-        }
-    }
-}
-
-# 2. Check inbound rules matching our executable (e.g. Windows Security Alert app rule, TCP/Any only)
-if ($exe) {
-    $tcpIds = @{}
-    $tcp2Ids = @{}
-    foreach ($pf in @(Get-NetFirewallPortFilter | Where-Object { $_.Protocol -in @('TCP','Any') })) {
-        if ($pf.LocalPort -eq 'Any' -or (PortMatches $pf.LocalPort $port)) { $tcpIds[$pf.InstanceID] = $true }
-        if ($port2 -and ($pf.LocalPort -eq 'Any' -or (PortMatches $pf.LocalPort $port2))) { $tcp2Ids[$pf.InstanceID] = $true }
-    }
-    $af = @(Get-NetFirewallApplicationFilter | Where-Object { $_.Program -and ($_.Program -ieq $exe) })
-    $aById = @{}
-    foreach ($a in $af) { $aById[$a.InstanceID] = $true }
-    foreach ($r in $rules) {
-        $e1 = $aById.ContainsKey($r.InstanceID) -and $tcpIds.ContainsKey($r.InstanceID)
-        $e2 = $port2 -and $aById.ContainsKey($r.InstanceID) -and $tcp2Ids.ContainsKey($r.InstanceID)
-        if ($e1 -or $e2) {
-            $pr = [string]$r.Profile
-            if ($r.Action -eq 'Block') {
-                $blocked = $true
-            } elseif ($r.Action -eq 'Allow') {
-                if ($e1) {
-                    $ok = $true
-                    if (-not $ruleName) { $ruleName = $r.DisplayName }
-                    if ($pr -match 'Any|Public') { $coversPublic = $true }
-                }
-                if ($e2) {
-                    $ok2 = $true
-                    if ($pr -match 'Any|Public') { $coversPublic2 = $true }
-                }
-            }
-        }
-    }
-}
-
-$publicWarn = ($hasPublic -and ((-not $coversPublic) -or (-not $coversPublic2)))
-if ($blocked -or $publicWarn -or (-not $ok2)) { $ok = $false }
+$nets = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { @{ name = [string]$_.InterfaceAlias; cat = [int]$_.NetworkCategory } })
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-@{
-    checked = $true
-    ok = $ok
-    blocked = $blocked
-    publicNet = $publicWarn
-    ruleName = $ruleName
-} | ConvertTo-Json -Compress
+@{ current = [int]$fw.CurrentProfileTypes; profiles = $profiles; nets = $nets; rules = @($rules) } | ConvertTo-Json -Compress -Depth 4
 """
 
 
+def _fw_port(spec, port):
+    """Whether a rule's port list ("*", "8686,8687", "8000-9000") has this port."""
+    for part in (spec or "*").split(","):
+        lo, _, hi = part.strip().partition("-")
+        if lo == "*" or lo.isdigit() and int(lo) <= port <= int(hi if hi.isdigit() else lo):
+            return True
+    return False
+
+
+def _fw_addr(spec, ip):
+    """Whether a rule's address list has this address. For remote addresses this PC's own address stands in for a
+    device on the same network."""
+    me = ipaddress.ip_address(ip)
+    for part in (spec or "*").split(","):
+        part = part.strip()
+        if part == "*" or part.lower() == "localsubnet":
+            return True
+        try:
+            lo, dash, hi = part.partition("-")
+            if dash:
+                if ipaddress.ip_address(lo) <= me <= ipaddress.ip_address(hi):
+                    return True
+            elif me in ipaddress.ip_network(part, strict=False):
+                return True
+        except (ValueError, TypeError):  # DNS, WINS, an IPv6 range and so on
+            pass
+    return False
+
+
+def _fw_judge(d, ports, adapter, ip):
+    """What the dumped firewall rules mean for a tablet on this adapter's network, and for TapDeck connecting out."""
+    current = d.get("current") or 0
+    prof = next(({0: 4, 1: 2, 2: 1}.get(n["cat"], 0) for n in d.get("nets") or [] if n["name"] == adapter), 0) or current
+    bits = [b for b in (1, 2, 4) if prof & b]
+    rules = d.get("rules") or []
+    conf = {b: d["profiles"][str(b)] for b in (1, 2, 4)}
+    ok, blocked, name = True, False, ""
+    for port in ports:
+        mine = [r for r in rules if r["dir"] == 1 and _fw_port(r["lports"], port) and _fw_port(r["rports"], 0)
+                and _fw_addr(r["laddr"], ip) and _fw_addr(r["raddr"], ip)]
+        for b in bits:
+            if not conf[b]["on"]:
+                continue
+            if any(not r["allow"] and r["profiles"] & b for r in mine):
+                ok, blocked = False, True
+                continue
+            hit = next((r for r in mine if r["allow"] and r["profiles"] & b), None)
+            if hit:
+                name = name or hit["name"]
+            elif conf[b]["in"] != 1:
+                ok = False
+    # most PCs let every program connect out; where that's blocked, Home Assistant keys, cameras and updates need a rule
+    out = [r for r in rules if r["dir"] == 2 and _fw_port(r["lports"], 0) and _fw_port(r["rports"], 0)
+           and _fw_addr(r["laddr"], ip) and (r["raddr"] or "*") == "*"]
+    out_blocked = any(
+        conf[b]["on"] and (any(not r["allow"] and r["profiles"] & b for r in out) or
+                           conf[b]["out"] != 1 and not any(r["allow"] and r["profiles"] & b for r in out))
+        for b in (1, 2, 4) if (current or prof) & b)
+    return {"checked": True, "ok": ok and not out_blocked, "blocked": blocked, "outBlocked": out_blocked,
+            "publicNet": not ok and not blocked and prof == 4, "ruleName": name}
+
+
 def firewall_status(port=8686, fresh=False, extra_port=0):
-    """Read-only check (no admin needed) of whether Windows Firewall allows inbound TCP on TapDeck's port(s)."""
+    """Read-only check (no admin needed) of whether Windows Firewall lets a tablet reach TapDeck's port(s), and lets
+    TapDeck connect out. A rule for another program (such as pythonw.exe, after TapDeck became TapDeck.exe) doesn't count."""
     port = int(port or 8686)
     extra_port = int(extra_port or 0)
     cache_key = (port, extra_port)
@@ -156,28 +141,31 @@ def firewall_status(port=8686, fresh=False, extra_port=0):
     if not fresh and _fw_cache["res"] is not None and _fw_cache["port"] == cache_key and now - _fw_cache["t"] < 15.0:
         return dict(_fw_cache["res"])
 
-    res = {"checked": False, "ok": False, "blocked": False, "publicNet": False, "ruleName": "", "port": port, "extraPort": extra_port}
+    res = {"checked": False, "ok": False, "blocked": False, "outBlocked": False, "publicNet": False, "ruleName": "",
+           "port": port, "extraPort": extra_port}
     if os.name != "nt":
         return res
-    env = dict(os.environ, TD_FW_PORT=str(port), TD_FW_PORT2=str(extra_port) if extra_port else "", TD_FW_EXE=os.path.abspath(sys.executable))
     try:
         r = subprocess.run(
             ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", _FW_CHECK_PS],
-            capture_output=True, creationflags=CREATE_NO_WINDOW, timeout=12, env=env, stdin=subprocess.DEVNULL
+            capture_output=True, creationflags=CREATE_NO_WINDOW, timeout=12, stdin=subprocess.DEVNULL,
+            env=dict(os.environ, TD_FW_EXE=_real_exe())
         )
-        if r.returncode == 0 and r.stdout:
-            data = json.loads(r.stdout.decode("utf-8", "replace").strip() or "{}")
-            res.update({
-                "checked": bool(data.get("checked", True)),
-                "ok": bool(data.get("ok")),
-                "blocked": bool(data.get("blocked")),
-                "publicNet": bool(data.get("publicNet")),
-                "ruleName": str(data.get("ruleName") or ""),
-            })
+        if r.returncode == 0 and r.stdout.strip():
+            adapter, ip = addresses()[0]
+            res.update(_fw_judge(json.loads(r.stdout.decode("utf-8", "replace")), [p for p in (port, extra_port) if p], adapter, ip))
     except Exception:
         pass
     _fw_cache.update(t=now, port=cache_key, res=dict(res))
     return res
+
+
+def _real_exe():
+    """The program Windows sees. In a .venv, python.exe and pythonw.exe only start the real one somewhere else."""
+    buf = ctypes.create_unicode_buffer(32768)
+    k32 = ctypes.WinDLL("kernel32")
+    k32.GetModuleFileNameW.argtypes = [wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
+    return buf.value if k32.GetModuleFileNameW(None, buf, len(buf)) else os.path.abspath(sys.executable)
 
 
 class _SHELLEXECUTEINFOW(ctypes.Structure):
@@ -188,39 +176,50 @@ class _SHELLEXECUTEINFOW(ctypes.Structure):
                 ("dwHotKey", wintypes.DWORD), ("hIcon", wintypes.HANDLE), ("hProcess", wintypes.HANDLE)]
 
 
-def allow_firewall(port=8686, extra_port=0):
-    """Prompt once with Windows UAC to add a LAN/VPN-scoped inbound firewall rule for TapDeck's port(s)."""
-    import paths
+def _fw_allow_ps(port, extra_port, programs):
+    """The script that adds the rules (run as administrator)."""
+    def q(p):
+        return "'%s'" % p.replace("'", "''")
 
+    exe = _real_exe()
+    ports = ",".join("'%d'" % p for p in dict.fromkeys((port, extra_port)) if p)
+    ps = (
+        "$ErrorActionPreference = 'Stop'; "
+        "foreach ($n in 'TapDeck', 'TapDeck (TCP *)') { "
+        "Get-NetFirewallRule -DisplayName $n -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue }; "
+        "New-NetFirewallRule -DisplayName 'TapDeck (TCP %d)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort @(%s) "
+        "-RemoteAddress @('LocalSubnet','10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','100.64.0.0/10') "
+        "-Profile Any -Description 'Allow TapDeck connections from local LAN and private VPNs only' | Out-Null; "
+    ) % (port, ports)
+    # Where programs may not connect out by default, let TapDeck (and ffmpeg, for cameras) do so
+    ps += (
+        "if (Get-NetFirewallProfile | Where-Object { $_.DefaultOutboundAction -eq 'Block' }) { "
+        "Get-NetFirewallRule -DisplayName 'TapDeck (outbound)' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; "
+        "foreach ($p in @(%s)) { New-NetFirewallRule -DisplayName 'TapDeck (outbound)' -Direction Outbound -Action Allow -Program $p "
+        "-Profile Any -Description 'Lets TapDeck reach Home Assistant, cameras and updates' | Out-Null } }; "
+    ) % ",".join(q(p) for p in [exe] + [os.path.abspath(p) for p in programs if p])
+    # Clear the blocks Windows adds when its own question is declined, for TapDeck.exe only (never generic pythonw.exe)
+    if os.path.basename(exe).lower() == "tapdeck.exe":
+        ps += (
+            "$names = (New-Object -ComObject HNetCfg.FwPolicy2).Rules | Where-Object { $_.Action -eq 0 -and $_.ApplicationName -ieq %s } | "
+            "ForEach-Object { $_.Name } | Select-Object -Unique; "
+            "foreach ($n in $names) { Get-NetFirewallRule -DisplayName ([WildcardPattern]::Escape($n)) -ErrorAction SilentlyContinue | "
+            "Where-Object { $_.Action -eq 'Block' -and ($_ | Get-NetFirewallApplicationFilter).Program -ieq %s } | "
+            "Remove-NetFirewallRule -ErrorAction SilentlyContinue }; "
+        ) % (q(exe), q(exe))
+    return ps + "exit 0"
+
+
+def allow_firewall(port=8686, extra_port=0, programs=()):
+    """Prompt once with Windows UAC to add a LAN/VPN-scoped inbound firewall rule for TapDeck's port(s), and where Windows
+    blocks programs from connecting out, a rule that lets TapDeck and these other programs do so."""
     port = int(port or 8686)
     extra_port = int(extra_port or (port + 1))
     if not (1 <= port <= 65535) or (extra_port and not (1 <= extra_port <= 65535)):
         raise ValueError("Invalid port")
     if os.name != "nt":
         raise RuntimeError("Windows Firewall rules are only supported on Windows")
-
-    rule_name = "TapDeck (TCP %d)" % port
-    ports_expr = "@('%d','%d')" % (port, extra_port) if extra_port and extra_port != port else "'%d'" % port
-    # Only clear accidental auto-block rules for the frozen TapDeck.exe (never generic pythonw.exe)
-    unblock_ps = ""
-    if paths.FROZEN and os.path.basename(sys.executable).lower() == "tapdeck.exe":
-        exe_esc = os.path.abspath(sys.executable).replace("'", "''")
-        unblock_ps = (
-            "$af = Get-NetFirewallApplicationFilter | Where-Object { $_.Program -ieq '%s' }; "
-            "foreach ($a in $af) { Get-NetFirewallRule -InstanceID $a.InstanceID -ErrorAction SilentlyContinue | "
-            "Where-Object { $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' } | Remove-NetFirewallRule -ErrorAction SilentlyContinue }; "
-        ) % exe_esc
-
-    ps = (
-        "$ErrorActionPreference = 'Stop'; "
-        "Get-NetFirewallRule -DisplayName 'TapDeck' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; "
-        "Get-NetFirewallRule -DisplayName 'TapDeck (TCP *)' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; "
-        "Get-NetFirewallRule -DisplayName '%s' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; "
-        "%s"
-        "New-NetFirewallRule -DisplayName '%s' -Direction Inbound -Action Allow -Protocol TCP -LocalPort %s "
-        "-RemoteAddress @('LocalSubnet','10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','100.64.0.0/10') "
-        "-Profile Any -Description 'Allow TapDeck connections from local LAN and private VPNs only' | Out-Null"
-    ) % (rule_name, unblock_ps, rule_name, ports_expr)
+    ps = _fw_allow_ps(port, extra_port, programs)
 
     shell32 = ctypes.WinDLL("shell32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -246,7 +245,7 @@ def allow_firewall(port=8686, extra_port=0):
         raise OSError(err, "Could not start the firewall prompt")
     exit_code = wintypes.DWORD(1)
     try:
-        kernel32.WaitForSingleObject(info.hProcess, 30000)
+        kernel32.WaitForSingleObject(info.hProcess, 40000)
         kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(exit_code))
     finally:
         kernel32.CloseHandle(info.hProcess)

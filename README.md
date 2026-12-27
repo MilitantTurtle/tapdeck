@@ -188,14 +188,18 @@ slows the deck and freeing it gives all its memory back. Text can't be typed int
 administrator, and some games ignore typed text.
 
 To decide yourself when the model is in memory, use separate keys: under *This key* in the same sheet pick
-*Loads the speech model*, *Unloads the speech model* or *Only listens*. A model loaded with the Load key stays until
-the Unload key (the idle timer doesn't apply); the listening key starts at once, stops when tapped again, types as
+*Loads and unloads the speech model* (or two keys, *Only loads* and *Only unloads*) and *Only listens*. A model loaded
+this way stays until you unload it (the idle timer doesn't apply); the listening key starts at once, stops when tapped again, types as
 you talk, and never loads the model by itself.
 
 ### Camera keys
 Long-press a key > *Camera (RTSP stream)* and paste the camera's `rtsp://` address. Tapping the key shows the camera
 full screen on the phone/tablet, without sound; *Back* returns to the deck. Browsers can't play RTSP, so ffmpeg on the PC turns
 it into pictures, once per camera however many devices watch, and stops a few seconds after the last one closes it.
+*Record* saves the camera's own picture and sound, not the converted one, to `Videos\TapDeck` on the PC, or the folder you
+set on the key. It starts with the 30 seconds before you tapped it: while someone watches, the PC keeps those in memory
+(never on disk). It uses the connection you're already watching over, and carries on when you close the camera, until you tap *Stop* (or for two hours). If the camera can pan and tilt over ONVIF, using the login in its
+address, arrows move it a step at a time (there's a setting on the key for cameras that turn the wrong way).
 Windows may ask once to let ffmpeg through the firewall. The address, with any login in it, is saved in
 `data/config.json` and any device on the `allow` list can read it.
 
@@ -222,6 +226,9 @@ the PC-off deck matches. Pictures uploaded as key icons live on the PC, so they 
 ## Running
 - `start.ps1` starts TapDeck with its tray icon; `start.ps1 -Restart` restarts it; `stop.ps1` stops it
   (or use the tray menu). `start.ps1 -NoTray` runs just the server, with no icon.
+- Run from source, TapDeck shows in Windows as `pythonw.exe`. `install.ps1 -Dest <folder> -OwnName` makes it
+  `TapDeck.exe` instead (Task Manager, volume mixer, microphone use). Firewall rules made for `pythonw.exe` don't
+  cover it, so allow it again if Windows asks.
 - To run it from another folder (keeping the clone as a working copy): `install.ps1 -Dest D:\Programs\TapDeck`
   copies the app there, sets up its Python environment and starts it. Add `-CopyData` the first time to
   bring your pages and settings along; run it again after `git pull` to update. The target's `data\` is
@@ -263,9 +270,12 @@ Restart TapDeck after editing it (tray > Restart). Your pages and keys are in `d
 save is kept as `config.json.bak`).
 
 ## Security
-Anyone who can reach the port can press any key, including *PowerShell command* keys, and there is
-no login. Keep it on a trusted network: leave the firewall rule limited to your local subnet and
-keep `allow` narrow.
+Anyone who can reach the port can press any key, including *PowerShell command* keys. Set an optional
+**Password** in deck Settings (no username needed): the server stores only a PBKDF2 hash and remembers
+unlocked devices via a signed `HttpOnly` cookie (with a token fallback for cross-origin Home Assistant
+frames), rate-limits wrong guesses, and lets you sign out all devices at any time. Requests from this PC
+itself (`localhost`) skip the password so the Launcher keeps working and you can never lock yourself out.
+Still keep it on a trusted network: leave the firewall rule limited to your local subnet and keep `allow` narrow.
 
 ## Files
 `tray.py` (tray icon; runs the server), `server.py` (HTTP server and API), `winactions.py` (audio, keys, windows, app list),

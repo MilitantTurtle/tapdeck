@@ -524,12 +524,13 @@ def main():
                         "Update Windows Firewall now so your phone or tablet can connect?"
                     ) % hp
                 if message_box(msg, flags=MB_YESNO | 0x30) == IDYES:
-                    netinfo.allow_firewall(p, extra_port=hp)
+                    netinfo.allow_firewall(p, extra_port=hp, programs=[server.micfx.MicEngine._ffmpeg()])
                     tray.notify("TapDeck", "Windows Firewall updated for ports %d & %d." % (p, hp))
             except Exception as e:
                 tray.notify("TapDeck", "Windows Firewall wasn't updated: %s" % e)
         threading.Thread(target=_check_switched_fw, name="fw-check", daemon=True).start()
     tray.run()
+    server.stream.shutdown()  # finish a camera recording's file
     import logging
     logging.shutdown()
     os._exit(0)

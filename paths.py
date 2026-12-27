@@ -24,5 +24,11 @@ def launch_command():
     """[program, args...] that starts the TapDeck tray app (for shortcuts and restarts)."""
     if FROZEN:
         return [sys.executable]
-    pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    return [pyw if os.path.exists(pyw) else sys.executable, os.path.join(APP, "tray.py")]
+    here = os.path.dirname(sys.executable)
+    for name in ("TapDeck.exe", "pythonw.exe"):  # TapDeck.exe: made by ownexe.py, so Windows shows TapDeck's name
+        exe = os.path.join(here, name)
+        if os.path.exists(exe):
+            break
+    else:
+        exe = sys.executable
+    return [exe, os.path.join(APP, "tray.py")]

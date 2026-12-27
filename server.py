@@ -33,6 +33,7 @@ import layoutmerge
 import micfx
 import paths
 import soundpack
+import onvif
 import stream
 import winactions as wa
 from defaults import DEFAULT_CONFIG, DEFAULT_SETTINGS
@@ -1001,6 +1002,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_phonemic_ws(self, q):
         """RFC 6455 binary WebSocket receiving mono int16 PCM from a phone/tablet browser."""
+        # Auth check (cookie, header, or ?token= for WebSocket)
         if not self.is_authed():
             qtok = (q.get("token", [""])[0] or "").strip()
             if not (qtok and _verify_token(qtok)):
@@ -1058,13 +1060,13 @@ class Handler(BaseHTTPRequestHandler):
                     m = np.frombuffer(mask, dtype=np.uint8)
                     a = np.frombuffer(data, dtype=np.uint8)
                     data = np.bitwise_xor(a, m[np.arange(len(a)) & 3]).tobytes()
-                if op == 0x8:
+                if op == 0x8:  # close
                     break
-                if op == 0x9:
+                if op == 0x9:  # ping
                     self._ws_send(0xA, data[:125])
                     continue
                 pk = -90.0
-                if op == 0x1:
+                if op == 0x1:  # text control JSON
                     try:
                         msg = json.loads(data.decode("utf-8", "replace"))
                         if "muted" in msg:
@@ -1074,7 +1076,7 @@ class Handler(BaseHTTPRequestHandler):
                         pk = mic.push_phone_audio(b"", sr=sr, ip=ip, ua=ua, muted=muted)
                     except Exception:
                         pass
-                elif op == 0x2 and len(data) >= 4:
+                elif op == 0x2 and len(data) >= 4:  # binary: <I sample_rate + int16 mono PCM
                     sr = struct.unpack_from("<I", data, 0)[0] or micfx.RATE
                     pcm = data[4:]
                     pk = mic.push_phone_audio(pcm, sr=sr, ip=ip, ua=ua, muted=muted)
@@ -1096,10 +1098,10 @@ class Handler(BaseHTTPRequestHandler):
     def stream_frame(self, q):
         """The next picture of a camera key's stream (see stream.py). Asked for by key, so the address stays out of URLs."""
         key = q.get("key", [""])[0]
-        a = next((b["action"] for p in config["pages"] for b in p["buttons"]
-                  if b and b.get("id") == key and (b.get("action") or {}).get("type") == "stream"), None)
-        if not a:
+        b = camera_key(key)
+        if not b:
             return self.err(404, "That camera key isn't on the deck any more")
+        a = b["action"]
         try:
             got = stream.get(a).next(int(q.get("after", ["0"])[0]), 5)
         except Exception as e:
@@ -1112,6 +1114,38 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, got[1], "image/jpeg", {"X-Seq": str(got[0])})
         except OSError:
             self.close_connection = True  # the tablet closed the camera mid-picture
+
+    def stream_control(self, method, ep, q):
+        """Recording and moving a camera key's camera. Like the pictures, asked for by key."""
+        b = self.body() if method == "POST" else {}
+        key = str(b.get("key") or q.get("key", [""])[0])
+        cam = camera_key(key)
+        if ep == "stream/record" and method == "POST" and not b.get("on"):  # works even if the key has gone
+            path = stream.record_stop(key)
+            return self.send(200, {"ok": True, "file": os.path.basename(path) if path else "",
+                                   "folder": os.path.dirname(path) if path else ""})
+        if not cam:
+            return self.err(404, "That camera key isn't on the deck any more")
+        url = str(cam["action"].get("url") or "").strip()
+        try:
+            if ep == "stream/info" and method == "GET":
+                secs, ended = stream.recording(key)
+                return self.send(200, {"ok": True, "rec": secs, "ended": ended,
+                                       "move": onvif.can_move(url) if q.get("move") else None})
+            if ep == "stream/record" and method == "POST":
+                rec = stream.record(key, cam["action"], str(cam.get("label") or ""))
+                return self.send(200, {"ok": True, "before": int(rec.before)})
+            if ep == "stream/move" and method == "POST":
+                way = str(b.get("way") or "")
+                if cam["action"].get("swapX"):  # some cameras take left for right
+                    way = {"left": "right", "right": "left"}.get(way, way)
+                onvif.move(url, way)
+                return self.send(200, {"ok": True})
+        except Exception as e:
+            msg = stream.clean(str(e), url)
+            log.warning("%s for key %s: %s", ep, key[:40], msg)
+            return self.send(200, {"ok": False, "error": msg})
+        return self.err(404, "Unknown API")
 
     def api(self, method, ep, q):
         global config_rev
@@ -1362,6 +1396,7 @@ class Handler(BaseHTTPRequestHandler):
                 log.warning("ocr [%s] failed: %s", self.client_address[0], e)
                 return self.send(200, {"ok": False, "error": str(e)})
         if ep == "phonemic/push" and method == "POST":
+            # HTTPS POST fallback when WebSocket on a self-signed cert is blocked (e.g. iOS 12 Safari)
             n = int(self.headers.get("Content-Length", "0") or "0")
             if n > 262144:
                 return self.err(413, "Audio chunk too large")
@@ -1378,6 +1413,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, dict(phonemic_info(), ok=True))
         if ep == "stream/frame" and method == "GET":
             return self.stream_frame(q)
+        if ep.startswith("stream/"):
+            return self.stream_control(method, ep, q)
         if ep == "aida" and method == "GET":
             r = stats.raw_aida()
             return self.send(200, {"source": r["source"], "items": [
@@ -1906,7 +1943,7 @@ def _api_setup(self, method, ep, q):
         try:
             main_p = int(settings["port"])
             hp = resolve_https_port()
-            fw = netinfo.allow_firewall(main_p, extra_port=hp)
+            fw = netinfo.allow_firewall(main_p, extra_port=hp, programs=[micfx.MicEngine._ffmpeg()])
             log.info("Windows Firewall rule added for TCP %d & %d", main_p, hp)
             return self.send(200, {"ok": True, "firewall": fw, "msg": "Windows Firewall now allows TapDeck"})
         except Exception as e:
@@ -2251,6 +2288,12 @@ def get_state(q):
         except Exception as e:
             out["haError"] = str(e)
     return out
+
+
+def camera_key(key):
+    """The deck key with this id if it shows a camera."""
+    return next((b for p in config["pages"] for b in p["buttons"]
+                 if b and b.get("id") == key and (b.get("action") or {}).get("type") == "stream"), None)
 
 
 def make_server(auto_port=False):

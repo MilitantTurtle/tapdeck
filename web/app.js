@@ -328,7 +328,7 @@
   function shareLayout() {
     if (!REMOTE_SHELL || MODE !== 'pc' || !cfg) return;
     var c = clone(cfg); // camera addresses can hold a login, and cameras need the PC anyway
-    c.pages.forEach(function (p) { p.buttons.forEach(function (b) { if (b && b.action && b.action.type === 'stream') delete b.action.url; }); });
+    c.pages.forEach(function (p) { p.buttons.forEach(function (b) { if (b && b.action && b.action.type === 'stream') { delete b.action.url; delete b.action.folder; } }); });
     toShell({ td: 'layout', cfg: c, blocklist: haBlock });
   }
   function busyEditing() {
@@ -536,6 +536,7 @@
       case 'tdmic': var tm = live.mic || {}; return tm.on ? 'On' : tm.enabled ? 'Not running' : 'Off';
       case 'dictate':
         var dc = live.dictate || {};
+        if (a.do === 'load' && a.both && !dc.unloading && (dc.model === 'ready' || dc.model === 'off')) return dc.model === 'ready' ? 'Tap to unload' : 'Tap to load';
         if (a.do === 'load') return dc.unloading ? 'Unloading…' : ({ ready: 'Loaded', loading: 'Loading…', off: 'Not loaded', error: 'Didn\'t load' })[dc.model] || '';
         if (a.do === 'unload') return dc.unloading ? 'Unloading…' : '';
         if (dc.state === 'recording') return 'Listening ' + Math.round(dc.secs || 0) + 's';
@@ -1265,8 +1266,12 @@
       } else if (a.type === 'stream') {
         var sIn = h('input', { type: 'url', value: a.url || '', placeholder: 'rtsp://user:password@camera/stream', autocapitalize: 'off', autocorrect: 'off',
           oninput: function () { a.url = sIn.value.trim(); } });
+        var recIn = h('input', { type: 'text', value: a.folder || '', placeholder: 'Videos\\TapDeck, or a folder: D:\\Recordings', autocapitalize: 'off', autocorrect: 'off',
+          oninput: function () { a.folder = recIn.value.trim().replace(/^"|"$/g, ''); if (!a.folder) delete a.folder; } });
         add(actionBox, [row('Address', sIn),
           row('Picture', select([['standard', 'Standard (1280 wide)'], ['small', 'Smaller (smoother on old tablets)']], a.size || 'standard', function (v) { a.size = v; })),
+          row('Save recordings to', recIn),
+          row('Left and right arrows', select([['', 'Normal'], ['swap', 'Swapped (if the camera turns the wrong way)']], a.swapX ? 'swap' : '', function (v) { if (v) a.swapX = true; else delete a.swapX; })),
           h('div', { class: 'note', text: 'Shows the stream full screen on this tablet, without sound. The PC converts it, only while someone is watching, so it needs the PC on. The first time, Windows may ask on the PC to let ffmpeg through the firewall.' })]);
       } else if (a.type === 'screensaver') {
         add(actionBox, [
@@ -1348,13 +1353,16 @@
       var ABOUT = {
         toggle: null,
         listen: 'Click into a text box on the PC, tap this key and talk. It only stops when you tap it again (or at the longest time). It doesn\'t load the speech model: press a Load key first.',
+        both: 'Loads the speech model, and unloads it when it\'s loaded. The key is lit while it\'s loaded, using the graphics card\'s memory. While you\'re dictating it does nothing, so no words are lost.',
         load: 'Loads the speech model so a Dictate key starts at once. It stays loaded, using the graphics card\'s memory, until you press an Unload key.',
         unload: 'Unloads the speech model and gives the graphics card its memory back. While you\'re dictating it does nothing, so no words are lost.'
       };
-      var LOOK = { toggle: ['Dictate', 'mic'], listen: ['Dictate', 'mic'], load: ['Load voice', 'download'], unload: ['Unload voice', 'x'] };
+      var LOOK = { toggle: ['Dictate', 'mic'], listen: ['Dictate', 'mic'], load: ['Load voice', 'download'], unload: ['Unload voice', 'x'], both: ['Voice typing', 'download'] };
       function setDo(v) {
-        var old = LOOK[a.do || 'toggle'], now = LOOK[v];
+        var old = LOOK[a.both ? 'both' : a.do || 'toggle'], now = LOOK[v];
+        delete a.both;
         if (v === 'toggle') delete a.do; else a.do = v;
+        if (v === 'both') { a.do = 'load'; a.both = true; }
         if (v === 'listen') { a.live = true; a.maxSec = 600; }
         // the label and icon follow, unless they were changed by hand
         if (!labelIn.value || labelIn.value === old[0]) { labelIn.value = now[0]; b.label = now[0]; }
@@ -1362,9 +1370,9 @@
         buildAction(); refreshPreview(); buildIcon();
       }
       add(actionBox, row('This key', select([['toggle', 'Dictates (loads by itself)'], ['listen', 'Only listens: tap to start, tap to stop'],
-        ['load', 'Loads the speech model'], ['unload', 'Unloads the speech model']], a.do || 'toggle', setDo)));
+        ['both', 'Loads and unloads the speech model'], ['load', 'Only loads the speech model'], ['unload', 'Only unloads the speech model']], a.both ? 'both' : a.do || 'toggle', setDo)));
       var speaks = a.do !== 'load' && a.do !== 'unload'; // the other two have no settings of their own
-      add(actionBox, [holder, h('div', { class: 'note', text: ABOUT[a.do] || 'Click into a text box on the PC, tap this key and talk. Tap again when you\'re done (or just stop talking) and the words are typed where the cursor is. It listens with the PC\'s mic and runs Whisper on the PC itself: nothing goes online. "As I talk" types words a second or two behind you, but they can\'t be corrected once typed, so it\'s a little less accurate.' })]);
+      add(actionBox, [holder, h('div', { class: 'note', text: ABOUT[a.both ? 'both' : a.do] || 'Click into a text box on the PC, tap this key and talk. Tap again when you\'re done (or just stop talking) and the words are typed where the cursor is. It listens with the PC\'s mic and runs Whisper on the PC itself: nothing goes online. "As I talk" types words a second or two behind you, but they can\'t be corrected once typed, so it\'s a little less accurate.' })]);
       var KEYS = ['live', 'autoStop', 'maxSec', 'after', 'language', 'prompt'];
       function saveShared(patch) {
         api('PUT', 'dictate', patch).then(function (r) { draw(r); }, function (e) { toast(e.message, true); });
@@ -1734,12 +1742,13 @@
         if (b.action.type === 'builtin' && b.action.name === 'screen_ocr') { closeSheet(); openOcr(); return; }
         if (b.action.type === 'stream') { toast('Save the key, then tap it to see the camera'); return; }
         if (b.action.type === 'page' || b.action.type === 'none') return;
-        api('POST', 'run', { action: b.action }, 200000).then(function (r) { toast(r.ok ? (r.msg || 'Done') : r.error, !r.ok); }, function (e) { toast(e.message, true); });
+        api('POST', 'run', { action: dictAct(b.action) }, 200000).then(function (r) { toast(r.ok ? (r.msg || 'Done') : r.error, !r.ok); }, function (e) { toast(e.message, true); });
       } }),
       h('button', { class: 'btn primary', html: tdSvg('check') + 'Save', onclick: function () {
         if (b.action.type === 'ha' && !b.action.entity) { toast('Pick an entity first', true); return; }
         if (b.action.type === 'launch' && !b.action.target) { toast('Pick an app or enter a path', true); return; }
         if (b.action.type === 'stream' && !/^rtsps?:\/\/[^\s\/]+/i.test(b.action.url || '')) { toast('Enter an address that starts with rtsp://', true); return; }
+        if (b.action.type === 'stream' && b.action.folder && !/^([a-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/i.test(b.action.folder)) { toast('The recording folder needs a full path, such as D:\\Recordings', true); return; }
         if (b.action.type === 'stream' && !b.id) b.id = uid();
         if (b.action.type === 'macro' && (!Array.isArray(b.action.steps) || !b.action.steps.length)) { toast('Add at least one step to the macro', true); return; }
         cfg.pages[pi].buttons[i] = b; save(); closeSheet(); render();
@@ -3242,7 +3251,59 @@
     var img = h('img', { alt: '' }), msg = h('div', { class: 'cmsg', text: 'Connecting to the camera…' });
     cam = me;
     camEl.innerHTML = '';
-    add(camEl, [img, msg, h('div', { class: 'cbar' }, h('button', { text: '← Back', onclick: closeCam }), h('span', { text: b.label || '' }))]);
+    // recording runs on the PC, so it carries on when the camera is closed here, until Stop
+    var recT = h('span', { class: 'crt', translate: 'no' }), recL = h('span', { text: 'Record' }), recBusy = false;
+    var recB = h('button', { class: 'crec', onclick: record }, h('i'), recL, recT);
+    var pad = h('div', { class: 'cpad hidden' });
+    [['up', '▲', 'Move the camera up'], ['left', '◀', 'Move the camera left'], ['right', '▶', 'Move the camera right'], ['down', '▼', 'Move the camera down']].forEach(function (w) {
+      add(pad, h('button', { class: 'c' + w[0], text: w[1] + '\uFE0E', 'aria-label': w[2], onclick: function () { move(w[0]); } }));
+    });
+    add(camEl, [img, msg, h('div', { class: 'cbar' }, h('button', { text: '← Back', onclick: closeCam }), h('span', { class: 'cname', translate: 'no', text: b.label || '' }), recB), pad]);
+    var recAt = 0; // when the recording started by this device's clock, 0 = not recording
+    function showRec() {
+      var on = !!recAt, s = on ? Math.max(0, Math.floor((Date.now() - recAt) / 1000)) : 0;
+      recB.className = 'crec' + (on ? ' on' : '') + (recBusy ? ' busy' : '');
+      recL.textContent = recBusy ? (on ? 'Saving…' : 'Starting…') : on ? 'Stop' : 'Record';
+      recT.textContent = on ? Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + s % 60 : '';
+    }
+    function record() {
+      if (recBusy) return;
+      var on = !recAt;
+      recBusy = true;
+      showRec();
+      api('POST', 'stream/record', { key: b.id, on: on }, 30000).then(function (d) {
+        if (!d.ok) throw new Error(d.error);
+        recBusy = false;
+        recAt = on ? Date.now() : 0;
+        if (on) toast(d.before > 1 ? 'Recording on the PC, with the last ' + d.before + ' seconds' : 'Recording on the PC');
+        else if (d.file) toast('Saved on the PC in ' + d.folder);
+        showRec();
+      }).catch(function (e) { recBusy = false; showRec(); toast(e.message, true); info(); });
+    }
+    var moving1 = false;
+    function move(way) {
+      if (moving1) return;
+      moving1 = true;
+      api('POST', 'stream/move', { key: b.id, way: way }).then(function (d) {
+        moving1 = false;
+        if (!d.ok) toast(d.error, true);
+      }, function (e) { moving1 = false; toast(e.message, true); });
+    }
+    function info(first) { // whether it's recording (perhaps started on another device), and once: whether it can be moved
+      if (cam !== me) return;
+      api('GET', 'stream/info?key=' + encodeURIComponent(b.id) + (first ? '&move=1' : '')).then(function (d) {
+        if (cam !== me) return;
+        if (d.move) pad.className = 'cpad';
+        if (recBusy) return;
+        if (d.ended && recAt) { api('POST', 'stream/record', { key: b.id, on: false }).then(function (r) { toast('The recording ended. What it got is on the PC in ' + r.folder, true); }, function () { /* nothing to tell */ }); }
+        if (typeof d.rec !== 'number') recAt = 0;
+        else if (!recAt || Math.abs(Date.now() - recAt - d.rec * 1000) > 3000) recAt = Date.now() - d.rec * 1000;
+        showRec();
+      }, function () { /* the picture says so too */ });
+    }
+    var ticks = 0;
+    me.tick = setInterval(function () { if (document.hidden) return; if (recAt) showRec(); if (++ticks % 4 === 0) info(); }, 1000);
+    info(true);
     camEl.className = '';
     document.documentElement.style.setProperty('--bgend', '#000000');
     toShell({ td: 'bg', color: '#000000' });
@@ -3287,6 +3348,7 @@
     if (!c) return;
     cam = null;
     clearTimeout(c.t);
+    clearInterval(c.tick);
     if (c.x) c.x.abort();
     camEl.className = 'hidden';
     camEl.innerHTML = '';
@@ -3432,8 +3494,12 @@
   // address, so it calls HA's API directly with the token the PC deck handed over (Settings > Home Assistant
   // when the PC is off). Entities on the blocklist are never read or called.
   var HA = null; // { token, blocklist }
+  // a voice typing key that loads and unloads does what it says it will: unload only when it's loaded
+  function dictAct(a) {
+    return a.type === 'dictate' && a.both ? { type: 'dictate', do: (live.dictate || {}).model === 'ready' ? 'unload' : 'load' } : a;
+  }
   function runAction(a) {
-    if (MODE !== 'ha') return api('POST', 'run', { action: a }, 200000);
+    if (MODE !== 'ha') return api('POST', 'run', { action: dictAct(a) }, 200000);
     if (a.type === 'ha') {
       return haCall(a.entity || '', a.service || 'toggle').then(function () { return { ok: true }; },
         function (e) { return { ok: false, error: e.message }; });

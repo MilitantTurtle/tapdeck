@@ -256,7 +256,9 @@
         ? 'Windows Firewall has a rule blocking TapDeck on port ' + info.port + '.'
         : fw.publicNet
           ? 'This PC\'s network is set to Public, so Windows Firewall will likely block your tablet until TapDeck is allowed.'
-          : 'Windows Firewall may block incoming connections from your tablet on port ' + info.port + '.';
+          : fw.outBlocked
+            ? 'Windows Firewall on this PC stops programs from connecting out, so Home Assistant keys, cameras and updates won\'t work until TapDeck is allowed.'
+            : 'Windows Firewall may block incoming connections from your tablet on port ' + info.port + '.';
       var btn = isLocal ? h('button', { class: 'primary', style: 'margin-top:8px', text: 'Allow TapDeck in Windows Firewall', onclick: function () {
         btn.disabled = true;
         btn.textContent = 'Waiting for Windows permission…';
@@ -277,7 +279,8 @@
       add(fwBox, [
         status('warn', why),
         btn,
-        isLocal ? h('div', { class: 'note', text: 'Asks Windows once for administrator permission. Only allows port ' + info.port + ' from your local Wi-Fi/LAN and private VPNs — never the public internet.' }) : null
+        isLocal ? h('div', { class: 'note', text: 'Asks Windows once for administrator permission. Only allows port ' + info.port + ' from your local Wi-Fi/LAN and private VPNs — never the public internet.' }) : null,
+        isLocal && fw.outBlocked ? h('div', { class: 'note', text: 'It also lets TapDeck connect out.' }) : null
       ]);
     }
     api('GET', 'setup/firewall', null, 15000).then(function (r) {

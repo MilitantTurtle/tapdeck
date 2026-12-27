@@ -6,7 +6,8 @@ $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'TapDeck.lnk'
 if ($Remove) { Remove-Item $lnk -ErrorAction SilentlyContinue; 'Startup shortcut removed.'; return }
 $ws = New-Object -ComObject WScript.Shell
 $s = $ws.CreateShortcut($lnk)
-$s.TargetPath = Join-Path $root '.venv\Scripts\pythonw.exe'
+$own = Join-Path $root '.venv\Scripts\TapDeck.exe'  # with install.ps1 -OwnName
+$s.TargetPath = $(if (Test-Path $own) { $own } else { Join-Path $root '.venv\Scripts\pythonw.exe' })
 $s.Arguments = '"' + (Join-Path $root 'tray.py') + '"'
 $s.WorkingDirectory = $root
 $s.IconLocation = Join-Path $root 'web\icon.ico'
