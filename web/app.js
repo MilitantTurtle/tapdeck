@@ -3076,22 +3076,27 @@
   // ------------------------------------------------------------------ Screen OCR popup (Windows built-in OCR)
   function openOcr() {
     if (MODE === 'ha') { toast('Screen OCR needs the PC on', true); return; }
-    var mode = 'window';
-    var statusEl = h('div', { class: 'note', style: 'margin-top:0', text: 'Scanning active window…' });
+    var mode = 'area', run = 0;
+    var WAIT = { area: 'On the PC, drag over the text you want. Esc cancels.', window: 'Scanning active window…', screen: 'Scanning full screen…' };
+    var statusEl = h('div', { class: 'note', style: 'margin-top:0' });
     var outBox = h('textarea', { class: 'clip-box', style: 'min-height:190px', placeholder: 'Recognised text appears here…' });
     var scanBtn = h('button', { class: 'btn primary', style: 'margin-left:0', html: tdSvg('ocr') + 'Scan again', onclick: function () { runScan(); } });
 
     function runScan() {
+      var me = ++run;  // picking another area type starts a new scan; the old one's answer no longer counts
       scanBtn.disabled = true;
-      statusEl.textContent = mode === 'screen' ? 'Scanning full screen…' : 'Scanning active window…';
-      api('POST', 'ocr', { mode: mode, copy: true }, 25000).then(function (r) {
+      statusEl.textContent = WAIT[mode];
+      api('POST', 'ocr', { mode: mode, copy: true }, mode === 'area' ? 70000 : 25000).then(function (r) {
+        if (me !== run) return;
         scanBtn.disabled = false;
+        if (r.cancelled) { statusEl.textContent = 'Nothing selected.'; return; }
         if (!r.ok) { statusEl.textContent = r.error || 'OCR failed'; toast(r.error || 'OCR failed', true); return; }
         outBox.value = r.text || '';
         statusEl.textContent = r.text
           ? ('Found ' + r.text.length + ' characters' + (r.copied ? ' · copied to PC clipboard' : ''))
-          : 'No readable text found on screen.';
+          : (mode === 'area' ? 'No readable text found there.' : 'No readable text found on screen.');
       }, function (e) {
+        if (me !== run) return;
         scanBtn.disabled = false;
         statusEl.textContent = e.message;
         toast(e.message, true);
@@ -3100,7 +3105,7 @@
 
     var body = [
       sec('Capture',
-        row('Area', seg([['window', 'Active window'], ['screen', 'Full screen']], mode, function (v) { mode = v; runScan(); })),
+        row('Area', seg([['area', 'Select area'], ['window', 'Active window'], ['screen', 'Full screen']], mode, function (v) { mode = v; runScan(); })),
         h('div', { class: 'chips', style: 'margin-top:8px' }, scanBtn)),
       sec('Recognised text', statusEl, outBox,
         h('div', { class: 'chips', style: 'margin-top:8px' },

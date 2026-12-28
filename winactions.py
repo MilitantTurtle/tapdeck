@@ -880,18 +880,110 @@ $Mode = '__MODE__'
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
-Add-Type @"
+Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms @"
 using System;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Windows.Forms;
 public static class TdCap {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int sz);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint f);
+    [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint vk);
+    [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
+    [DllImport("user32.dll")] public static extern bool ClipCursor(IntPtr r);
+}
+// Like Snipping Tool: a dimmed still picture of every monitor to drag a box on.
+public class TdPick : Form {
+    const string Hint = "Drag over the text to read. Esc or right-click cancels.";
+    readonly Bitmap shot, dim;
+    readonly Rectangle all;
+    readonly Timer life = new Timer();
+    Point from;
+    bool down;
+    public Rectangle Sel;
+    public TdPick(Bitmap picture, Rectangle bounds, int ms) {
+        shot = picture; all = bounds;
+        dim = new Bitmap(shot.Width, shot.Height, PixelFormat.Format32bppPArgb);
+        using (Graphics g = Graphics.FromImage(dim))
+        using (Brush b = new SolidBrush(Color.FromArgb(110, 0, 0, 0))) {
+            g.DrawImage(shot, new Rectangle(Point.Empty, dim.Size), new Rectangle(Point.Empty, shot.Size), GraphicsUnit.Pixel);
+            g.FillRectangle(b, 0, 0, dim.Width, dim.Height);
+        }
+        Text = "TapDeck Screen OCR";
+        AutoScaleMode = AutoScaleMode.None;
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        ShowInTaskbar = false; TopMost = true; DoubleBuffered = true;
+        Cursor = Cursors.Cross;
+        Bounds = all;
+        life.Interval = ms;
+        life.Tick += delegate { Finish(false); };
+    }
+    void Finish(bool ok) { life.Stop(); DialogResult = ok ? DialogResult.OK : DialogResult.Cancel; }
+    protected override void OnShown(EventArgs e) {
+        base.OnShown(e);
+        TdCap.SetWindowPos(Handle, new IntPtr(-1), all.X, all.Y, all.Width, all.Height, 0x40);
+        TdCap.RegisterHotKey(Handle, 1, 0, 0x1B);  // Esc, even when another window keeps the focus
+        TdCap.ClipCursor(IntPtr.Zero);
+        TdCap.SetForegroundWindow(Handle);
+        life.Start();
+    }
+    protected override void OnFormClosed(FormClosedEventArgs e) { TdCap.UnregisterHotKey(Handle, 1); base.OnFormClosed(e); }
+    protected override void WndProc(ref Message m) {
+        if (m.Msg == 0x312) { Finish(false); return; }
+        if (m.Msg == 0x2E0) return;  // WM_DPICHANGED: stay in real pixels over monitors with different scaling
+        base.WndProc(ref m);
+    }
+    protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape) Finish(false); }
+    protected override void OnMouseDown(MouseEventArgs e) {
+        if (e.Button == MouseButtons.Right) { Finish(false); return; }
+        if (e.Button != MouseButtons.Left) return;
+        down = true; from = e.Location; Sel = Rectangle.Empty; Invalidate();
+    }
+    protected override void OnMouseMove(MouseEventArgs e) { if (down) Drag(e.Location); }
+    protected override void OnMouseUp(MouseEventArgs e) {
+        if (!down || e.Button != MouseButtons.Left) return;
+        Drag(e.Location); down = false;
+        if (Sel.Width >= 6 && Sel.Height >= 6) { Finish(true); return; }
+        Sel = Rectangle.Empty; Invalidate();  // only a click: keep waiting for a drag
+    }
+    void Drag(Point p) {
+        Rectangle old = Sel;
+        Sel = Rectangle.Intersect(new Rectangle(Point.Empty, all.Size),
+            Rectangle.FromLTRB(Math.Min(from.X, p.X), Math.Min(from.Y, p.Y), Math.Max(from.X, p.X), Math.Max(from.Y, p.Y)));
+        old.Inflate(3, 3); Invalidate(old);
+        Rectangle now = Sel; now.Inflate(3, 3); Invalidate(now);
+    }
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+    protected override void OnPaint(PaintEventArgs e) {
+        Graphics g = e.Graphics;
+        g.DrawImage(dim, e.ClipRectangle, e.ClipRectangle, GraphicsUnit.Pixel);
+        if (Sel.Width > 0 && Sel.Height > 0) {
+            g.DrawImage(shot, Sel, Sel, GraphicsUnit.Pixel);
+            using (Pen p = new Pen(Color.White, 2)) g.DrawRectangle(p, Sel);
+        }
+        if (down) return;
+        using (Font f = new Font("Segoe UI", 20, GraphicsUnit.Pixel))
+        using (Brush back = new SolidBrush(Color.FromArgb(32, 36, 42)))
+            foreach (Screen s in Screen.AllScreens) {
+                Size t = TextRenderer.MeasureText(Hint, f);
+                Rectangle r = new Rectangle(s.Bounds.X - all.X + (s.Bounds.Width - t.Width) / 2 - 16, s.Bounds.Y - all.Y + 36, t.Width + 32, t.Height + 20);
+                g.FillRectangle(back, r);
+                TextRenderer.DrawText(g, Hint, f, r, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
+    }
 }
 "@
 [void][TdCap]::SetProcessDPIAware()
+try { [void][TdCap]::SetThreadDpiAwarenessContext([IntPtr](-4)) } catch {}  # real pixels on every monitor (Windows 10 1703+)
 $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $x = $bounds.X; $y = $bounds.Y; $w = $bounds.Width; $h = $bounds.Height
 if ($Mode -eq 'window') {
@@ -904,12 +996,32 @@ if ($Mode -eq 'window') {
             $x = $rect.L; $y = $rect.T; $w = $rect.R - $rect.L; $h = $rect.B - $rect.T
         }
     }
+} elseif ($Mode -eq 'area') {
+    $x = [TdCap]::GetSystemMetrics(76); $y = [TdCap]::GetSystemMetrics(77)
+    $w = [TdCap]::GetSystemMetrics(78); $h = [TdCap]::GetSystemMetrics(79)
 }
 $tmp = [IO.Path]::Combine([IO.Path]::GetTempPath(), 'td-ocr-' + [Guid]::NewGuid().ToString('N') + '.png')
 $bmp = New-Object System.Drawing.Bitmap($w, $h)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 try {
     $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size)
+    if ($Mode -eq 'area') {
+        $before = [TdCap]::GetForegroundWindow()
+        $pick = New-Object TdPick($bmp, (New-Object System.Drawing.Rectangle($x, $y, $w, $h)), __WAIT_MS__)
+        $picked = $pick.ShowDialog()
+        $sel = $pick.Sel
+        $pick.Dispose()
+        [void][TdCap]::SetForegroundWindow($before)
+        if ($picked -ne [System.Windows.Forms.DialogResult]::OK) { exit 3 }
+        # Small print reads better enlarged
+        $z = 1; if ($sel.Width -le 2000 -and $sel.Height -le 2000) { $z = 2 }
+        $cut = New-Object System.Drawing.Bitmap(($sel.Width * $z), ($sel.Height * $z))
+        $cg = [System.Drawing.Graphics]::FromImage($cut)
+        $cg.InterpolationMode = 'HighQualityBicubic'; $cg.PixelOffsetMode = 'HighQuality'
+        $cg.DrawImage($bmp, (New-Object System.Drawing.Rectangle(0, 0, $cut.Width, $cut.Height)), $sel, [System.Drawing.GraphicsUnit]::Pixel)
+        $cg.Dispose(); $bmp.Dispose()
+        $bmp = $cut
+    }
     $bmp.Save($tmp, [System.Drawing.Imaging.ImageFormat]::Png)
 } finally {
     $g.Dispose(); $bmp.Dispose()
@@ -949,18 +1061,44 @@ try {
 """
 
 
+OCR_WAIT_S = 45  # how long the area picker stays up; iOS gives up on a request after 60 s
+_ocr_lock = threading.Lock()
+_ocr_pick = None  # the picker that is on screen now
+
+
 def ocr_screen(mode="window", copy_to_pc=True):
-    """Capture the foreground window (or primary screen) and extract text with Windows' built-in OCR."""
-    mode = "screen" if str(mode or "").lower() == "screen" else "window"
-    script = _OCR_PS.replace("__MODE__", mode)
-    r = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
-        capture_output=True, creationflags=CREATE_NO_WINDOW, timeout=20, stdin=subprocess.DEVNULL
-    )
-    if r.returncode != 0:
-        err = (r.stderr or r.stdout or b"").decode("utf-8", "replace").strip().splitlines()
+    """Read text with Windows' built-in OCR from an area picked with the mouse, the foreground window or the primary screen."""
+    global _ocr_pick
+    mode = str(mode or "").lower()
+    if mode not in ("area", "screen"):
+        mode = "window"
+    script = _OCR_PS.replace("__MODE__", mode).replace("__WAIT_MS__", str(OCR_WAIT_S * 1000))
+    with _ocr_lock:
+        if _ocr_pick is not None:  # a new scan replaces a picker nobody used, and must not photograph it
+            _ocr_pick.kill()
+            _ocr_pick.wait()
+        p = subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW
+        )
+        _ocr_pick = p if mode == "area" else None
+    try:
+        out, errout = p.communicate(timeout=20 + (OCR_WAIT_S if mode == "area" else 0))
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.communicate()
+        raise RuntimeError("OCR took too long")
+    finally:
+        with _ocr_lock:
+            replaced = mode == "area" and _ocr_pick is not p
+            if _ocr_pick is p:
+                _ocr_pick = None
+    if replaced or (mode == "area" and p.returncode == 3):
+        return {"text": "", "mode": mode, "copied": False, "cancelled": True}
+    if p.returncode != 0:
+        err = (errout or out or b"").decode("utf-8", "replace").strip().splitlines()
         raise RuntimeError((err[-1] if err else "OCR failed")[:200])
-    text = (r.stdout or b"").decode("utf-8", "replace").strip()
+    text = (out or b"").decode("utf-8", "replace").strip()
     if copy_to_pc and text:
         try:
             set_clipboard(text, paste=False)

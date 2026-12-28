@@ -13,7 +13,7 @@ phone/tablet. Home Assistant support is there if you want it, and stays out of t
 - **Keep on top**: pin the front window above everything (the key shows which app), unpin all
 - Lock PC, monitors off, show desktop, Task Manager, **TaskDeck Manager** (focus, close, or kill running windows), any keyboard shortcut
 - **Mouse & Keyboard page**: full-screen trackpad with scroll/click/drag, live tablet typing, and a toggleable 6-row PC keyboard (with `Esc` and `F1–F12`) guarded by Enable/Lock
-- **Per-app Volume Mixer**, **Clipboard sharer** (PC ↔ phone/tablet with recent history), and **Screen OCR** (captures the active window or screen with Windows' built-in OCR and copies the text to PC or tablet)
+- **Per-app Volume Mixer**, **Clipboard sharer** (PC ↔ phone/tablet with recent history), and **Screen OCR** (drag over any area of the PC's screen like Snipping Tool, or take the active window or full screen; Windows' built-in OCR reads the text and copies it to PC or tablet)
 - **Multi-action Macros** (chain PC actions, hotkeys, apps, URLs, Home Assistant calls, delays, sounds, and page jumps on one key) and **Auto-switch pages** (automatically jump to a deck page when a chosen PC app comes to the front)
 - **Optional Password lock**: protect TapDeck with a password (saved per device in a cookie; this PC on `localhost` never needs it)
 - Open apps (searchable Start-menu list, or **drag & drop Windows `.lnk`/`.url` shortcuts, games, or links** straight onto a page in TapDeck Launcher or a PC browser — the app's own icon is grabbed automatically), files,
