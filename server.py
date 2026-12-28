@@ -1389,7 +1389,9 @@ class Handler(BaseHTTPRequestHandler):
         if ep == "ocr" and method == "POST":
             b = self.body()
             try:
-                res = wa.ocr_screen(mode=b.get("mode", "window"), copy_to_pc=b.get("copy", True))
+                peer = self.client_address[0]
+                on_pc = _is_local_ip(peer) or peer == self.connection.getsockname()[0]
+                res = wa.ocr_screen(mode=b.get("mode", "window"), copy_to_pc=b.get("copy", True), on_pc=on_pc)
                 log.info("ocr [%s] mode=%s len=%d", self.client_address[0], res["mode"], len(res["text"]))
                 return self.send(200, dict(res, ok=True))
             except Exception as e:

@@ -1066,7 +1066,30 @@ _ocr_lock = threading.Lock()
 _ocr_pick = None  # the picker that is on screen now
 
 
-def ocr_screen(mode="window", copy_to_pc=True):
+def _ocr_step_aside():
+    """Minimise the TapDeck window (launcher or browser) the key was just pressed in, so it doesn't cover the text."""
+    hwnd = u32.GetForegroundWindow()
+    if not hwnd or "TapDeck" not in _title(hwnd):
+        return None
+    u32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+    time.sleep(0.35)  # Windows' minimise animation
+    return hwnd
+
+
+def ocr_screen(mode="window", copy_to_pc=True, on_pc=False):
+    """Read text from the screen; on_pc: the key was pressed on this PC, so TapDeck's own window moves away meanwhile."""
+    aside = _ocr_step_aside() if on_pc else None
+    try:
+        return _ocr_screen(mode, copy_to_pc)
+    finally:
+        if aside:
+            try:
+                focus_window(aside)
+            except Exception:
+                pass  # closed meanwhile
+
+
+def _ocr_screen(mode, copy_to_pc):
     """Read text with Windows' built-in OCR from an area picked with the mouse, the foreground window or the primary screen."""
     global _ocr_pick
     mode = str(mode or "").lower()
