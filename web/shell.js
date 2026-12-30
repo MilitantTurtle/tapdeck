@@ -29,7 +29,12 @@
     var q = '?sa=' + SA + '&pwa=' + PWA + '&shell=' + encodeURIComponent(SELF) + '&t=' + Date.now();
     if (wantTour && which !== 'ha') { q += '&tour=1'; wantTour = false; }
     if (which === 'ha') return 'app.html' + q + '&mode=ha';
-    return (PC ? PC + '/' : '') + 'app.html' + q;
+    var h = '';
+    if (PC) {
+      var tok = read('td-auth');
+      if (tok) h = '#td-auth=' + encodeURIComponent(tok);
+    }
+    return (PC ? PC + '/' : '') + 'app.html' + q + h;
   }
   // a fresh frame each time: one stuck on an error page won't always navigate again
   function show(which) {
@@ -81,6 +86,10 @@
     }
     else if (d.td === 'offline' && current === 'pc' && canFallback()) show('ha');
     else if (PC && fromPc && d.td === 'lang' && /^(en|de)$/.test(d.lang)) store('td-lang', d.lang); // for the PC-off deck
+    else if (PC && fromPc && d.td === 'auth' && typeof d.token === 'string') {
+      if (d.token) store('td-auth', d.token);
+      else { try { localStorage.removeItem('td-auth'); } catch (x) { /* private mode */ } }
+    }
     // only the PC's deck may hand over the layout and the Home Assistant token
     else if (PC && fromPc && d.td === 'layout' && d.cfg) {
       store('td-layout', JSON.stringify(d.cfg));

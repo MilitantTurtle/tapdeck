@@ -6,12 +6,43 @@
   'use strict';
   var HA_MODE = /[?&]mode=ha\b/.test(location.search || '');
   var KEY = 'td-auth';
+  var IN_FRAME = window.parent !== window;
+  var SHELL_M = /[?&]shell=([^&]+)/.exec(location.search || '');
+  var SHELL_ORIG = SHELL_M ? decodeURIComponent(SHELL_M[1]).replace(/\/+$/, '') : '';
+  var REMOTE_SHELL = IN_FRAME && !!SHELL_ORIG && SHELL_ORIG.toLowerCase() !== (location.protocol + '//' + location.host).toLowerCase();
+  var memTok = '';
+
+  function toShell(m) {
+    if (!IN_FRAME) return;
+    var orig = SHELL_ORIG || (location.protocol + '//' + location.host);
+    try { window.parent.postMessage(JSON.stringify(m), orig); } catch (e) { /* ignore */ }
+  }
+
+  // Pick up a token handed down by a cross-origin shell (e.g. Home Assistant on iOS 12, where
+  // third-party iframe cookies and localStorage don't survive closing the home-screen app).
+  if (!HA_MODE) {
+    var hm = /(?:^#|&)td-auth=([^&]+)/.exec(location.hash || '');
+    if (hm) {
+      try { memTok = decodeURIComponent(hm[1]); } catch (e) { memTok = ''; }
+      if (memTok) {
+        try { localStorage.setItem(KEY, memTok); } catch (e) { /* private mode */ }
+      }
+      try {
+        var rest = (location.hash || '').replace(/(^#|&)td-auth=[^&]*/g, function (_, p) { return p === '#' ? '#' : ''; }).replace(/^#&/, '#');
+        if (rest === '#') rest = '';
+        if (window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search + rest);
+      } catch (e) { /* ignore */ }
+    }
+  }
 
   function readTok() {
+    if (memTok) return memTok;
     try { return sessionStorage.getItem(KEY) || localStorage.getItem(KEY) || ''; } catch (e) { return ''; }
   }
   function saveTok(tok, remember) {
+    memTok = tok || '';
     try { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); } catch (e) { /* private mode */ }
+    if (REMOTE_SHELL) toShell({ td: 'auth', token: (tok && remember !== false) ? tok : '' });
     if (!tok) return;
     try {
       if (remember === false) sessionStorage.setItem(KEY, tok);
@@ -31,10 +62,7 @@
 
   var modal = null, shown = false;
   function notifyShellReady() {
-    if (window.parent === window) return;
-    var m = /[?&]shell=([^&]+)/.exec(location.search || '');
-    var orig = m ? decodeURIComponent(m[1]) : location.origin;
-    try { window.parent.postMessage(JSON.stringify({ td: 'ready' }), orig); } catch (e) { /* ignore */ }
+    toShell({ td: 'ready' });
   }
   function injectStyle() {
     if (document.getElementById('td-auth-css')) return;
@@ -105,10 +133,21 @@
           var d = null;
           try { d = JSON.parse(x.responseText); } catch (ex) { d = null; }
           if (x.status === 200 && d && d.ok) {
-            saveTok(d.token || '', !!(chk && chk.checked));
-            shown = false;
-            modal.className = 'hidden';
-            location.reload();
+            // iOS 12 leaves the keyboard up for good if the box goes away while it is still selected,
+            // so let go of it first and give the keyboard time to slide down.
+            btn.disabled = true;
+            pw.blur();
+            setTimeout(function () {
+              var tok = d.token || '';
+              var rem = !!(chk && chk.checked);
+              saveTok(tok, rem);
+              shown = false;
+              modal.className = 'hidden';
+              if (REMOTE_SHELL && tok) {
+                try { location.hash = 'td-auth=' + encodeURIComponent(tok); } catch (e) { /* ignore */ }
+              }
+              location.reload();
+            }, 400);
           } else {
             err.textContent = (d && d.error) ? t(d.error) : t('Wrong password');
             pw.value = '';

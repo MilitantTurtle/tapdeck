@@ -255,6 +255,7 @@
       try { ta.setSelectionRange(0, text.length); } catch (e) { /* ignore */ }
       var ok = false;
       try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      ta.blur();  // or iOS 12 can leave the keyboard up
       document.body.removeChild(ta);
       toast(ok ? 'Copied to this device' : 'Select the text and copy it manually', !ok);
     }
