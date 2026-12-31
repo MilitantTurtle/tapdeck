@@ -806,6 +806,9 @@
       h('div', { class: 'row' }, h('label', { text: 'Trim start silence' }), h('div', { class: 'grow', style: 'display:flex;align-items:center' },
         sw(!!S.trimSilence, function (v) { S.trimSilence = v; patch({ trimSilence: v }); }, true),
         h('span', { class: 'note', style: 'margin:0 0 0 8px', text: 'Skip dead air at the start so sounds play straight away' }))),
+      h('div', { class: 'row' }, h('label', { text: 'Normalise volume' }), h('div', { class: 'grow', style: 'display:flex;align-items:center' },
+        sw(S.soundsNorm !== false, function (v) { S.soundsNorm = v; patch({ soundsNorm: v }); }, true),
+        h('span', { class: 'note', style: 'margin:0 0 0 8px', text: 'Match loudness across sounds without clipping (originals stay untouched)' }))),
       h('div', { class: 'chips', style: 'margin-top:8px' },
         h('button', { class: 'small', text: '■ Stop all', onclick: function () { api('POST', 'sounds/stop'); } }),
         h('button', { class: 'small primary', text: 'Sync Soundboard', title: 'Adds new sounds to the deck, applies sort order & colours, and keeps control buttons at the end', onclick: function () {

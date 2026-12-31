@@ -447,6 +447,8 @@
     'Sort order: {t}': 'Sortierung: {t}',
     'Trim start silence': 'Stille am Anfang entfernen',
     'Skip dead air at the start so sounds play straight away': 'Überspringt Stille am Anfang, damit Sounds sofort losgehen',
+    'Normalise volume': 'Lautstärke angleichen',
+    'Match loudness across sounds without clipping (originals stay untouched)': 'Gleicht die Lautstärke der Sounds ohne Übersteuerung an (Originale bleiben unverändert)',
     '■ Stop all': '■ Alle stoppen',
     'Sync Soundboard': 'Soundboard abgleichen',
     'Adds new sounds to the deck, applies sort order & colours, and keeps control buttons at the end': 'Bringt neue Sounds aufs Deck, übernimmt Sortierung und Farben und lässt die Steuertasten am Ende',

@@ -85,6 +85,7 @@ DEFAULTS = {
     "soundsSort": "alpha",    # Soundboard sort order: alpha | added | custom
     "soundsOrder": [],        # custom order of filenames when soundsSort == "custom"
     "trimSilence": False,   # cut leading silence when decoding sounds so they start straight away
+    "soundsNorm": True,     # match loudness across sounds when decoding (non-destructive, peak-safe)
     # voice changer, last in the mic chain (see VOICES for the presets)
     "voice": {"on": False, "preset": "deep", "pitch": -5.0, "ring": 0.0, "ringMix": 0.0, "echoMs": 0.0,
               "echoFb": 0.0, "echoMix": 0.0, "drive": 0.0, "radio": False,
@@ -793,7 +794,7 @@ class MicEngine:
                     new = self._clean((k,), DEFAULTS[k], v)
                     if k in ("input", "output", "enabled", "cableExclusive") and new != self.s[k]:
                         restart = True
-                    if k == "trimSilence" and new != self.s[k]:
+                    if k in ("trimSilence", "soundsNorm") and new != self.s[k]:
                         self.cache.clear()
                         self.cache_order.clear()
                     self.s[k] = new
@@ -1589,12 +1590,43 @@ class MicEngine:
                 data[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)[:, None]
         return data
 
+    @staticmethod
+    def _normalise_sound(data, target_db=-16.0, ceiling_db=-1.0, max_boost_db=18.0):
+        """Match active loudness to target_db while capping peaks below ceiling_db (never clips)."""
+        if not len(data):
+            return data
+        pk = float(np.max(np.abs(data)))
+        if pk < 1e-5:
+            return data
+        blk = int(0.05 * RATE)
+        nblk = len(data) // blk
+        if nblk >= 1:
+            pwr = (data[:nblk * blk].reshape(nblk, blk, 2) ** 2).mean(axis=(1, 2))
+            mxp = float(pwr.max())
+            gate = max(1e-5, mxp * 0.01)  # ignore blocks under -50 dBFS or >20 dB below loudest
+            act = pwr[pwr >= gate]
+            rms = float(np.sqrt(act.mean() if len(act) else pwr.mean()))
+        else:
+            rms = float(np.sqrt((data ** 2).mean()))
+        if rms < 1e-6:
+            return data
+        rms_db = 20.0 * math.log10(rms)
+        pk_db = 20.0 * math.log10(pk)
+        gain_db = min(max_boost_db, max(-24.0, target_db - rms_db), ceiling_db - pk_db)
+        if abs(gain_db) < 0.1 and pk_db <= ceiling_db:
+            return data
+        gain = np.float32(10.0 ** (gain_db / 20.0))
+        return np.ascontiguousarray(data * gain, dtype=np.float32)
+
     def _decode(self, path, name=None):
         m = (self.s["sounds"].get(name) or {}) if name else {}
         if m.get("start") is not None or m.get("end") is not None:
-            return self._decode_cut(path, m.get("start"), m.get("end"))
-        data = self._decode_raw(path)
-        return self._trim_start(data) if self.s.get("trimSilence") else data
+            data = self._decode_cut(path, m.get("start"), m.get("end"))
+        else:
+            data = self._decode_raw(path)
+            if self.s.get("trimSilence"):
+                data = self._trim_start(data)
+        return self._normalise_sound(data) if self.s.get("soundsNorm", True) else data
 
     def _get(self, f):
         p = os.path.join(self.dir, f)
@@ -1646,6 +1678,8 @@ class MicEngine:
         clipped = self._decode_cut(p, s_val, e_val)
         if not len(clipped):
             raise ValueError("Selected trim range is empty")
+        if self.s.get("soundsNorm", True):
+            clipped = self._normalise_sound(clipped)
         self.mix_local.stop("__preview__")
         if self.local is None:
             self._call(lambda: self._open_local_if_needed(force=True), timeout=10)
